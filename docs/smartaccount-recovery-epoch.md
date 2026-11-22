@@ -60,9 +60,9 @@ No original worktree mutation, public activation or deployment is authorized by 
 ## Bounded implementation receipt
 
 On the preserved ABI 1 implementation, five new recovery/domain tests failed for
-the intended semantic reasons (joint red log `/tmp/aa-native-combined-red.log`).
+the intended semantic reasons (joint red log `/tmp/sa-native-combined-red.log`).
 After ABI 2 changes, 141 actual VM/state/protocol/module-policy cases passed with
-zero failures or skips in `/tmp/aa-native-recovery-epoch-green.log`. The suite
+zero failures or skips in `/tmp/sa-native-recovery-epoch-green.log`. The suite
 includes deleted/changed module and malformed dependency storage recovery,
 independent Python state/domain vectors, and both independent signature-domain
 counters. This is local source validation, not public deployment or arbitrary

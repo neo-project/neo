@@ -13,13 +13,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
 using Neo.Extensions;
 using Neo.IO;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
 using System.Linq;
+using System.Numerics;
 
 namespace Neo.UnitTests.SmartContract.Native
 {
@@ -47,9 +47,9 @@ namespace Neo.UnitTests.SmartContract.Native
             });
         private static void Query(ApplicationEngine engine, ExecutionContext caller) => Context(engine, SmartAccountProtocol.ServiceHash, caller);
         private static bool Module(SmartAccountInvocationContext authority, ApplicationEngine engine, UInt160 account = null,
-            UInt160 module = null, SmartAccountModuleKind kind = SmartAccountModuleKind.Verifier,
             SmartAccountCallbackPhase phase = SmartAccountCallbackPhase.Validation) =>
-            authority.IsModuleAuthorized(engine, account ?? Account, kind, module ?? Root, phase);
+            authority.IsModuleAuthorized(engine, account ?? Account, phase);
+        private static readonly BigInteger ModuleId = new(7);
 
         [TestMethod]
         public void AccountLockRejectsReentryAndOwnsIdentity()
@@ -58,43 +58,52 @@ namespace Neo.UnitTests.SmartContract.Native
             UInt160 identity = Address(1);
             var outer = authority.EnterAccount(identity);
             Rebind(identity, 9);
-            Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterAccount(Account));
-            var other = authority.EnterAccount(OtherAccount);
-            Assert.ThrowsExactly<InvalidOperationException>(() => outer.Dispose());
-            other.Dispose(); outer.Dispose(); outer.Dispose();
+            // §3.6: while any account lease is open, re-entering the same
+            // account is direct re-entry and entering another account is
+            // cross-account recursion. Both fault with the shared code.
+            var sameAccount = Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterAccount(Account));
+            Assert.AreEqual(SmartAccountModuleProtocol.ErrorReentrancyForbidden, sameAccount.Message);
+            var otherAccount = Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterAccount(OtherAccount));
+            Assert.AreEqual(SmartAccountModuleProtocol.ErrorReentrancyForbidden, otherAccount.Message);
+            // A refused entry installs nothing: the lock still owns the copy of
+            // the outer identity, which the caller's rebind cannot move.
+            Assert.IsTrue(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(Account)));
+            Assert.IsFalse(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(OtherAccount)));
+            outer.Dispose();
+            outer.Dispose();
             using var again = authority.EnterAccount(Account);
+            Assert.IsTrue(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(Account)));
         }
 
         [TestMethod]
-        public void ExactAccountKindPhaseModuleAndCoreQueryAreRequired()
+        public void ExactAccountPhaseModuleAndCoreQueryAreRequired()
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var callback = Context(engine, Root);
-            using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root,
+            using var grant = authority.EnterModule(Account, ModuleId, Root,
                 SmartAccountCallbackPhase.Validation, callback.GetState<ExecutionContextState>());
             Assert.IsFalse(Module(authority, engine));
             Assert.IsFalse(authority.IsWitnessAuthorized(engine, SmartAccountProtocol.GetAccountAddress(Account)));
             Query(engine, callback);
             Assert.IsTrue(Module(authority, engine));
             Assert.IsFalse(Module(authority, engine, account: OtherAccount));
-            Assert.IsFalse(Module(authority, engine, module: Child));
-            Assert.IsFalse(Module(authority, engine, kind: SmartAccountModuleKind.Hook));
-            Assert.IsFalse(Module(authority, engine, phase: SmartAccountCallbackPhase.PostExecute));
+            Assert.IsFalse(Module(authority, engine, phase: SmartAccountCallbackPhase.TargetDispatch));
             Assert.IsFalse(Module(authority, engine, phase: (SmartAccountCallbackPhase)99));
-            Assert.IsFalse(Module(authority, engine, kind: (SmartAccountModuleKind)99));
             Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
             grant.Dispose();
             Assert.IsFalse(Module(authority, engine));
         }
 
         [TestMethod]
-        public void FreshSameHashCallCannotReuseSuspendedRootGrant()
+        public void FreshSameHashCallCannotReuseSuspendedGrant()
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var original = Context(engine, Root);
-            using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root,
+            using var grant = authority.EnterModule(Account, ModuleId, Root,
                 SmartAccountCallbackPhase.Validation, original.GetState<ExecutionContextState>());
             Query(engine, Context(engine, Root, original));
             Assert.IsFalse(Module(authority, engine));
@@ -103,41 +112,22 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void OnlyRegisteredDirectLeafChildrenInheritExecutionPhase()
+        public void ModuleGrantNeverInheritsToNestedCalls()
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var original = Context(engine, Root);
-            using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root,
-                SmartAccountCallbackPhase.Validation, original.GetState<ExecutionContextState>(), [Child]);
-            var child = Context(engine, Child, original);
-            Query(engine, child);
-            Assert.IsTrue(Module(authority, engine, module: Child));
-            Query(engine, Context(engine, Child, child));
-            Assert.IsFalse(Module(authority, engine, module: Child));
-            Query(engine, Context(engine, Child, Context(engine, Address(8), original)));
-            Assert.IsFalse(Module(authority, engine, module: Child));
-            Query(engine, Context(engine, Address(8), original));
-            Assert.IsFalse(Module(authority, engine, module: Address(8)));
-            Query(engine, Context(engine, Child, original, deployed: false));
-            Assert.IsFalse(Module(authority, engine, module: Child));
-        }
-
-        [TestMethod]
-        public void ConfigurationAndCleanupNeverDelegateToAnEntireRoster()
-        {
-            using var engine = Engine(); var authority = Authority(engine);
-            using var account = authority.EnterAccount(Account);
-            var original = Context(engine, Root);
-            foreach (var phase in new[] { SmartAccountCallbackPhase.Configuration, SmartAccountCallbackPhase.Cleanup })
-            {
-                Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Verifier,
-                    Root, phase, original.GetState<ExecutionContextState>(), [Child]));
-                using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root,
-                    phase, original.GetState<ExecutionContextState>());
-                Query(engine, original); Assert.IsTrue(Module(authority, engine, phase: phase));
-                Query(engine, Context(engine, Child, original)); Assert.IsFalse(Module(authority, engine, module: Child, phase: phase));
-            }
+            using var grant = authority.EnterModule(Account, ModuleId, Root,
+                SmartAccountCallbackPhase.Validation, original.GetState<ExecutionContextState>());
+            Query(engine, original.Clone(0));
+            Assert.IsTrue(Module(authority, engine), "An internal call frame of the anchored module keeps the phase grant.");
+            Query(engine, Context(engine, Root, original));
+            Assert.IsFalse(Module(authority, engine), "A fresh call into the same code is a different invocation.");
+            Query(engine, Context(engine, Child, original));
+            Assert.IsFalse(Module(authority, engine), "A sibling contract of the module never inherits the grant.");
+            Query(engine, original);
+            Assert.IsTrue(Module(authority, engine));
         }
 
         [TestMethod]
@@ -145,19 +135,19 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var target = Context(engine, Root);
             using var grant = authority.EnterTarget(Account, Root, target.GetState<ExecutionContextState>());
             UInt160 proxy = SmartAccountProtocol.GetAccountAddress(Account);
-            Assert.IsTrue(authority.IsWitnessAuthorized(engine, proxy));
-            Assert.IsFalse(authority.IsWitnessAuthorized(engine, SmartAccountProtocol.GetAccountAddress(OtherAccount)));
             Query(engine, target);
             Assert.IsTrue(authority.IsTargetAuthorized(engine, Account));
+            Assert.IsTrue(authority.IsWitnessAuthorized(engine, proxy));
+            Assert.IsFalse(authority.IsWitnessAuthorized(engine, SmartAccountProtocol.GetAccountAddress(OtherAccount)));
             Assert.IsFalse(Module(authority, engine));
-            Assert.IsFalse(authority.IsWitnessAuthorized(engine, proxy));
             var nested = Context(engine, Root, target);
-            Assert.IsFalse(authority.IsWitnessAuthorized(engine, proxy));
             Query(engine, nested);
             Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
+            Assert.IsFalse(authority.IsWitnessAuthorized(engine, proxy));
             Query(engine, target);
             grant.Dispose();
             Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
@@ -170,10 +160,11 @@ namespace Neo.UnitTests.SmartContract.Native
             {
                 using var engine = Engine(trigger); var authority = Authority(engine);
                 using var account = authority.EnterAccount(Account);
+                authority.OpenExecution(Account);
                 var caller = Context(engine, Root);
-                foreach (var phase in new[] { SmartAccountCallbackPhase.Validation, SmartAccountCallbackPhase.PostExecute, SmartAccountCallbackPhase.Configuration, SmartAccountCallbackPhase.Cleanup })
+                foreach (var phase in new[] { SmartAccountCallbackPhase.Validation, SmartAccountCallbackPhase.Completion, SmartAccountCallbackPhase.Configuration, SmartAccountCallbackPhase.Cleanup })
                 {
-                    using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root,
+                    using var grant = authority.EnterModule(Account, ModuleId, Root,
                         phase, caller.GetState<ExecutionContextState>());
                     Query(engine, caller);
                     Assert.AreEqual(trigger == TriggerType.Verification && phase == SmartAccountCallbackPhase.Validation,
@@ -187,22 +178,29 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void NestedAccountsRestoreOuterGrantAndCannotDisposeOutOfOrder()
+        public void NestedAccountEntryIsRefusedAndTheOuterGrantSurvives()
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var outer = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var caller = Context(engine, Root);
-            using var first = authority.EnterTarget(Account, Root, caller.GetState<ExecutionContextState>());
-            using var inner = authority.EnterAccount(OtherAccount);
-            var secondCaller = Context(engine, Child, caller);
-            using var second = authority.EnterTarget(OtherAccount, Child, secondCaller.GetState<ExecutionContextState>());
-            Query(engine, caller);
-            Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
-            Assert.ThrowsExactly<InvalidOperationException>(() => first.Dispose());
-            Assert.ThrowsExactly<InvalidOperationException>(() => inner.Dispose());
-            second.Dispose(); inner.Dispose();
+            var first = authority.EnterTarget(Account, Root, caller.GetState<ExecutionContextState>());
             Query(engine, caller);
             Assert.IsTrue(authority.IsTargetAuthorized(engine, Account));
+            // §3.6: a nested frame cannot open a second account. The entry is
+            // refused before any lease, phase or gas pool is installed, so the
+            // outer authorization is exactly what it was.
+            var nested = Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterAccount(OtherAccount));
+            Assert.AreEqual(SmartAccountModuleProtocol.ErrorReentrancyForbidden, nested.Message);
+            Assert.IsFalse(authority.TryGetExecution(OtherAccount, out _));
+            Assert.IsFalse(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(OtherAccount)));
+            Query(engine, caller);
+            Assert.IsTrue(authority.IsTargetAuthorized(engine, Account));
+            // Scopes still unwind only in reverse order.
+            Assert.ThrowsExactly<InvalidOperationException>(() => outer.Dispose());
+            first.Dispose();
+            Query(engine, caller);
+            Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
         }
 
         [TestMethod]
@@ -210,11 +208,13 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             using var engine = Engine(); var authority = Authority(engine);
             var oldAccount = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var caller = Context(engine, Root);
             var oldGrant = authority.EnterTarget(Account, Root, caller.GetState<ExecutionContextState>());
             authority.Reset();
             Query(engine, caller); Assert.IsFalse(authority.IsTargetAuthorized(engine, Account));
             using var newAccount = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             using var newGrant = authority.EnterTarget(Account, Root, caller.GetState<ExecutionContextState>());
             oldGrant.Dispose(); oldAccount.Dispose();
             Query(engine, caller); Assert.IsTrue(authority.IsTargetAuthorized(engine, Account));
@@ -225,6 +225,7 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var caller = Context(engine, Root);
             using var grant = authority.EnterTarget(Account, Root, caller.GetState<ExecutionContextState>());
             engine.LoadScript(new byte[] { (byte)OpCode.ABORT });
@@ -234,7 +235,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void InvalidIdentitiesPhasesKindsAndRostersCannotInstallAuthority()
+        public void InvalidIdentitiesPhasesAndAnchorsCannotInstallAuthority()
         {
             using var engine = Engine(); var authority = Authority(engine);
             Assert.ThrowsExactly<ArgumentNullException>(() => authority.EnterAccount(null));
@@ -242,17 +243,84 @@ namespace Neo.UnitTests.SmartContract.Native
             var caller = Context(engine, Root); var state = caller.GetState<ExecutionContextState>();
             Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterTarget(Account, Root, state));
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             Assert.ThrowsExactly<ArgumentException>(() => authority.EnterTarget(Account, Child, state));
             Assert.ThrowsExactly<ArgumentNullException>(() => authority.EnterTarget(Account, Root, null));
-            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, (SmartAccountModuleKind)99, Root, SmartAccountCallbackPhase.Validation, state));
-            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root, SmartAccountCallbackPhase.PreExecute, state));
-            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Hook, Root, SmartAccountCallbackPhase.Validation, state));
-            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Hook, Root, (SmartAccountCallbackPhase)99, state));
-            foreach (var roster in new[] { new[] { UInt160.Zero }, new[] { Root }, new[] { Child, Child }, new[] { NativeContract.GAS.Hash }, Enumerable.Range(20, 4).Select(n => Address((byte)n)).ToArray() })
-                Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Verifier, Root, SmartAccountCallbackPhase.Validation, state, roster));
-            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, SmartAccountModuleKind.Hook, Root, SmartAccountCallbackPhase.PreExecute, state, Enumerable.Range(20, 9).Select(n => Address((byte)n)).ToArray()));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterTarget(Account, NativeContract.GAS.Hash, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterTarget(Account, SmartAccountProtocol.ServiceHash, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId, Root,
+                SmartAccountCallbackPhase.None, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId, Root,
+                (SmartAccountCallbackPhase)99, state));
+            // 2 and 4 were the retired hook phases: never a legal grant again.
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId, Root,
+                (SmartAccountCallbackPhase)2, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId, Root,
+                (SmartAccountCallbackPhase)4, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId,
+                NativeContract.GAS.Hash, SmartAccountCallbackPhase.Validation, state));
+            Assert.ThrowsExactly<ArgumentException>(() => authority.EnterModule(Account, ModuleId, Child,
+                SmartAccountCallbackPhase.Validation, state));
             state.Contract = null;
             Assert.ThrowsExactly<ArgumentException>(() => authority.EnterTarget(Account, Root, state));
+        }
+
+        [TestMethod]
+        public void ExecutionStateIsEngineLocalAndPerAccount()
+        {
+            using var engine = Engine(); var authority = Authority(engine);
+            using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
+            var execution = authority.Execution(Account);
+            Assert.AreEqual((byte)SmartAccountCallbackPhase.None, execution.Phase);
+            // One execution context per account: a second open is a re-entry.
+            Assert.ThrowsExactly<InvalidOperationException>(() => authority.OpenExecution(Account));
+            Assert.IsFalse(authority.TryGetExecution(OtherAccount, out _));
+            authority.CloseExecution(Account);
+            Assert.IsFalse(authority.TryGetExecution(Account, out _));
+            Assert.ThrowsExactly<InvalidOperationException>(() => authority.Execution(Account));
+            // The minimal core tracks no aggregate gas pool: a reopened context
+            // starts with exactly the state a fresh one has.
+            authority.OpenExecution(Account);
+            Assert.AreEqual((byte)SmartAccountCallbackPhase.None, authority.Execution(Account).Phase);
+            Assert.AreEqual(BigInteger.Zero, authority.Execution(Account).ActiveModuleId);
+        }
+
+        [TestMethod]
+        public void PhaseGrantsRequireAnOpenExecutionAndClosePhaseResetsTheState()
+        {
+            using var engine = Engine(); var authority = Authority(engine);
+            using var account = authority.EnterAccount(Account);
+            var caller = Context(engine, Root);
+            Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterModule(Account, ModuleId, Root,
+                SmartAccountCallbackPhase.Validation, caller.GetState<ExecutionContextState>()));
+            authority.OpenExecution(Account);
+            using (authority.EnterModule(Account, ModuleId, Root,
+                SmartAccountCallbackPhase.Completion, caller.GetState<ExecutionContextState>()))
+            {
+                Assert.AreEqual((byte)SmartAccountCallbackPhase.Completion, authority.Execution(Account).Phase);
+                Assert.AreEqual(ModuleId, authority.Execution(Account).ActiveModuleId);
+            }
+            authority.ClosePhase(Account);
+            Assert.AreEqual((byte)SmartAccountCallbackPhase.None, authority.Execution(Account).Phase);
+            Assert.AreEqual(BigInteger.Zero, authority.Execution(Account).ActiveModuleId);
+        }
+
+        [TestMethod]
+        public void ProxyIndexOnlyCoversAccountsOfThisInvocation()
+        {
+            using var engine = Engine(); var authority = Authority(engine);
+            using var outer = authority.EnterAccount(Account);
+            Assert.IsTrue(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(Account)));
+            Assert.IsFalse(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(OtherAccount)));
+            Assert.IsFalse(authority.IsAccountProxyActive(Account));
+            Assert.IsFalse(authority.IsAccountProxyActive(null));
+            // §3.6: no second account can be entered, so its proxy can never
+            // become a principal of this invocation.
+            var nested = Assert.ThrowsExactly<InvalidOperationException>(() => authority.EnterAccount(OtherAccount));
+            Assert.AreEqual(SmartAccountModuleProtocol.ErrorReentrancyForbidden, nested.Message);
+            Assert.IsFalse(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(OtherAccount)));
+            Assert.IsTrue(authority.IsAccountProxyActive(SmartAccountProtocol.GetAccountAddress(Account)));
         }
 
         [TestMethod]
@@ -274,6 +342,7 @@ namespace Neo.UnitTests.SmartContract.Native
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 100_000_000, diagnostic: diagnostic.Object);
             var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var actual = engine.LoadContract(target, target.Manifest.Abi.Methods[0], CallFlags.All);
             using var grant = authority.EnterTarget(Account, target.Hash, actual.GetState<ExecutionContextState>());
             int rootSteps = 0, leafSteps = 0, dynamicSteps = 0;
@@ -290,36 +359,20 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void MaximumRostersAndHookPhasesRemainUsable()
+        public void HashArgumentsCannotRebindALiveGrant()
         {
             using var engine = Engine(); var authority = Authority(engine);
             using var account = authority.EnterAccount(Account);
+            authority.OpenExecution(Account);
             var caller = Context(engine, Root);
-            foreach (var kind in new[] { SmartAccountModuleKind.Verifier, SmartAccountModuleKind.Hook })
-            {
-                var phase = kind == SmartAccountModuleKind.Hook ? SmartAccountCallbackPhase.PreExecute : SmartAccountCallbackPhase.PostExecute;
-                var children = Enumerable.Range(20, kind == SmartAccountModuleKind.Hook ? 8 : 3).Select(n => Address((byte)n)).ToArray();
-                using var grant = authority.EnterModule(Account, kind, Root, phase, caller.GetState<ExecutionContextState>(), children);
-                Query(engine, Context(engine, children[^1], caller));
-                Assert.IsTrue(Module(authority, engine, module: children[^1], kind: kind, phase: phase));
-            }
-        }
-
-        [TestMethod]
-        public void HashArgumentsAndChildRosterCannotRebindALiveGrant()
-        {
-            using var engine = Engine(); var authority = Authority(engine);
-            using var account = authority.EnterAccount(Account);
-            var caller = Context(engine, Root);
-            UInt160 rootInput = Address(3), childInput = Address(4);
-            UInt160[] children = [childInput];
-            using var grant = authority.EnterModule(Account, SmartAccountModuleKind.Verifier, rootInput,
-                SmartAccountCallbackPhase.Validation, caller.GetState<ExecutionContextState>(), children);
-            Rebind(rootInput, 42); Rebind(childInput, 43); children[0] = Address(9);
+            UInt160 rootInput = Address(3);
+            using var grant = authority.EnterModule(Account, ModuleId, rootInput,
+                SmartAccountCallbackPhase.Validation, caller.GetState<ExecutionContextState>());
+            Rebind(rootInput, 42);
             Query(engine, Context(engine, Child, caller));
-            Assert.IsTrue(Module(authority, engine, module: Child));
-            Query(engine, Context(engine, childInput, caller));
-            Assert.IsFalse(Module(authority, engine, module: childInput));
+            Assert.IsFalse(Module(authority, engine));
+            Query(engine, caller);
+            Assert.IsTrue(Module(authority, engine));
         }
     }
 }

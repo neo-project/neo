@@ -245,4 +245,4 @@ The audited authority corners of the converged ABI 2 service are:
 - The activation-time profile record (ABI version plus parameter digest) is
   stored under storage key `0x00` and intentionally has no ABI getter; external
   consumers close the identity loop through the raw `getstorage` readback that
-  the neo-os-aa service validator performs after activation.
+  the neo-os-sa service validator performs after activation.

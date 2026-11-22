@@ -9,7 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-// GENERATED from neo-os-aa implementations/native/core/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
+// GENERATED from neo-os-sa implementations/native/core/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
 
 #pragma warning disable IDE0051
 
@@ -21,65 +21,114 @@ using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Numerics;
 using Array = Neo.VM.Types.Array;
+using Boolean = Neo.VM.Types.Boolean;
 
 namespace Neo.SmartContract.Native
 {
-    /// <summary>The complete hardfork-gated native SmartAccount service.</summary>
+    /// <summary>
+    /// Hardfork-gated native SmartAccount service implementing the SA module
+    /// protocol v4 (docs/SA-MODULE-PROTOCOL.md). The exported method names,
+    /// argument positions and return layouts are the protocol surface; only the
+    /// execution substrate (native storage and the engine-local invocation
+    /// context) is specific to this build.
+    /// </summary>
     public sealed partial class SmartAccount : NativeContract
     {
         private const long BaseCpuFee = 1 << 15;
-        internal const string ParameterDigest = "ae557647b63789c7af0a8c7816dc90d5c0d7e65afb78ce3c669de9a01ce3c91a";
-        private const byte ProxyPrefix = 0x11, PendingCallPrefix = 0x30, DependencyPrefix = 0x40;
+
+        /// <summary>
+        /// sha256("NeoSmartAccount/Profile" ‖ 0x04 ‖ canonical v4 parameter
+        /// JSON), pinned in docs/proposals/smartaccount-native-profile-v4-parameters.json.
+        /// </summary>
+        internal const string ParameterDigest = "a19f919c57da04c9546e8db27913a6421b577273b1803545d92a7c4361d53635";
+
+        /// <summary>Legacy 0x11 index of registered native proxy addresses (read-only input).</summary>
+        private const byte ProxyPrefix = 0x11;
+
+        internal const string AccountImplementationId = "NativeSmartAccount/v4";
+
         public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_SmartAccountV1];
 
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 0, "AccountCreated", "accountId", ContractParameterType.Hash160, "accountAddress", ContractParameterType.Hash160, "custodyAddress", ContractParameterType.Hash160, "verifier", ContractParameterType.Hash160, "hook", ContractParameterType.Hash160, "recoveryAddress", ContractParameterType.Hash160)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 1, "VerifierChangeProposed", "accountId", ContractParameterType.Hash160, "verifier", ContractParameterType.Hash160, "activateAt", ContractParameterType.Integer, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 2, "VerifierChanged", "accountId", ContractParameterType.Hash160, "verifier", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 3, "VerifierChangeCancelled", "accountId", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 4, "HookChangeProposed", "accountId", ContractParameterType.Hash160, "hook", ContractParameterType.Hash160, "activateAt", ContractParameterType.Integer, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 5, "HookChanged", "accountId", ContractParameterType.Hash160, "hook", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 6, "HookChangeCancelled", "accountId", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 7, "RecoveryAddressChangeProposed", "accountId", ContractParameterType.Hash160, "recoveryAddress", ContractParameterType.Hash160, "activateAt", ContractParameterType.Integer, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 8, "RecoveryAddressChanged", "accountId", ContractParameterType.Hash160, "recoveryAddress", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 9, "RecoveryAddressChangeCancelled", "accountId", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 10, "RecoveryProposed", "accountId", ContractParameterType.Hash160, "newCustodyAddress", ContractParameterType.Hash160, "executeAt", ContractParameterType.Integer, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 11, "RecoveryCancelled", "accountId", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 12, "RecoveryExecuted", "accountId", ContractParameterType.Hash160, "oldCustodyAddress", ContractParameterType.Hash160, "newCustodyAddress", ContractParameterType.Hash160, "configurationNonce", ContractParameterType.Integer, "authorityEpoch", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 13, "AccountFrozen", "accountId", ContractParameterType.Hash160)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 14, "AccountUnfrozen", "accountId", ContractParameterType.Hash160)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 15, "UserOpExecuted", "accountId", ContractParameterType.Hash160, "targetContract", ContractParameterType.Hash160, "method", ContractParameterType.String, "nonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 16, "ModuleCallPending", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "module", ContractParameterType.Hash160, "method", ContractParameterType.String, "matureAt", ContractParameterType.Integer, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 17, "ModuleCallSettled", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 18, "ModuleCallCancelled", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "configurationNonce", ContractParameterType.Integer)]
-        [ContractEvent(Hardfork.HF_SmartAccountV1, 19, "ModuleDependenciesChanged", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "activeChildren", ContractParameterType.Array, "configurationNonce", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 0, "AccountRegistered", "accountId", ContractParameterType.Hash160, "custody", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 1, "ModuleInstalled", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "moduleHash", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 2, "ModuleRemoved", "accountId", ContractParameterType.Hash160, "moduleType", ContractParameterType.String, "moduleHash", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 3, "UserOpExecuted", "accountId", ContractParameterType.Hash160, "targetContract", ContractParameterType.Hash160, "method", ContractParameterType.String, "nonce", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 4, "ModuleInstanceInstalled", "accountId", ContractParameterType.Hash160, "moduleId", ContractParameterType.Integer, "moduleType", ContractParameterType.Integer, "contractHash", ContractParameterType.Hash160, "credentialGeneration", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 5, "ModuleInstanceRemoved", "accountId", ContractParameterType.Hash160, "moduleId", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 6, "NonceChannelOpened", "accountId", ContractParameterType.Hash160, "channelDigest", ContractParameterType.ByteArray)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 7, "NonceChannelExhausted", "accountId", ContractParameterType.Hash160, "channelDigest", ContractParameterType.ByteArray)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 8, "AccountFrozen", "accountId", ContractParameterType.Hash160, "authorityEpoch", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 9, "AccountUnfrozen", "accountId", ContractParameterType.Hash160, "authorityEpoch", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 10, "ModuleCredentialsRevoked", "accountId", ContractParameterType.Hash160, "moduleId", ContractParameterType.Integer, "credentialGeneration", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 11, "RecoveryPolicySet", "accountId", ContractParameterType.Hash160, "recoveryAuthority", ContractParameterType.Hash160, "recoveryTimelockMs", ContractParameterType.Integer, "ownerOnlyRecovery", ContractParameterType.Boolean)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 12, "AccountReset", "accountId", ContractParameterType.Hash160, "custody", ContractParameterType.Hash160, "authorityEpoch", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_SmartAccountV1, 13, "BuiltinAuthorizationSet", "accountId", ContractParameterType.Hash160, "defaultOperationAuthorization", ContractParameterType.Boolean, "defaultMessageAuthorization", ContractParameterType.Boolean)]
+        // Intent and message-signature lifecycle events are gone with their
+        // features: those transitions are user-space module concerns and this
+        // core can no longer reach them. The four landing-path events above
+        // are different: the state they report is core-owned (0x51/0x52), so
+        // only the core can emit them (spec §7.1/§12.5/§14.2, R-07-14).
         internal SmartAccount() { }
 
         protected override void OnManifestCompose(IsHardforkEnabledDelegate checker, uint height, ContractManifest manifest)
         {
             if (checker(Hardfork.HF_SmartAccountV1, height))
-                manifest.Extra = new JObject { ["smartAccount"] = new JObject { ["abiVersion"] = SmartAccountProtocol.Version, ["profileParameterDigest"] = ParameterDigest } };
+                manifest.Extra = new JObject { ["smartAccount"] = new JObject
+                {
+                    ["abiVersion"] = SmartAccountProtocol.Version,
+                    ["profileParameterDigest"] = ParameterDigest
+                } };
         }
 
         internal override ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardfork)
         {
             if (hardfork == Hardfork.HF_SmartAccountV1)
-                engine.SnapshotCache.Add(CreateStorageKey(0), new StorageItem(BinarySerializer.Serialize(
-                    new Array([(int)SmartAccountProtocol.Version, Convert.FromHexString(ParameterDigest)]), 128, 8)));
+                engine.SnapshotCache.Add(Key(SmartAccountProtocol.GetProtocolKey()), new StorageItem(
+                    BinarySerializer.Serialize(new Array([(int)SmartAccountProtocol.Version, false]), 128, 8)));
             return ContractTask.CompletedTask;
         }
 
-        private StorageKey AccountKey(UInt160 id) => new() { Id = Id, Key = SmartAccountProtocol.GetAccountKey(id) };
-        private StorageKey NonceKey(UInt160 id, BigInteger channel) => new() { Id = Id, Key = SmartAccountProtocol.GetNonceKey(id, channel) };
-        private StorageKey RoleKey(byte prefix, UInt160 id, SmartAccountModuleKind kind) => new KeyBuilder(Id, prefix).Add(id).Add((byte)kind);
+        // ========================================================================
+        // 1. Storage, time and notification helpers
+        // ========================================================================
+
+        private StorageKey Key(byte[] content) => new() { Id = Id, Key = content };
+
+        private bool TryRead(IReadOnlyStore snapshot, byte[] content, out ReadOnlyMemory<byte> value)
+        {
+            if (snapshot.TryGet(Key(content), out StorageItem? item) && item is not null)
+            {
+                value = item.Value;
+                return true;
+            }
+            value = default;
+            return false;
+        }
+
+        private byte[] Read(IReadOnlyStore snapshot, byte[] content) =>
+            TryRead(snapshot, content, out var value)
+                ? value.ToArray()
+                : throw new InvalidOperationException(SmartAccountModuleProtocol.ErrorAccountNotFound);
+
+        private void Write(ApplicationEngine engine, byte[] content, byte[] value) =>
+            engine.Put(new StorageContext { Id = Id }, content, value);
+
+        private void Delete(ApplicationEngine engine, byte[] content) =>
+            engine.SnapshotCache.Delete(Key(content));
+
         private static ulong Now(ApplicationEngine engine) => engine.PersistingBlock?.Timestamp ??
             Ledger.GetHeader(engine.SnapshotCache, Ledger.CurrentHash(engine.SnapshotCache))?.Timestamp ??
             throw new InvalidOperationException("SmartAccount requires a known ledger timestamp.");
+
         private static void RequireApplication(ApplicationEngine engine)
         {
-            if (engine.Trigger != TriggerType.Application) throw new InvalidOperationException("This SmartAccount method requires Application trigger.");
+            if (engine.Trigger != TriggerType.Application)
+                throw new InvalidOperationException("This SmartAccount method requires Application trigger.");
         }
+
         private static SmartAccountInvocationContext Context(ApplicationEngine engine)
         {
             var context = engine.GetState<SmartAccountInvocationContext>();
@@ -91,224 +140,261 @@ namespace Neo.SmartContract.Native
             return context;
         }
 
-        private void ValidateRegisteredAuthorities(IReadOnlyStore snapshot, SmartAccountState state)
+        private void Notify(ApplicationEngine engine, string name, params StackItem[] fields) =>
+            engine.SendNotification(Hash, name, new Array(fields));
+
+        private static bool Witness(ApplicationEngine engine, UInt160 address) =>
+            address != UInt160.Zero && engine.CheckWitnessInternal(address);
+
+        private static void Require(bool condition, string error)
         {
-            foreach (UInt160 authority in state.GetAuthorities())
-                if (IsRegisteredProxy(snapshot, authority))
-                    throw new InvalidOperationException("A current or pending SmartAccount authority cannot be a registered native proxy.");
+            if (!condition) throw new InvalidOperationException(error);
         }
 
-        private void ValidateAuthorityTransition(ApplicationEngine engine, SmartAccountState? prior, SmartAccountState next)
+        private static void RequireAccountId(UInt160 accountId)
         {
-            ValidateRegisteredAuthorities(engine.SnapshotCache, next);
-            HashSet<UInt160> retained = new(prior?.GetAuthorities() ?? []);
-            foreach (UInt160 authority in next.GetAuthorities())
-                if (!retained.Contains(authority) && !Witness(engine, authority))
-                    throw new InvalidOperationException("Every newly introduced nonzero authority must witness the transition.");
+            SmartAccountProtocol.RequireIdentity(accountId);
         }
 
-        private SmartAccountState? ReadState(IReadOnlyStore snapshot, UInt160 id)
-        {
-            if (!snapshot.TryGet(AccountKey(id), out var item)) return null;
-            var state = SmartAccountState.Deserialize(id, item.Value);
-            ValidateRegisteredAuthorities(snapshot, state);
-            return state;
-        }
-        private SmartAccountState RequireState(IReadOnlyStore snapshot, UInt160 id) => ReadState(snapshot, id) ?? throw new InvalidOperationException("The SmartAccount is not registered.");
-        private void Put(ApplicationEngine engine, StorageKey key, byte[] value) => engine.Put(new StorageContext { Id = Id }, key.Key.ToArray(), value);
-        private void Save(ApplicationEngine engine, SmartAccountState state)
-        {
-            var prior = ReadState(engine.SnapshotCache, state.AccountId);
-            ValidateAuthorityTransition(engine, prior, state);
-            if (prior is not null && prior.ConfigurationNonce != state.ConfigurationNonce)
-                // Every configuration nonce advance voids any pending module-call
-                // intent (prefix 0x30). Notify the settlement so indexers can drop
-                // their pending-call view without replaying raw storage.
-                foreach (var kind in new[] { SmartAccountModuleKind.Verifier, SmartAccountModuleKind.Hook })
-                {
-                    var key = RoleKey(PendingCallPrefix, state.AccountId, kind);
-                    if (engine.SnapshotCache.Contains(key))
-                    {
-                        engine.SnapshotCache.Delete(key);
-                        Notify(engine, "ModuleCallSettled", state.AccountId.ToArray(), ModuleTypeName(kind), new BigInteger(state.ConfigurationNonce));
-                    }
-                }
-            if (prior is not null && prior.AuthorityEpoch != state.AuthorityEpoch)
-                // An authority-epoch advance orphans the whole dependency registry
-                // (prefix 0x40). Notify the empty roster for the same reason.
-                foreach (var kind in new[] { SmartAccountModuleKind.Verifier, SmartAccountModuleKind.Hook })
-                {
-                    var key = RoleKey(DependencyPrefix, state.AccountId, kind);
-                    if (engine.SnapshotCache.Contains(key))
-                    {
-                        engine.SnapshotCache.Delete(key);
-                        Notify(engine, "ModuleDependenciesChanged", state.AccountId.ToArray(), ModuleTypeName(kind), new Array(), new BigInteger(state.ConfigurationNonce));
-                    }
-                }
-            Put(engine, AccountKey(state.AccountId), state.Serialize());
-        }
-        private void Notify(ApplicationEngine engine, string name, params StackItem[] fields) => engine.SendNotification(Hash, name, new Array(fields));
-        private static bool Witness(ApplicationEngine engine, UInt160 address) => address != UInt160.Zero && engine.CheckWitnessInternal(address);
-        private static SmartAccountModuleKind Kind(string type) => type switch { "verifier" => SmartAccountModuleKind.Verifier, "hook" => SmartAccountModuleKind.Hook, _ => throw new ArgumentException("Unknown SmartAccount module type.", nameof(type)) };
-        private static string ModuleTypeName(SmartAccountModuleKind kind) => kind == SmartAccountModuleKind.Verifier ? "verifier" : "hook";
-        private static SmartAccountModuleBinding? Binding(SmartAccountState state, SmartAccountModuleKind kind) => kind == SmartAccountModuleKind.Verifier ? state.Verifier : state.Hook;
+        // ========================================================================
+        // 2. Account control accessors
+        // ========================================================================
 
-        internal bool IsRegisteredProxy(IReadOnlyStore snapshot, UInt160 proxy) => snapshot.TryGet(CreateStorageKey(ProxyPrefix, proxy), out _);
+        private AccountControl? TryControl(IReadOnlyStore snapshot, UInt160 accountId) =>
+            TryRead(snapshot, SmartAccountProtocol.GetAccountControlKey(accountId), out var value)
+                ? AccountControl.Decode(value)
+                : null;
 
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
-        private static BigInteger GetVersion() => SmartAccountProtocol.Version;
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private StackItem GetAccount(IReadOnlyStore snapshot, UInt160 accountId) => ReadState(snapshot, accountId)?.ToStackItem() ?? StackItem.Null;
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private UInt160 GetAccountAddress(IReadOnlyStore snapshot, UInt160 accountId) => RequireState(snapshot, accountId).AccountAddress;
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private BigInteger GetNonce(IReadOnlyStore snapshot, UInt160 accountId, BigInteger channel)
+        private AccountControl RequireControl(IReadOnlyStore snapshot, UInt160 accountId) =>
+            TryControl(snapshot, accountId) ?? throw new InvalidOperationException(
+                SmartAccountModuleProtocol.ErrorAccountNotFound);
+
+        private void SaveControl(ApplicationEngine engine, UInt160 accountId, AccountControl control) =>
+            Write(engine, SmartAccountProtocol.GetAccountControlKey(accountId), control.Serialize());
+
+        /// <summary>A configuration transition requires an idle account execution context.</summary>
+        private static void AssertAccountIdle(ApplicationEngine engine, UInt160 accountId)
         {
-            _ = RequireState(snapshot, accountId);
-            var key = NonceKey(accountId, channel);
-            BigInteger value = snapshot.TryGet(key, out var item) ? new BigInteger(item.Value.Span) : BigInteger.Zero;
-            if (value < 0 || value > SmartAccountProtocol.ExhaustedSequence) throw new FormatException("The stored channel cursor is invalid.");
-            return value;
+            if (Context(engine).TryGetExecution(accountId, out _))
+                throw new InvalidOperationException(SmartAccountModuleProtocol.ErrorReentrancyForbidden);
         }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private BigInteger GetAuthorityEpoch(IReadOnlyStore snapshot, UInt160 accountId) => RequireState(snapshot, accountId).AuthorityEpoch;
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private byte[] GetAuthorizationDomain(ApplicationEngine engine, UInt160 accountId)
+
+        private static void RequireCustody(ApplicationEngine engine, AccountControl control)
         {
-            var state = RequireState(engine.SnapshotCache, accountId);
-            return SmartAccountProtocol.GetAuthorizationDomain(engine.ProtocolSettings.Network, accountId, state.AuthorityEpoch, state.ConfigurationNonce);
+            Require(Witness(engine, control.Custody), SmartAccountModuleProtocol.ErrorUnauthorized);
         }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private byte[] GetOperationDigest(ApplicationEngine engine, UInt160 accountId, Array op)
+
+        private static SmartAccountStatus RequireActive(AccountControl control)
         {
-            var state = RequireState(engine.SnapshotCache, accountId);
-            return SmartAccountProtocol.GetOperationDigest(engine.ProtocolSettings.Network, accountId, op, state.AuthorityEpoch, state.ConfigurationNonce);
-        }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
-        private static bool HasModuleContext(ApplicationEngine engine, UInt160 accountId, string moduleType, UInt160 module, string phase)
-        {
-            if (moduleType is not ("verifier" or "hook")) return false;
-            SmartAccountCallbackPhase? selected = phase switch
+            switch (control.Status)
             {
-                "validation" => SmartAccountCallbackPhase.Validation,
-                "preExecute" => SmartAccountCallbackPhase.PreExecute,
-                "postExecute" => SmartAccountCallbackPhase.PostExecute,
-                "configuration" => SmartAccountCallbackPhase.Configuration,
-                "cleanup" => SmartAccountCallbackPhase.Cleanup,
-                _ => null
-            };
-            return selected is { } value && (engine.GetState<SmartAccountInvocationContext>()?.IsModuleAuthorized(engine, accountId, Kind(moduleType), module, value) ?? false);
-        }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
-        private static bool IsAccountAuthorized(ApplicationEngine engine, UInt160 accountId) => engine.GetState<SmartAccountInvocationContext>()?.IsTargetAuthorized(engine, accountId) ?? false;
-
-        private async ContractTask<SmartAccountModuleBinding?> Admit(ApplicationEngine engine, UInt160 module, SmartAccountModuleKind kind)
-        {
-            if (module == UInt160.Zero) return null;
-            var binding = Inspect(engine, module, kind);
-            if (await SmartAccountModulePolicy.DiscoverAsync(engine, binding, kind, false)) RequireCompositeProfile(engine, binding, kind);
-            return binding;
-        }
-        private SmartAccountModuleBinding Inspect(ApplicationEngine engine, UInt160 module, SmartAccountModuleKind kind, SmartAccountModuleBinding? expected = null)
-        {
-            engine.AddNativeCpuFee(BaseCpuFee);
-            return SmartAccountModulePolicy.Inspect(engine.SnapshotCache, module, kind, expected);
+                case SmartAccountStatus.Frozen:
+                    throw new InvalidOperationException(SmartAccountModuleProtocol.ErrorAccountFrozen);
+                case SmartAccountStatus.MigrationRequired:
+                    throw new InvalidOperationException(SmartAccountModuleProtocol.ErrorMigrationRequired);
+                case SmartAccountStatus.Active:
+                    return SmartAccountStatus.Active;
+                default:
+                    throw new InvalidOperationException(SmartAccountModuleProtocol.ErrorAccountStatus);
+            }
         }
 
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private async ContractTask<UInt160> RegisterAccount(ApplicationEngine engine, UInt160 custodyAddress, byte[] salt, UInt160 verifier, UInt160 hook, UInt160 recoveryAddress)
+        // ========================================================================
+        // 3. Registration (spec §10 exception list: atomic initial install)
+        // ========================================================================
+
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        private async ContractTask CreateAccount(ApplicationEngine engine, UInt160 accountId, UInt160 custody,
+            byte[] salt, BigInteger recoveryTimelockMs, Array actions)
+        {
+            await CreateAccountCoreAsync(engine, accountId, custody, salt, recoveryTimelockMs, actions);
+        }
+
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        private async ContractTask CreateAccounts(ApplicationEngine engine, UInt160[] accountIds, UInt160 custody,
+            byte[][] salts, BigInteger recoveryTimelockMs)
         {
             RequireApplication(engine);
-            var empty = SmartAccountState.Create(engine.ProtocolSettings.Network, custodyAddress, salt, null, null, recoveryAddress, Witness(engine, custodyAddress));
-            ValidateAuthorityTransition(engine, null, empty);
-            using var locked = Context(engine).EnterAccount(empty.AccountId);
-            if (ReadState(engine.SnapshotCache, empty.AccountId) is not null || IsRegisteredProxy(engine.SnapshotCache, empty.AccountAddress))
-                throw new InvalidOperationException("The SmartAccount identity or proxy is already registered.");
-            var verifierBinding = await Admit(engine, verifier, SmartAccountModuleKind.Verifier);
-            var hookBinding = await Admit(engine, hook, SmartAccountModuleKind.Hook);
-            var state = SmartAccountState.Create(engine.ProtocolSettings.Network, custodyAddress, salt, verifierBinding, hookBinding, recoveryAddress, true);
-            Save(engine, state);
-            Put(engine, CreateStorageKey(ProxyPrefix, state.AccountAddress), state.AccountId.ToArray());
-            Notify(engine, "AccountCreated", state.AccountId.ToArray(), state.AccountAddress.ToArray(), custodyAddress.ToArray(), verifier.ToArray(), hook.ToArray(), recoveryAddress.ToArray());
-            return state.AccountId;
+            if (accountIds is null || salts is null || accountIds.Length != salts.Length
+                || accountIds.Length is 0 or > 64)
+                throw new FormatException("The account batch requires 1..64 id/salt pairs.");
+            for (int i = 0; i < accountIds.Length; i++)
+                await CreateAccountCoreAsync(engine, accountIds[i], custody, salts[i], recoveryTimelockMs, new Array());
         }
 
-        private void Transition(ApplicationEngine engine, UInt160 id, Func<SmartAccountState, SmartAccountState> change,
-            string notification, Func<SmartAccountState, SmartAccountState, StackItem[]> fields)
+        private async ContractTask CreateAccountCoreAsync(ApplicationEngine engine, UInt160 accountId,
+            UInt160 custody, byte[] salt, BigInteger recoveryTimelockMs, Array actions)
         {
-            RequireApplication(engine); using var locked = Context(engine).EnterAccount(id);
-            var prior = RequireState(engine.SnapshotCache, id); var next = change(prior);
-            Save(engine, next); Notify(engine, notification, fields(prior, next));
-        }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void ProposeRecoveryAddress(ApplicationEngine engine, UInt160 accountId, UInt160 recovery) =>
-            Transition(engine, accountId, s => s.ProposeRecoveryAddress(recovery, Now(engine), Witness(engine, s.CustodyAddress)), "RecoveryAddressChangeProposed", (p, n) => [accountId.ToArray(), recovery.ToArray(), new BigInteger(Now(engine) + SmartAccountState.ModuleChangeDelayMs), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void ActivateRecoveryAddress(ApplicationEngine engine, UInt160 accountId) =>
-            Transition(engine, accountId, s => s.ActivateRecoveryAddress(Now(engine)), "RecoveryAddressChanged", (p, n) => [accountId.ToArray(), n.RecoveryAddress.ToArray(), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void CancelRecoveryAddress(ApplicationEngine engine, UInt160 accountId) =>
-            Transition(engine, accountId, s => s.CancelRecoveryAddress(Witness(engine, s.CustodyAddress)), "RecoveryAddressChangeCancelled", (p, n) => [accountId.ToArray(), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void ProposeRecovery(ApplicationEngine engine, UInt160 accountId, UInt160 newCustody) =>
-            Transition(engine, accountId, s => s.ProposeRecovery(newCustody, Now(engine), Witness(engine, s.RecoveryAddress)), "RecoveryProposed", (p, n) => [accountId.ToArray(), newCustody.ToArray(), new BigInteger(Now(engine) + SmartAccountState.CustodyRecoveryDelayMs), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void ExecuteRecovery(ApplicationEngine engine, UInt160 accountId) =>
-            Transition(engine, accountId, s => s.ExecuteRecovery(Now(engine)), "RecoveryExecuted", (p, n) => [accountId.ToArray(), p.CustodyAddress.ToArray(), n.CustodyAddress.ToArray(), new BigInteger(n.ConfigurationNonce), new BigInteger(n.AuthorityEpoch)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void CancelRecovery(ApplicationEngine engine, UInt160 accountId) =>
-            Transition(engine, accountId, s => s.CancelRecovery(Now(engine), Witness(engine, s.CustodyAddress), Witness(engine, s.RecoveryAddress)), "RecoveryCancelled", (p, n) => [accountId.ToArray(), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void Freeze(ApplicationEngine engine, UInt160 accountId) =>
-            // M-2 (documented behavior): the underlying Advance() voids every pending
-            // intent (module changes, recovery-address change, custody recovery) and
-            // bumps the configuration nonce. AccountFrozen/AccountUnfrozen deliberately
-            // keep their minimal Hash160 payload: clients must treat any nonce change
-            // observed via getAccount as invalidating pending state rather than relying
-            // on per-pending summaries embedded in the event.
-            Transition(engine, accountId, s => s.Freeze(Witness(engine, s.RecoveryAddress)), "AccountFrozen", (p, n) => [accountId.ToArray()]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void Unfreeze(ApplicationEngine engine, UInt160 accountId) =>
-            // M-2 (documented behavior): see Freeze; Advance() voids all pending
-            // intents and the event payload intentionally reports only the account.
-            Transition(engine, accountId, s => s.Unfreeze(Witness(engine, s.CustodyAddress), Witness(engine, s.RecoveryAddress)), "AccountUnfrozen", (p, n) => [accountId.ToArray()]);
+            RequireApplication(engine);
+            RequireAccountId(accountId);
+            SmartAccountProtocol.RequireIdentity(custody);
+            Require(salt is not null, SmartAccountModuleProtocol.ErrorOperationMalformed);
+            Require(Witness(engine, custody), SmartAccountModuleProtocol.ErrorUnauthorized);
 
-        private async ContractTask ProposeModule(ApplicationEngine engine, UInt160 id, UInt160 module, SmartAccountModuleKind kind)
-        {
-            RequireApplication(engine); using var locked = Context(engine).EnterAccount(id);
-            var state = RequireState(engine.SnapshotCache, id);
-            _ = state.ProposeModule(kind, null, Now(engine), Witness(engine, state.CustodyAddress));
-            var binding = await Admit(engine, module, kind);
-            var next = state.ProposeModule(kind, binding, Now(engine), true); Save(engine, next);
-            Notify(engine, kind == SmartAccountModuleKind.Verifier ? "VerifierChangeProposed" : "HookChangeProposed",
-                id.ToArray(), module.ToArray(), new BigInteger(Now(engine) + SmartAccountState.ModuleChangeDelayMs), new BigInteger(state.ConfigurationNonce));
-        }
-        private async ContractTask ActivateModule(ApplicationEngine engine, UInt160 id, SmartAccountModuleKind kind)
-        {
-            RequireApplication(engine); using var locked = Context(engine).EnterAccount(id);
-            var state = RequireState(engine.SnapshotCache, id); var next = state.ActivateModule(kind, Now(engine));
-            var replacement = Binding(next, kind);
-            if (replacement is not null)
+            using var locked = Context(engine).EnterAccount(accountId);
+            Require(TryControl(engine.SnapshotCache, accountId) is null,
+                SmartAccountModuleProtocol.ErrorOperationMalformed);
+            Require(SmartAccountProtocol.GetAccountId(custody, salt) == accountId,
+                SmartAccountModuleProtocol.ErrorOperationMalformed);
+            AssertAccountIdle(engine, accountId);
+
+            ulong timelock = (ulong)SmartAccountProtocol.UInt64(recoveryTimelockMs == 0
+                ? new BigInteger(AccountControl.RecoveryTimelockMinMs)
+                : recoveryTimelockMs);
+            Require(timelock >= AccountControl.RecoveryTimelockMinMs
+                && timelock <= AccountControl.RecoveryTimelockMaxMs,
+                SmartAccountModuleProtocol.ErrorOperationMalformed);
+
+            actions ??= new Array();
+            Require(actions.Count <= SmartAccountModuleProtocol.MaxActionsPerRegistration,
+                SmartAccountModuleProtocol.ErrorModuleLimitActions);
+            foreach (StackItem action in actions)
+                ValidateActionShape(action);
+
+            AccountControl control = AccountControl.Create(custody, timelock);
+            SaveControl(engine, accountId, control);
+
+            if (actions.Count > 0)
             {
-                _ = Inspect(engine, replacement.Contract, kind, replacement);
-                if (await SmartAccountModulePolicy.DiscoverAsync(engine, replacement, kind, false)) RequireCompositeProfile(engine, replacement, kind);
+                await ExecuteRegistrationActionsAsync(engine, accountId, control, actions);
+                if (CountModulesOfType(engine.SnapshotCache, accountId,
+                        SmartAccountModuleProtocol.ModuleTypeCodeValidator) == 0)
+                    Require(control.DefaultOperationAuthorization, SmartAccountModuleProtocol.ErrorOperationMalformed);
+                control.Advance();
+                SaveControl(engine, accountId, control);
             }
-            await CleanupRoot(engine, state, kind);
-            Save(engine, next);
-            Notify(engine, kind == SmartAccountModuleKind.Verifier ? "VerifierChanged" : "HookChanged",
-                id.ToArray(), (replacement?.Contract ?? UInt160.Zero).ToArray(), new BigInteger(next.ConfigurationNonce));
+
+            Notify(engine, "AccountRegistered", accountId.ToArray(), custody.ToArray());
         }
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private ContractTask ProposeVerifier(ApplicationEngine engine, UInt160 accountId, UInt160 verifier) => ProposeModule(engine, accountId, verifier, SmartAccountModuleKind.Verifier);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private ContractTask ActivateVerifier(ApplicationEngine engine, UInt160 accountId) => ActivateModule(engine, accountId, SmartAccountModuleKind.Verifier);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void CancelVerifier(ApplicationEngine engine, UInt160 accountId) => Transition(engine, accountId, s => s.CancelModule(SmartAccountModuleKind.Verifier, Witness(engine, s.CustodyAddress)), "VerifierChangeCancelled", (p, n) => [accountId.ToArray(), new BigInteger(n.ConfigurationNonce)]);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private ContractTask ProposeHook(ApplicationEngine engine, UInt160 accountId, UInt160 hook) => ProposeModule(engine, accountId, hook, SmartAccountModuleKind.Hook);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private ContractTask ActivateHook(ApplicationEngine engine, UInt160 accountId) => ActivateModule(engine, accountId, SmartAccountModuleKind.Hook);
-        [ContractMethod(Hardfork.HF_SmartAccountV1, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void CancelHook(ApplicationEngine engine, UInt160 accountId) => Transition(engine, accountId, s => s.CancelModule(SmartAccountModuleKind.Hook, Witness(engine, s.CustodyAddress)), "HookChangeCancelled", (p, n) => [accountId.ToArray(), new BigInteger(n.ConfigurationNonce)]);
+
+        // ========================================================================
+        // 4. Freeze and unfreeze (spec §7.5/§10)
+        // ========================================================================
+
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        private void FreezeAccount(ApplicationEngine engine, UInt160 accountId)
+        {
+            RequireApplication(engine);
+            RequireAccountId(accountId);
+            using var locked = Context(engine).EnterAccount(accountId);
+            AccountControl control = RequireControl(engine.SnapshotCache, accountId);
+            RequireCustody(engine, control);
+            AssertAccountIdle(engine, accountId);
+            Require(control.Status != SmartAccountStatus.Frozen, SmartAccountModuleProtocol.ErrorAccountFrozen);
+
+            control.Status = SmartAccountStatus.Frozen;
+            control.AuthorityEpoch += 1;
+            control.ConfigurationNonce += 1;
+            control.ControlRevision += 1;
+            SaveControl(engine, accountId, control);
+            Notify(engine, "AccountFrozen", accountId.ToArray(), new BigInteger(control.AuthorityEpoch));
+        }
+
+        /// <summary>
+        /// Ends a freeze (spec §10). Authorized by the custody witness or by the
+        /// witness of an already installed module contract — the governance shape
+        /// a user-space governance module uses. The core holds no thaw timelock:
+        /// delaying a thaw is the responsibility of the governance module that
+        /// gated the call. The transition advances the authority epoch, the
+        /// configuration nonce and the control revision, which kills every
+        /// signature, configuration and nonce channel that predates the thaw.
+        /// </summary>
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        private void UnfreezeAccount(ApplicationEngine engine, UInt160 accountId)
+        {
+            RequireApplication(engine);
+            RequireAccountId(accountId);
+            using var locked = Context(engine).EnterAccount(accountId);
+            AccountControl control = RequireControl(engine.SnapshotCache, accountId);
+            AssertAccountIdle(engine, accountId);
+            Require(control.Status != SmartAccountStatus.MigrationRequired,
+                SmartAccountModuleProtocol.ErrorMigrationRequired);
+            Require(control.Status == SmartAccountStatus.Frozen, SmartAccountModuleProtocol.ErrorAccountStatus);
+            RequireModuleAdministration(engine, accountId, control);
+
+            control.Status = SmartAccountStatus.Active;
+            // §8: a thaw advances the authority epoch and the configuration
+            // nonce, so every operation and configuration signed before the
+            // freeze is stale — and it advances the control revision because
+            // the control record changed. The core holds no thaw delay of its
+            // own; a user-space governance module owns that policy.
+            control.AuthorityEpoch += 1;
+            control.ConfigurationNonce += 1;
+            control.ControlRevision += 1;
+            SaveControl(engine, accountId, control);
+            Notify(engine, SmartAccountModuleProtocol.EventNameAccountUnfrozen, accountId.ToArray(),
+                new BigInteger(control.AuthorityEpoch));
+        }
+
+        // ========================================================================
+        // 5. Protocol and account queries (spec §3.3/§9)
+        // ========================================================================
+
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
+        private static string GetAccountImplementationId() => AccountImplementationId;
+
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        private Array GetProtocolInfo(IReadOnlyStore snapshot)
+        {
+            // [version, migrationModeOpen]. A core that has not opened its
+            // migration mode yet (or a snapshot that was never initialized with
+            // the hardfork) answers the default instead of faulting a read-only
+            // query.
+            if (!TryRead(snapshot, SmartAccountProtocol.GetProtocolKey(), out var value))
+                return new Array([(BigInteger)SmartAccountProtocol.Version, false]);
+            Array record = SmartAccountRecordCodec.Decode(value);
+            return new Array([record[0], record[1]]);
+        }
+
+        /// <summary>
+        /// Aggregated account descriptor, non-faulting for unknown accounts.
+        /// Layout: [exists, status, custody, recoveryAuthority, authorityEpoch,
+        /// configurationNonce, recoveryTimelockMs, defaultOperationAuthorization,
+        /// defaultMessageAuthorization, ownerOnlyRecovery, hookOrderRevision,
+        /// controlRevision, recoveryPending, recoveryMatureAt,
+        /// marketEscrowActive, legacyRow]. The recovery, message and hook slots
+        /// are retained for ABI stability and report their inactive value: those
+        /// transitions are user-space module concerns.
+        /// </summary>
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        private Array GetAccount(IReadOnlyStore snapshot, UInt160 accountId)
+        {
+            RequireAccountId(accountId);
+            AccountControl? control = TryControl(snapshot, accountId);
+            if (control is null)
+                return new Array([false, (BigInteger)0, UInt160.Zero.ToArray(), UInt160.Zero.ToArray(),
+                    (BigInteger)0, (BigInteger)0, (BigInteger)0, false, false, false,
+                    (BigInteger)0, (BigInteger)0, false, (BigInteger)0, false, false]);
+            return new Array([
+                true,
+                (int)control.Status,
+                control.Custody.ToArray(),
+                control.RecoveryAuthority.ToArray(),
+                new BigInteger(control.AuthorityEpoch),
+                new BigInteger(control.ConfigurationNonce),
+                new BigInteger(control.RecoveryTimelockMs),
+                control.DefaultOperationAuthorization,
+                control.DefaultMessageAuthorization,
+                control.OwnerOnlyRecovery,
+                new BigInteger(control.HookOrderRevision),
+                new BigInteger(control.ControlRevision),
+                false,
+                (BigInteger)0,
+                false,
+                false]);
+        }
+
+        /// <summary>
+        /// The deterministic external address of an account: the script hash of
+        /// its fixed proxy verification script (spec §3.6/§9). Read-only and
+        /// permissionless, it is how a module resolves the asset-holding address
+        /// of the account instance it serves.
+        /// </summary>
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        public UInt160 GetAccountAddress(UInt160 accountId)
+        {
+            RequireAccountId(accountId);
+            return SmartAccountProtocol.GetAccountAddress(accountId);
+        }
     }
 }

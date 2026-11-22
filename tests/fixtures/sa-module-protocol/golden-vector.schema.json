@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "sa-module-protocol/golden-vector.schema.json",
+  "title": "SA module-protocol v4 golden vector",
+  "description": "Shape shared by the vectors in golden-vectors/. Every vector is produced by generate-vectors.py from docs/SA-MODULE-PROTOCOL.md alone and is consumed by BOTH kernels: SmartAccount.Contracts.Tests/ProtocolFixtureTests.cs (custom) and tests/SmartAccount.Native.Tests/UT_SmartAccountFixtures.cs (native).",
+  "type": "object",
+  "required": [
+    "vectorId",
+    "kind",
+    "constantsRevision",
+    "input",
+    "expected"
+  ],
+  "properties": {
+    "vectorId": {
+      "type": "string",
+      "pattern": "^sa4-[a-z0-9-]+$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "operation-envelope",
+        "message-envelope",
+        "nonce-channel",
+        "storage-key",
+        "migration"
+      ]
+    },
+    "constantsRevision": {
+      "type": "object",
+      "description": "Git blob sha of each shared constants file the vector was generated against.",
+      "required": [
+        "native"
+      ],
+      "properties": {
+        "native": {
+          "type": "string",
+          "description": "Blob sha of contracts/native/SmartAccount/SmartAccountModuleProtocol.cs."
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "description": "Exact byte-level inputs: network, coreHash (hex), accountId (hex display form), keys, subkeys, operation fields."
+    },
+    "expected": {
+      "type": "object",
+      "description": "Expected byte-level outputs. Kernel-independent values (identity, canonical operation bytes, key table) sit at the top level; digests that mix in a kernel's core hash or chain magic are pinned per kernel.",
+      "properties": {
+        "native": {
+          "type": "object",
+          "description": "Values for kernel #40, including its own coreHash and network magic."
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

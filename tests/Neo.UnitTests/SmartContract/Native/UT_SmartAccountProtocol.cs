@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.IO;
 using Neo.SmartContract;
+using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
@@ -27,28 +28,67 @@ using Buffer = Neo.VM.Types.Buffer;
 
 namespace Neo.UnitTests.SmartContract.Native
 {
+    /// <summary>
+    /// Protocol-level invariants of SA module protocol v4 (spec §4.2/§4.3, §6,
+    /// §7.1, §16.1). The pinned vectors in TestFile/smartaccount-v4-vectors.json
+    /// are produced by generate-smartaccount-v4-vectors.py, which derives them
+    /// from the specification only, so these tests fail when the kernel drifts
+    /// from the published bytes.
+    /// </summary>
     [TestClass]
     public class UT_SmartAccountProtocol
     {
-        private const uint Network = 0x12345678;
+        private static readonly JsonElement Vectors = LoadVectors();
         private static readonly UInt160 Service = UInt160.Parse("0x398dc3f0227d7efac5533ed5ce9937390c158084");
-        private static readonly UInt160 Account = UInt160.Parse("0x2168f4b52e13e1400a4cc93228f4c302d122b4b7");
-        private static readonly UInt160 Custody = new(Convert.FromHexString("202122232425262728292a2b2c2d2e2f30313233"));
-        private static readonly byte[] Salt = Convert.FromHexString("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f");
-        private const string UnsignedVector = "400628148480150c393799ced53e53c5fa7e7d22f0c38d3928087472616e7366657240022814b7b422d102c3f42832c94c0a40e1132eb5f4682121012a210021060068e5cf8b012800";
+        private static readonly UInt160 Account = UInt160.Parse(Vectors.GetProperty("accountId").GetString());
+        private static readonly UInt160 Custody = UInt160.Parse(Vectors.GetProperty("custody").GetString());
+        private static readonly byte[] Salt = Convert.FromHexString(Vectors.GetProperty("salt").GetString());
+        private static readonly byte[] NonceSubkey = new byte[SmartAccountModuleProtocol.NonceSubkeySize];
+        // Any non-empty signature is legal on the wire; the canonical form blanks it.
+        private static readonly byte[] Signature = Enumerable.Repeat((byte)0x11, 64).ToArray();
+        private const uint Network = 0x12345678;
 
-        private static Array Operation() => new([
-            Service.ToArray(), "transfer", new Array([Account.ToArray(), 42]),
-            BigInteger.Zero, new BigInteger(1700000000000), ByteString.Empty
+        private static JsonElement LoadVectors()
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "SmartContract", "Native", "TestFile",
+                "smartaccount-v4-vectors.json");
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.Clone();
+        }
+
+        private static string Hex(JsonElement element, string name) => element.GetProperty(name).GetString();
+
+        /// <summary>The canonical thirteen-field v4 operation.</summary>
+        private static Array Operation(BigInteger nonce = default) => new([
+            new Integer(SmartAccountModuleProtocol.ModuleProtocolVersion), Service.ToArray(), "ping", new Array(),
+            nonce, NonceSubkey, new BigInteger(1_700_000_000_000),
+            // §4.1 [8]: the credential generation is 1-based; 0 is malformed.
+            BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero,
+            Signature, new Array(),
         ]);
 
+        /// <summary>Digest exactly as the kernel derives it: the routing counters
+        /// come from the operation itself.</summary>
+        private static byte[] Digest(Array op, uint network = Network, UInt160 account = null,
+            UInt160 core = null) => SmartAccountProtocol.ComputeOperationDigest(network, core ?? Service,
+                account ?? Account, op,
+                op[SmartAccountModuleProtocol.OpValidatorId].GetInteger(),
+                op[SmartAccountModuleProtocol.OpCredentialGeneration].GetInteger(),
+                op[SmartAccountModuleProtocol.OpAuthorityEpoch].GetInteger(),
+                op[SmartAccountModuleProtocol.OpConfigurationNonce].GetInteger());
+
+        private static string DigestHex(Array op) => Convert.ToHexStringLower(Digest(op));
+
         [TestMethod]
-        public void NativeIdentityAndPublishedAccountVectorMatch()
+        public void PublishedIdentityAndProxyScriptMatchIndependentDerivation()
         {
             Assert.AreEqual(Service, SmartAccountProtocol.ServiceHash);
-            Assert.AreEqual(Account, SmartAccountProtocol.GetAccountId(Network, Custody, Salt));
-            Assert.AreEqual(UInt160.Parse("0x09e1715bc1e2860a9b45dd44f6e394c228bb69d6"), SmartAccountProtocol.GetAccountAddress(Account));
-            Assert.AreEqual("0c14b7b422d102c3f42832c94c0a40e1132eb5f4682111c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52",
+            Assert.AreEqual(Network, (uint)Vectors.GetProperty("network").GetInt64());
+            Assert.AreEqual(Account, SmartAccountProtocol.GetAccountId(Custody, Salt));
+            Assert.AreEqual(Hex(Vectors, "accountId"), Account.ToString());
+            Assert.AreEqual(UInt160.Parse(Hex(Vectors, "proxyAddress")),
+                SmartAccountProtocol.GetAccountAddress(Account));
+            Assert.AreEqual(Hex(Vectors, "verificationScript"),
                 Convert.ToHexStringLower(SmartAccountProtocol.CreateVerificationScript(Account)));
         }
 
@@ -59,61 +99,63 @@ namespace Neo.UnitTests.SmartContract.Native
             MemoryReader reader = new(Account.ToArray());
             exposed.Deserialize(ref reader);
             Assert.AreEqual(Service, SmartAccountProtocol.ServiceHash);
-            Assert.AreEqual(Account, SmartAccountProtocol.GetAccountId(Network, Custody, Salt));
+            Assert.AreEqual(Account, SmartAccountProtocol.GetAccountId(Custody, Salt));
         }
 
         [TestMethod]
-        public void IdentityCommitsToNetworkCustodyAndSalt()
+        public void IdentityCommitsToCustodyAndSalt()
         {
-            Assert.AreNotEqual(Account, SmartAccountProtocol.GetAccountId(Network + 1, Custody, Salt));
-            Assert.AreNotEqual(Account, SmartAccountProtocol.GetAccountId(Network, Service, Salt));
-            var changed = Salt.ToArray();
+            Assert.AreNotEqual(Account, SmartAccountProtocol.GetAccountId(Service, Salt));
+            byte[] changed = Salt.ToArray();
             changed[^1] ^= 1;
-            Assert.AreNotEqual(Account, SmartAccountProtocol.GetAccountId(Network, Custody, changed));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountId(Network, UInt160.Zero, Salt));
+            Assert.AreNotEqual(Account, SmartAccountProtocol.GetAccountId(Custody, changed));
+            // The v4 identity domain is network independent: the same custody and
+            // salt always derive the same account id on every network.
+            Assert.AreEqual(Account, SmartAccountProtocol.GetAccountId(Custody, Salt));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountId(UInt160.Zero, Salt));
         }
 
         [TestMethod]
         [DataRow(0)]
-        [DataRow(31)]
-        [DataRow(33)]
-        public void InvalidSaltLengthIsRejected(int length) =>
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountId(Network, Custody, new byte[length]));
+        [DataRow(129)]
+        public void SaltOutsideTheProfileIsRejected(int length) =>
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountId(Custody, new byte[length]));
+
+        [TestMethod]
+        public void SaltBoundsAreInclusive()
+        {
+            Assert.AreNotEqual(UInt160.Zero, SmartAccountProtocol.GetAccountId(Custody, new byte[1]));
+            Assert.AreNotEqual(UInt160.Zero, SmartAccountProtocol.GetAccountId(Custody, new byte[128]));
+        }
 
         [TestMethod]
         public void ZeroAccountIdentityIsRejected()
         {
             Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.CreateVerificationScript(UInt160.Zero));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAuthorizationDomain(Network, UInt160.Zero, 0, 0));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountKey(UInt160.Zero));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetNonceKey(UInt160.Zero, 0));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetAccountAddress(UInt160.Zero));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.CreateVerificationScript(null));
         }
 
         [TestMethod]
         public void PublishedOperationBytesAndDigestMatch()
         {
-            Assert.AreEqual(UnsignedVector, Convert.ToHexStringLower(SmartAccountProtocol.SerializeUnsignedOperation(Operation())));
-            Assert.AreEqual("048cb3885a6b6e1e508b972b43026bb24b01df3818435c28ef65e3904333d53d",
-                Convert.ToHexStringLower(SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), 0, 0)));
-            Assert.AreEqual("4e656f536d6172744163636f756e742f557365724f7065726174696f6e02785634128480150c393799ced53e53c5fa7e7d22f0c38d39b7b422d102c3f42832c94c0a40e1132eb5f4682100000000000000000000000000000000",
-                Convert.ToHexStringLower(SmartAccountProtocol.GetAuthorizationDomain(Network, Account, 0, 0)));
+            Array op = Operation();
+            string canonical = Convert.ToHexStringLower(SmartAccountProtocol.SerializeCanonicalOperation(op));
+            Assert.AreEqual(Hex(Vectors.GetProperty("operation"), "canonical"), canonical, canonical);
+            Assert.AreEqual(Hex(Vectors.GetProperty("operation"), "digest"), DigestHex(op));
+            Assert.AreEqual(Hex(Vectors.GetProperty("digests"), "epoch2"),
+                DigestHex(Mutate(op, SmartAccountModuleProtocol.OpAuthorityEpoch, new Integer(2))));
+            Assert.AreEqual(Hex(Vectors.GetProperty("digests"), "nonce1"),
+                DigestHex(Mutate(op, SmartAccountModuleProtocol.OpConfigurationNonce, new Integer(1))));
+            Assert.AreEqual(Hex(Vectors.GetProperty("digests"), "validator1"),
+                DigestHex(Mutate(op, SmartAccountModuleProtocol.OpValidatorId, new Integer(1))));
         }
 
-        [TestMethod]
-        public void IndependentAbi2AuthorityAndConfigurationVectorsMatch()
+        private static Array Mutate(Array op, int field, StackItem value)
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "SmartContract", "Native", "TestFile", "smartaccount-authorization-v2.json");
-            using var document = JsonDocument.Parse(File.ReadAllText(path));
-            foreach (var vector in document.RootElement.GetProperty("vectors").EnumerateArray())
-            {
-                ulong epoch = ulong.Parse(vector.GetProperty("authorityEpoch").GetString());
-                ulong nonce = ulong.Parse(vector.GetProperty("configurationNonce").GetString());
-                Assert.AreEqual(vector.GetProperty("domain").GetString(), Convert.ToHexStringLower(SmartAccountProtocol.GetAuthorizationDomain(Network, Account, epoch, nonce)));
-                Assert.AreEqual(vector.GetProperty("digest").GetString(), Convert.ToHexStringLower(SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), epoch, nonce)));
-            }
-            var baseline = SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), 0, 1);
-            Assert.IsFalse(baseline.SequenceEqual(SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), 1, 1)));
-            Assert.IsFalse(baseline.SequenceEqual(SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), 0, 2)));
+            Array copy = new(op);
+            copy[field] = value;
+            return copy;
         }
 
         [TestMethod]
@@ -121,41 +163,55 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             Array op = Operation();
             byte[] signature = [1, 2, 3];
-            op[5] = signature;
-            byte[] serialized = SmartAccountProtocol.SerializeUnsignedOperation(op);
-            Assert.AreEqual(UnsignedVector, Convert.ToHexStringLower(serialized));
-            Assert.AreSequenceEqual(signature, op[5].GetSpan().ToArray());
+            op[SmartAccountModuleProtocol.OpSignature] = signature;
+            byte[] serialized = SmartAccountProtocol.SerializeCanonicalOperation(op);
+            Assert.AreEqual(Hex(Vectors.GetProperty("operation"), "canonical"), Convert.ToHexStringLower(serialized));
+            Assert.AreSequenceEqual(signature, op[SmartAccountModuleProtocol.OpSignature].GetSpan().ToArray());
             serialized[0] ^= 1;
-            Assert.AreEqual(UnsignedVector, Convert.ToHexStringLower(SmartAccountProtocol.SerializeUnsignedOperation(op)));
+            Assert.AreEqual(Hex(Vectors.GetProperty("operation"), "canonical"),
+                Convert.ToHexStringLower(SmartAccountProtocol.SerializeCanonicalOperation(op)));
+            Array decoded = (Array)BinarySerializer.Deserialize(
+                SmartAccountProtocol.SerializeCanonicalOperation(op), ExecutionEngineLimits.Default);
+            Assert.AreEqual(ByteString.Empty, decoded[SmartAccountModuleProtocol.OpSignature]);
         }
 
         [TestMethod]
-        [DataRow(0)]
-        [DataRow(1)]
-        [DataRow(2)]
-        [DataRow(3)]
-        [DataRow(4)]
-        public void EverySignedFieldIsCommitted(int field)
+        public void EverySignedFieldIsCommitted()
         {
-            Array op = Operation();
-            byte[] before = SmartAccountProtocol.GetOperationDigest(Network, Account, op, 0, 0);
-            op[field] = field switch
+            string baseline = DigestHex(Operation());
+            var mutations = new (int Field, StackItem Value)[]
             {
-                0 => Account.ToArray(),
-                1 => "balanceOf",
-                2 => new Array([Account.ToArray(), 43]),
-                3 => new Integer(1),
-                _ => new Integer(1700000000001)
+                (1, Custody.ToArray()),
+                (2, "balanceOf"),
+                (3, new Array([Account.ToArray(), 43])),
+                (4, new Integer(1)),
+                (5, new ByteString(Enumerable.Repeat((byte)1, 32).ToArray())),
+                (6, new BigInteger(1_700_000_000_001)),
+                (7, new Integer(1)),
+                // The baseline generation is 1, so a committed-field probe must
+                // move it to a different legal value (2), not to 0.
+                (8, new Integer(2)),
+                (9, new Integer(2)),
+                (10, new Integer(1)),
+                // Field 12 is module-defined but core-carried: the core checks the
+                // shape only, so a shape-valid proof array is digest-committed
+                // even though no hook runs in this core (§4.2 R-04-03).
+                (12, new Array([new Array([new Integer(1), new ByteString(new byte[] { 1 })])])),
             };
-            Assert.AreNotEqual(Convert.ToHexString(before), Convert.ToHexString(SmartAccountProtocol.GetOperationDigest(Network, Account, op, 0, 0)));
+            foreach (var (field, value) in mutations)
+                Assert.AreNotEqual(baseline, DigestHex(Mutate(Operation(), field, value)), $"field {field}");
+            // The signature is excluded from the digest by construction (§4.2).
+            Assert.AreEqual(baseline,
+                DigestHex(Mutate(Operation(), SmartAccountModuleProtocol.OpSignature, new ByteString(new byte[64]))));
         }
 
         [TestMethod]
-        public void AuthorizationDomainSeparatesNetworksAndAccounts()
+        public void DigestDomainSeparatesNetworksAccountsAndCores()
         {
-            byte[] initial = SmartAccountProtocol.GetOperationDigest(Network, Account, Operation(), 0, 0);
-            Assert.AreNotEqual(Convert.ToHexString(initial), Convert.ToHexString(SmartAccountProtocol.GetOperationDigest(Network + 1, Account, Operation(), 0, 0)));
-            Assert.AreNotEqual(Convert.ToHexString(initial), Convert.ToHexString(SmartAccountProtocol.GetOperationDigest(Network, Custody, Operation(), 0, 0)));
+            string baseline = DigestHex(Operation());
+            Assert.AreNotEqual(baseline, Convert.ToHexStringLower(Digest(Operation(), Network + 1)));
+            Assert.AreNotEqual(baseline, Convert.ToHexStringLower(Digest(Operation(), account: Custody)));
+            Assert.AreNotEqual(baseline, Convert.ToHexStringLower(Digest(Operation(), core: Account)));
         }
 
         [TestMethod]
@@ -163,6 +219,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow("struct")]
         [DataRow("short")]
         [DataRow("long")]
+        [DataRow("version")]
         [DataRow("target-zero")]
         [DataRow("target-short")]
         [DataRow("target-buffer")]
@@ -175,11 +232,26 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow("nonce-negative")]
         [DataRow("nonce-bytes")]
         [DataRow("nonce-bool")]
+        [DataRow("subkey-short")]
+        [DataRow("subkey-long")]
+        [DataRow("subkey-buffer")]
         [DataRow("deadline-negative")]
         [DataRow("deadline-bytes")]
+        [DataRow("validator-negative")]
+        [DataRow("generation-overflow")]
+        [DataRow("generation-zero")]
+        [DataRow("epoch-bytes")]
+        [DataRow("configuration-negative")]
         [DataRow("signature-long")]
+        [DataRow("signature-empty")]
         [DataRow("signature-buffer")]
         [DataRow("signature-null")]
+        [DataRow("hooks-struct")]
+        [DataRow("hooks-oversize")]
+        [DataRow("hooks-pair-shape")]
+        [DataRow("hooks-zero-id")]
+        [DataRow("hooks-unsorted")]
+        [DataRow("hooks-proof-type")]
         public void MalformedOperationIsRejectedBeforeDigest(string defect)
         {
             Array op = Operation();
@@ -188,86 +260,180 @@ namespace Neo.UnitTests.SmartContract.Native
             {
                 case "null": value = StackItem.Null; break;
                 case "struct": value = new Struct(op); break;
-                case "short": value = new Array(op.Take(5)); break;
+                case "short": value = new Array(op.Take(12)); break;
                 case "long": op.Add(0); break;
-                case "target-zero": op[0] = new byte[20]; break;
-                case "target-short": op[0] = new byte[19]; break;
-                case "target-buffer": op[0] = new Buffer(Service.ToArray()); break;
-                case "method-empty": op[1] = ByteString.Empty; break;
-                case "method-long": op[1] = new byte[129]; break;
-                case "method-utf8": op[1] = new byte[] { 0xc0, 0xaf }; break;
-                case "method-buffer": op[1] = new Buffer(new byte[] { 0x61 }); break;
-                case "args-struct": op[2] = new Struct(); break;
-                case "args-count": op[2] = new Array(Enumerable.Repeat(StackItem.Null, 65)); break;
-                case "nonce-negative": op[3] = -1; break;
-                case "nonce-bytes": op[3] = new byte[] { 1 }; break;
-                case "nonce-bool": op[3] = true; break;
-                case "deadline-negative": op[4] = -1; break;
-                case "deadline-bytes": op[4] = new byte[] { 1 }; break;
-                case "signature-long": op[5] = new byte[1025]; break;
-                case "signature-buffer": op[5] = new Buffer(1); break;
-                case "signature-null": op[5] = StackItem.Null; break;
+                case "version": op[SmartAccountModuleProtocol.OpVersion] = new Integer(3); break;
+                case "target-zero": op[SmartAccountModuleProtocol.OpTarget] = new byte[20]; break;
+                case "target-short": op[SmartAccountModuleProtocol.OpTarget] = new byte[19]; break;
+                case "target-buffer": op[SmartAccountModuleProtocol.OpTarget] = new Buffer(Service.ToArray()); break;
+                case "method-empty": op[SmartAccountModuleProtocol.OpMethod] = ByteString.Empty; break;
+                case "method-long": op[SmartAccountModuleProtocol.OpMethod] = new byte[129]; break;
+                case "method-utf8": op[SmartAccountModuleProtocol.OpMethod] = new byte[] { 0xc0, 0xaf }; break;
+                case "method-buffer": op[SmartAccountModuleProtocol.OpMethod] = new Buffer(new byte[] { 0x61 }); break;
+                case "args-struct": op[SmartAccountModuleProtocol.OpArgs] = new Struct(); break;
+                case "args-count": op[SmartAccountModuleProtocol.OpArgs] = new Array(Enumerable.Repeat(StackItem.Null, 65)); break;
+                case "nonce-negative": op[SmartAccountModuleProtocol.OpNonce] = -1; break;
+                case "nonce-bytes": op[SmartAccountModuleProtocol.OpNonce] = new byte[] { 1 }; break;
+                case "nonce-bool": op[SmartAccountModuleProtocol.OpNonce] = true; break;
+                case "subkey-short": op[SmartAccountModuleProtocol.OpNonceSubkey] = new byte[31]; break;
+                case "subkey-long": op[SmartAccountModuleProtocol.OpNonceSubkey] = new byte[33]; break;
+                case "subkey-buffer": op[SmartAccountModuleProtocol.OpNonceSubkey] = new Buffer(NonceSubkey); break;
+                case "deadline-negative": op[SmartAccountModuleProtocol.OpDeadline] = -1; break;
+                case "deadline-bytes": op[SmartAccountModuleProtocol.OpDeadline] = new byte[] { 1 }; break;
+                case "validator-negative": op[SmartAccountModuleProtocol.OpValidatorId] = -1; break;
+                case "generation-overflow": op[SmartAccountModuleProtocol.OpCredentialGeneration] = BigInteger.One << 64; break;
+                // §4.1 [8]: the generation is 1-based, so 0 is malformed even
+                // though it fits the unsigned 64-bit range.
+                case "generation-zero": op[SmartAccountModuleProtocol.OpCredentialGeneration] = BigInteger.Zero; break;
+                case "epoch-bytes": op[SmartAccountModuleProtocol.OpAuthorityEpoch] = new byte[] { 1 }; break;
+                case "configuration-negative": op[SmartAccountModuleProtocol.OpConfigurationNonce] = -1; break;
+                case "signature-long": op[SmartAccountModuleProtocol.OpSignature] = new byte[SmartAccountModuleProtocol.SignatureBytesMax + 1]; break;
+                case "signature-empty": op[SmartAccountModuleProtocol.OpSignature] = ByteString.Empty; break;
+                case "signature-buffer": op[SmartAccountModuleProtocol.OpSignature] = new Buffer(1); break;
+                case "signature-null": op[SmartAccountModuleProtocol.OpSignature] = StackItem.Null; break;
+                // Field 12 is module-defined but core-carried: the core checks
+                // the shape of hookProofs and never interprets a proof (§4.2
+                // R-04-03), so every violation here is a shape defect.
+                case "hooks-struct": op[SmartAccountModuleProtocol.OpHookProofs] = new Struct(); break;
+                case "hooks-oversize": op[SmartAccountModuleProtocol.OpHookProofs] = new Array(
+                    Enumerable.Range(1, SmartAccountModuleProtocol.HookProofsEntriesMax + 1)
+                        .Select(id => (StackItem)new Array([new Integer(id), ByteString.Empty]))); break;
+                case "hooks-pair-shape": op[SmartAccountModuleProtocol.OpHookProofs] =
+                    new Array([new Array([new Integer(1)])]); break;
+                case "hooks-zero-id": op[SmartAccountModuleProtocol.OpHookProofs] =
+                    new Array([new Array([new Integer(0), ByteString.Empty])]); break;
+                case "hooks-unsorted": op[SmartAccountModuleProtocol.OpHookProofs] = new Array([
+                    new Array([new Integer(2), ByteString.Empty]),
+                    new Array([new Integer(1), ByteString.Empty])]); break;
+                case "hooks-proof-type": op[SmartAccountModuleProtocol.OpHookProofs] =
+                    new Array([new Array([new Integer(1), new Integer(7)])]); break;
                 default: Assert.Fail(defect); break;
             }
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeUnsignedOperation(value));
+            FormatException fault = Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(value));
+            // Every rejection names a protocol symbol rather than prose, so the
+            // executor and the SDK can map the fault without parsing English.
+            Assert.StartsWith("SA_", fault.Message);
+            string symbol = defect switch
+            {
+                "short" or "long" => SmartAccountModuleProtocol.ErrorOperationFieldCount,
+                "version" => SmartAccountModuleProtocol.ErrorProtocolVersion,
+                "generation-zero" => SmartAccountModuleProtocol.ErrorOperationMalformed,
+                _ when defect.StartsWith("hooks-", StringComparison.Ordinal)
+                    => SmartAccountModuleProtocol.ErrorProofInvalid,
+                _ => null,
+            };
+            if (symbol != null) Assert.AreEqual(symbol, fault.Message);
+            if (value is Array operation)
+                Assert.ThrowsExactly<FormatException>(() => Digest(operation));
+        }
+
+        [TestMethod]
+        public void ModuleCodeIdentityIsSha256OfTheNefAlone()
+        {
+            NefFile nef = new()
+            {
+                Compiler = "code identity fixture",
+                Source = string.Empty,
+                Tokens = [],
+                Script = new byte[] { (byte)OpCode.RET }
+            };
+            nef.CheckSum = NefFile.ComputeChecksum(nef);
+            byte[] bytes = nef.ToArray();
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(bytes);
+
+            ContractState first = new()
+            {
+                Id = 1,
+                UpdateCounter = 0,
+                Hash = UInt160.Zero,
+                Nef = NefFile.Parse(bytes, verify: true),
+                Manifest = ContractManifest.Parse("{\"name\":\"identity\",\"groups\":[],\"features\":{},\"supportedstandards\":[],\"abi\":{\"methods\":[{\"name\":\"probe\",\"parameters\":[],\"returntype\":\"Void\",\"safe\":false,\"offset\":0}],\"events\":[]},\"permissions\":[],\"trusts\":\"*\"}")
+            };
+            // Spec §3.6/§7.3: the module code identity is SHA-256 over the deployed
+            // NEF bytes only — the same 32 bytes the custom kernel records as
+            // CryptoLib.Sha256(contract.Nef). Manifest continuity is carried by the
+            // 0x52 profile digest, so a manifest change must not move this value.
+            Assert.AreSequenceEqual(digest, SmartAccountModulePolicy.CodeHash(first).ToArray());
+
+            ContractState second = new()
+            {
+                Id = 2,
+                UpdateCounter = 9,
+                Hash = UInt160.Parse("0x0101010101010101010101010101010101010101"),
+                Nef = NefFile.Parse(bytes, verify: true),
+                Manifest = ContractManifest.Parse("{\"name\":\"identity\",\"groups\":[],\"features\":{},\"supportedstandards\":[],\"abi\":{\"methods\":[{\"name\":\"other\",\"parameters\":[],\"returntype\":\"Void\",\"safe\":false,\"offset\":0}],\"events\":[]},\"permissions\":[],\"trusts\":\"*\"}")
+            };
+            Assert.AreSequenceEqual(digest, SmartAccountModulePolicy.CodeHash(second).ToArray(),
+                "the manifest is outside the code identity");
         }
 
         [TestMethod]
         public void ExactScalarBoundsAndMultibyteUtf8AreAccepted()
         {
             Array op = Operation();
-            op[1] = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("é", 64)));
-            op[2] = new Array(Enumerable.Repeat(StackItem.Null, 64));
-            op[3] = (BigInteger.One << 255) - 1;
-            op[4] = (BigInteger.One << 255) - 1;
-            op[5] = new byte[1024];
-            Array decoded = (Array)BinarySerializer.Deserialize(SmartAccountProtocol.SerializeUnsignedOperation(op), ExecutionEngineLimits.Default);
-            Assert.AreEqual(op[3], decoded[3]);
-            Assert.AreEqual(op[4], decoded[4]);
-            Assert.AreEqual(ByteString.Empty, decoded[5]);
+            string method = string.Concat(Enumerable.Repeat("é", 64));
+            op[SmartAccountModuleProtocol.OpMethod] = Encoding.UTF8.GetBytes(method);
+            Assert.HasCount(128, Encoding.UTF8.GetBytes(method));
+            op[SmartAccountModuleProtocol.OpArgs] = new Array(Enumerable.Repeat(StackItem.Null, 64));
+            op[SmartAccountModuleProtocol.OpNonce] = (BigInteger.One << 254) - 1;
+            op[SmartAccountModuleProtocol.OpDeadline] = (BigInteger.One << 255) - 1;
+            op[SmartAccountModuleProtocol.OpValidatorId] = ulong.MaxValue;
+            op[SmartAccountModuleProtocol.OpCredentialGeneration] = ulong.MaxValue;
+            op[SmartAccountModuleProtocol.OpAuthorityEpoch] = ulong.MaxValue;
+            op[SmartAccountModuleProtocol.OpConfigurationNonce] = ulong.MaxValue;
+            op[SmartAccountModuleProtocol.OpSignature] = new byte[SmartAccountModuleProtocol.SignatureBytesMax];
+            Array decoded = (Array)BinarySerializer.Deserialize(
+                SmartAccountProtocol.SerializeCanonicalOperation(op), ExecutionEngineLimits.Default);
+            Assert.AreEqual(new Integer((BigInteger.One << 254) - 1), decoded[SmartAccountModuleProtocol.OpNonce]);
+            Assert.AreEqual(op[SmartAccountModuleProtocol.OpDeadline], decoded[SmartAccountModuleProtocol.OpDeadline]);
+            Assert.AreEqual(ByteString.Empty, decoded[SmartAccountModuleProtocol.OpSignature]);
         }
 
         [TestMethod]
-        [DataRow(8, true)]
-        [DataRow(9, false)]
-        public void NestedArrayAndStructDepthIsBounded(int depth, bool valid)
+        [DataRow(7, true)]
+        [DataRow(8, false)]
+        public void NestedArrayDepthIsBoundedAndStructsAreRejected(int depth, bool valid)
         {
             StackItem item = StackItem.Null;
             for (int i = 0; i < depth; i++)
-                item = i % 2 == 0 ? new Array([item]) : new Struct([item]);
+                item = new Array([item]);
             Array op = Operation();
-            op[2] = new Array([item]);
+            op[SmartAccountModuleProtocol.OpArgs] = new Array([item]);
             if (valid)
-                Assert.IsNotEmpty(SmartAccountProtocol.SerializeUnsignedOperation(op));
+                Assert.IsNotEmpty(SmartAccountProtocol.SerializeCanonicalOperation(op));
             else
-                Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeUnsignedOperation(op));
+                Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(op));
+
+            Array withStruct = Operation();
+            withStruct[SmartAccountModuleProtocol.OpArgs] = new Array([new Struct([true])]);
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(withStruct));
         }
 
         [TestMethod]
         [DataRow(4090, true)]
         [DataRow(4091, false)]
-        [DataRow(1048576, false)]
         public void SerializedArgumentSizeIncludesArrayAndVarBytesHeaders(int length, bool valid)
         {
             Array op = Operation();
-            op[2] = new Array([new ByteString(new byte[length])]);
+            op[SmartAccountModuleProtocol.OpArgs] = new Array([new ByteString(new byte[length])]);
             if (valid)
-                Assert.IsNotEmpty(SmartAccountProtocol.SerializeUnsignedOperation(op));
+                Assert.IsNotEmpty(SmartAccountProtocol.SerializeCanonicalOperation(op));
             else
-                Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeUnsignedOperation(op));
+                Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(op));
         }
 
         [TestMethod]
-        [DataRow(4090, true)]
-        [DataRow(4091, false)]
-        public void NestedFanOutIsBoundedBeforeTraversal(int count, bool valid)
+        public void ArgumentSizeCountsNestedHeadersAndFanOut()
         {
             Array op = Operation();
-            op[2] = new Array([new Array(Enumerable.Repeat(StackItem.Null, count))]);
-            if (valid)
-                Assert.IsNotEmpty(SmartAccountProtocol.SerializeUnsignedOperation(op));
-            else
-                Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeUnsignedOperation(op));
+            op[SmartAccountModuleProtocol.OpArgs] = new Array(
+                Enumerable.Range(0, SmartAccountModuleProtocol.ArgsCountMax).Select(_ => (StackItem)new Array()));
+            Assert.IsNotEmpty(SmartAccountProtocol.SerializeCanonicalOperation(op));
+
+            Array deep = Operation();
+            deep[SmartAccountModuleProtocol.OpArgs] = new Array([new Array(Enumerable.Repeat(
+                (StackItem)new ByteString(new byte[128]), 32))]);
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(deep));
         }
 
         [TestMethod]
@@ -292,52 +458,124 @@ namespace Neo.UnitTests.SmartContract.Native
                 default: Assert.Fail(kind); break;
             }
             Array op = Operation();
-            op[2] = args;
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeUnsignedOperation(op));
+            op[SmartAccountModuleProtocol.OpArgs] = args;
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SerializeCanonicalOperation(op));
         }
 
         [TestMethod]
-        public void IndependentEqualArraysAndAllLeafTypesRetainCanonicalTypes()
+        public void EqualButIndependentArraysAndAllLeafTypesStayCanonical()
         {
             Array op = Operation();
-            op[2] = new Array([new Array([1]), new Array([1]), new Struct([StackItem.Null, true, -1, ByteString.Empty])]);
-            Array decoded = (Array)BinarySerializer.Deserialize(SmartAccountProtocol.SerializeUnsignedOperation(op), ExecutionEngineLimits.Default);
-            Assert.IsInstanceOfType<Struct>(((Array)decoded[2])[2]);
-            Assert.AreSequenceEqual(BinarySerializer.Serialize(op[2], ExecutionEngineLimits.Default), BinarySerializer.Serialize(decoded[2], ExecutionEngineLimits.Default));
+            op[SmartAccountModuleProtocol.OpArgs] = new Array([
+                new Array([1]), new Array([1]),
+                new Array([StackItem.Null, true, -1, ByteString.Empty])]);
+            Array decoded = (Array)BinarySerializer.Deserialize(
+                SmartAccountProtocol.SerializeCanonicalOperation(op), ExecutionEngineLimits.Default);
+            Assert.AreSequenceEqual(
+                BinarySerializer.Serialize(op[SmartAccountModuleProtocol.OpArgs], ExecutionEngineLimits.Default),
+                BinarySerializer.Serialize(decoded[SmartAccountModuleProtocol.OpArgs], ExecutionEngineLimits.Default));
         }
 
         [TestMethod]
-        public void StorageKeysAreFixedWidthAndDomainSeparated()
+        public void StorageKeysArePrefixedFixedWidthAndDomainSeparated()
         {
-            Assert.AreEqual("10b7b422d102c3f42832c94c0a40e1132eb5f46821", Convert.ToHexStringLower(SmartAccountProtocol.GetAccountKey(Account)));
-            byte[] key = SmartAccountProtocol.GetNonceKey(Account, 1);
-            Assert.HasCount(45, key);
-            Assert.AreEqual(0x20, key[0]);
-            Assert.AreSequenceEqual(Account.ToArray(), key[1..21]);
-            Assert.IsTrue(key[21..44].All(b => b == 0));
-            Assert.AreEqual(1, key[44]);
-            byte[] maximum = SmartAccountProtocol.GetNonceKey(Account, (BigInteger.One << 191) - 1);
-            Assert.AreEqual(0x7f, maximum[21]);
-            Assert.IsTrue(maximum[22..].All(b => b == 0xff));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetNonceKey(Account, -1));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetNonceKey(Account, BigInteger.One << 191));
+            BigInteger[] ids = [BigInteger.One, new BigInteger(7), ulong.MaxValue];
+            byte[] channel = Enumerable.Repeat((byte)0x5A, SmartAccountModuleProtocol.NonceChannelSize).ToArray();
+            (byte Prefix, Func<byte[]> Build, int Length)[] keys =
+            [
+                (SmartAccountModuleProtocol.PrefixProtocolInfo, () => SmartAccountProtocol.GetProtocolKey(), 1),
+                (SmartAccountModuleProtocol.PrefixAccountControl, () => SmartAccountProtocol.GetAccountControlKey(Account), 21),
+                (SmartAccountModuleProtocol.PrefixModuleInstance, () => SmartAccountProtocol.GetModuleInstanceKey(Account, ids[0]), 29),
+                (SmartAccountModuleProtocol.PrefixModuleIndex, () => SmartAccountProtocol.GetModuleIndexKey(Account, SmartAccountModuleProtocol.ModuleTypeCodeValidator, ids[0]), 30),
+                (SmartAccountModuleProtocol.PrefixNonceCursor, () => SmartAccountProtocol.GetNonceCursorKey(Account, channel), 45),
+                (SmartAccountModuleProtocol.PrefixNonceNamespace, () => SmartAccountProtocol.GetNonceNamespaceKey(Account, channel), 45),
+            ];
+            var seen = new System.Collections.Generic.HashSet<byte>();
+            byte[] protocolKey = SmartAccountProtocol.GetProtocolKey();
+            Assert.AreSequenceEqual([SmartAccountModuleProtocol.PrefixProtocolInfo], protocolKey);
+            seen.Add(protocolKey[0]);
+            foreach (var (prefix, build, length) in keys[1..])
+            {
+                byte[] key = build();
+                Assert.AreEqual(prefix, key[0]);
+                Assert.HasCount(length, key);
+                Assert.AreSequenceEqual(Account.ToArray(), key[1..21]);
+                Assert.IsTrue(seen.Add(prefix), $"duplicate prefix {prefix:X2}");
+            }
+            Assert.HasCount(6, seen);
+            // The id tail is big-endian and fixed width.
+            Assert.AreSequenceEqual(new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 },
+                SmartAccountProtocol.GetModuleInstanceKey(Account, BigInteger.One)[21..]);
+            Assert.AreSequenceEqual(Enumerable.Repeat((byte)0xFF, 8).ToArray(),
+                SmartAccountProtocol.GetModuleInstanceKey(Account, ulong.MaxValue)[21..]);
+            // Module index keys carry the type code between the account and the id.
+            Assert.AreEqual((byte)SmartAccountModuleProtocol.ModuleTypeCodeValidator,
+                SmartAccountProtocol.GetModuleIndexKey(Account, SmartAccountModuleProtocol.ModuleTypeCodeValidator,
+                    BigInteger.One)[21]);
+            Assert.AreEqual((byte)SmartAccountModuleProtocol.ModuleTypeCodeHook,
+                SmartAccountProtocol.GetModuleIndexKey(Account, SmartAccountModuleProtocol.ModuleTypeCodeHook,
+                    BigInteger.One)[21]);
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountProtocol.GetModuleIndexKey(Account, 2, BigInteger.One));
+            Assert.ThrowsExactly<ArgumentException>(() =>
+                SmartAccountProtocol.GetNonceCursorKey(Account, new byte[SmartAccountModuleProtocol.NonceChannelSize - 1]));
+            Assert.ThrowsExactly<FormatException>(() =>
+                SmartAccountProtocol.GetModuleInstanceKey(Account, BigInteger.One << 64));
+            Assert.ThrowsExactly<ArgumentNullException>(() => SmartAccountProtocol.GetAccountControlKey(null));
         }
 
         [TestMethod]
-        public void NonceDecompositionAndExhaustionDoNotWrap()
+        public void NonceChannelsAreDerivedBoundedAndRoundTrip()
         {
-            BigInteger maximum = (BigInteger.One << 255) - 1;
-            var (channel, sequence) = SmartAccountProtocol.GetNonceParts(maximum);
-            Assert.AreEqual((BigInteger.One << 191) - 1, channel);
-            Assert.AreEqual(ulong.MaxValue, sequence);
-            Assert.AreEqual(BigInteger.One << 64, SmartAccountProtocol.ConsumeNonce(maximum, ulong.MaxValue));
-            Assert.AreEqual(BigInteger.One, SmartAccountProtocol.ConsumeNonce(BigInteger.One << 64, 0));
-            Assert.ThrowsExactly<InvalidOperationException>(() => SmartAccountProtocol.ConsumeNonce(maximum, BigInteger.One << 64));
-            Assert.ThrowsExactly<InvalidOperationException>(() => SmartAccountProtocol.ConsumeNonce(1, 0));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetNonceParts(-1));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.GetNonceParts(BigInteger.One << 255));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.ConsumeNonce(0, -1));
-            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.ConsumeNonce(0, (BigInteger.One << 64) + 1));
+            byte[] digest = SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service,
+                BigInteger.One, BigInteger.Zero, BigInteger.Zero, NonceSubkey);
+            Assert.HasCount(32, digest);
+            Assert.AreSequenceEqual(digest, SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service,
+                BigInteger.One, BigInteger.Zero, BigInteger.Zero, NonceSubkey));
+            foreach (var other in new[]
+            {
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service, new BigInteger(2), BigInteger.Zero, BigInteger.Zero, NonceSubkey),
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service, BigInteger.One, BigInteger.One, BigInteger.Zero, NonceSubkey),
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service, BigInteger.One, BigInteger.Zero, BigInteger.One, NonceSubkey),
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Custody, BigInteger.One, BigInteger.Zero, BigInteger.Zero, NonceSubkey),
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Custody, Service, BigInteger.One, BigInteger.Zero, BigInteger.Zero, NonceSubkey),
+                SmartAccountProtocol.ComputeNonceNamespaceDigest(Account, Service, BigInteger.One, BigInteger.Zero, BigInteger.Zero, Enumerable.Repeat((byte)0xEE, 32).ToArray()),
+            })
+                Assert.AreNotEqual(Convert.ToHexString(digest), Convert.ToHexString(other));
+
+            byte[] channel = SmartAccountProtocol.DeriveChannel(digest);
+            Assert.HasCount(SmartAccountModuleProtocol.NonceChannelSize, channel);
+            Assert.AreEqual(0, channel[0] & 0x80);
+            Assert.AreEqual((byte)(digest[8] & 0x7F), channel[0]);
+            Assert.AreSequenceEqual(digest[9..32], channel[1..]);
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.DeriveChannel(new byte[31]));
+
+            foreach (BigInteger sequence in new BigInteger[] { 0, 1, ulong.MaxValue })
+            {
+                BigInteger nonce = SmartAccountProtocol.EncodeNonce(channel, (ulong)sequence);
+                Assert.AreSequenceEqual(channel, SmartAccountProtocol.ChannelFromNonce(nonce));
+                Assert.AreEqual((ulong)sequence, SmartAccountProtocol.SequenceFromNonce(nonce));
+            }
+            BigInteger maximum = SmartAccountProtocol.EncodeNonce(
+                Enumerable.Repeat((byte)0xFF, SmartAccountModuleProtocol.NonceChannelSize).ToArray(), ulong.MaxValue);
+            Assert.AreEqual((BigInteger.One << 255) - 1, maximum);
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.ChannelFromNonce(-1));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.ChannelFromNonce(BigInteger.One << 255));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SequenceFromNonce(-1));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.SequenceFromNonce(BigInteger.One << 255));
+        }
+
+        [TestMethod]
+        public void EncodingHelpersPinNetworkAndCounterEndianness()
+        {
+            Assert.AreEqual("78563412", Convert.ToHexStringLower(SmartAccountProtocol.UInt32Le(Network)));
+            Assert.AreEqual("0000000000000001", Convert.ToHexStringLower(SmartAccountProtocol.UInt64Be(BigInteger.One)));
+            Assert.AreEqual("ffffffffffffffff",
+                Convert.ToHexStringLower(SmartAccountProtocol.UInt64Be(ulong.MaxValue)));
+            Assert.AreEqual(ulong.MaxValue, SmartAccountProtocol.UInt64(ulong.MaxValue));
+            Assert.AreEqual("0102ff", Convert.ToHexStringLower(SmartAccountProtocol.Concat([1], [2], [0xff])));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.UInt64Be(-1));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.UInt64Be(BigInteger.One << 64));
+            Assert.ThrowsExactly<FormatException>(() => SmartAccountProtocol.UInt64(-1));
         }
     }
 }
