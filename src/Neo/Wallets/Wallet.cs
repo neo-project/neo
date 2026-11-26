@@ -668,7 +668,7 @@ namespace Neo.Wallets
                     {
                         throw new InvalidOperationException($"Smart contract execution failed for script '{Convert.ToBase64String(script.Span)}'. The execution faulted and cannot be completed.", engine.FaultException);
                     }
-                    tx.SystemFee = engine.MinimumRequiredFee;
+                    tx.SystemFee = engine.FeeConsumed;
                 }
 
                 tx.NetworkFee = tx.CalculateNetworkFee(snapshot, ProtocolSettings, this, maxGas);

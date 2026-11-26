@@ -250,7 +250,7 @@ namespace Neo
             {
                 // SmartAccount is an independently activated protocol profile. It must not
                 // become active merely because an older configuration omits its height.
-                if (hf == Hardfork.HF_SmartAccountV1)
+                if (hf is Hardfork.HF_SmartAccountV1)
                     continue;
                 if (!hardForks.ContainsKey(hf))
                 {

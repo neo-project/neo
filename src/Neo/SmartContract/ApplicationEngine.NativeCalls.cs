@@ -20,66 +20,38 @@ namespace Neo.SmartContract
     partial class ApplicationEngine
     {
         /// <summary>
-        /// Originates a bounded dynamic callback from the current native contract.
-        /// Results retain their exact VM type; a Void callee produces Null. Protocol
-        /// callers must validate callback ABIs and results without Boolean coercion.
+        /// Originates a dynamic callback from the current native contract. Unlike
+        /// <see cref="CallFromNativeContractAsync(UInt160, UInt160, string, StackItem[])"/>
+        /// it takes the call flags of the callee (a read-only validator is called with
+        /// <see cref="CallFlags.ReadOnly"/>), returns the exact VM type of the result, Null for a Void
+        /// callee, and charges the <see cref="System_Contract_Call"/> price a script would pay for
+        /// the same call. Protocol callers validate callback ABIs and results without Boolean coercion.
         /// </summary>
-        internal ContractTask<StackItem> CallFromNativeContractWithGasLimitAsync(
-            UInt160 callingScriptHash, UInt160 contractHash, string method, CallFlags flags,
-            long gasLimit, params StackItem[] args)
-        {
-            ArgumentNullException.ThrowIfNull(callingScriptHash);
-            ArgumentNullException.ThrowIfNull(contractHash);
-            ArgumentNullException.ThrowIfNull(method);
-            ArgumentNullException.ThrowIfNull(args);
-            if (!IsHardforkEnabled(Hardfork.HF_SmartAccountV1))
-                throw new InvalidOperationException("Bounded native callbacks require SmartAccount activation.");
-            if (callingScriptHash != CurrentScriptHash || !NativeContract.IsNative(callingScriptHash))
-                throw new InvalidOperationException("The callback caller must be the current native contract.");
-            ValidateCallFlags(System_Contract_CallWithGasLimit.RequiredCallFlags);
-            // A native continuation can run during child RET, before the child's
-            // post-instruction charge. Dispatch belongs to the resumed native
-            // caller, while that pending RET still belongs to the child.
-            bool instructionWhitelisted = _whitelisted;
-            ExecutionContext context;
-            try
-            {
-                _whitelisted = CurrentContext!.GetState<ExecutionContextState>().WhiteListed;
-                AddFee(System_Contract_CallWithGasLimit.FixedPrice * _execFeeFactor, false);
-                Diagnostic?.CallFromNative(contractHash, method, args);
-                context = LoadBoundedContractCall(contractHash, method, flags, gasLimit, args);
-            }
-            finally
-            {
-                _whitelisted = instructionWhitelisted;
-            }
-            context.GetState<ExecutionContextState>().NativeCallingScriptHash = new UInt160(callingScriptHash.ToArray());
-            ContractTask<StackItem> task = new();
-            contractTasks.Add(context, task.GetAwaiter());
-            return task;
-        }
-        /// <summary>Dispatches an exact-type native call without allocating a new child budget.</summary>
         internal ContractTask<StackItem> CallFromNativeContractRawAsync(UInt160 caller, UInt160 target,
-            string method, CallFlags flags, bool requireInheritedBudget, params StackItem[] args)
+            string method, CallFlags flags, params StackItem[] args)
         {
+            ArgumentNullException.ThrowIfNull(caller);
+            ArgumentNullException.ThrowIfNull(target);
+            ArgumentNullException.ThrowIfNull(args);
             if (!IsHardforkEnabled(Hardfork.HF_SmartAccountV1) || caller != CurrentScriptHash || !NativeContract.IsNative(caller))
                 throw new InvalidOperationException("Raw native dispatch requires an activated native caller.");
             ValidateCallFlags(CallFlags.ReadStates | CallFlags.AllowCall);
-            if (requireInheritedBudget && CurrentContext!.GetState<ExecutionContextState>().ContractCallGasBudget is null)
-                throw new InvalidOperationException("A registry continuation must inherit a bounded root callback.");
             if (string.IsNullOrEmpty(method) || method.StartsWith('_') || (flags & ~CallFlags.All) != 0)
                 throw new ArgumentException("Invalid raw native call method or flags.");
-            var contract = NativeContract.ContractManagement.GetContract(SnapshotCache, target)
-                ?? throw new InvalidOperationException("The target contract is not deployed.");
-            var descriptor = contract.Manifest.Abi.GetMethod(method, args.Length)
-                ?? throw new InvalidOperationException("The target method is not defined.");
             bool prior = _whitelisted;
             ExecutionContext context;
             try
             {
+                // The dispatch belongs to the resumed native caller, not to a child whose RET is still being
+                // charged. Like System.Contract.Call it is paid before anything is resolved: a refused dispatch
+                // has cost the dispatch already.
                 _whitelisted = CurrentContext!.GetState<ExecutionContextState>().WhiteListed;
                 AddFee(System_Contract_Call.FixedPrice * _execFeeFactor, false);
                 Diagnostic?.CallFromNative(target, method, args);
+                var contract = NativeContract.ContractManagement.GetContract(SnapshotCache, target)
+                    ?? throw new InvalidOperationException("The target contract is not deployed.");
+                var descriptor = contract.Manifest.Abi.GetMethod(method, args.Length)
+                    ?? throw new InvalidOperationException("The target method is not defined.");
                 context = CallContractInternal(contract, descriptor, flags,
                     descriptor.ReturnType != ContractParameterType.Void, args);
             }

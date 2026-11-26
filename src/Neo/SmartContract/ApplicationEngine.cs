@@ -70,7 +70,6 @@ namespace Neo.SmartContract
         // In the unit of femtoGAS, 1 femtoGAS = 1e-15 GAS
         private readonly BigInteger _feeAmount;
         private BigInteger _feeConsumed;
-        private BigInteger _minimumRequiredFee;
         // Decimals for fee calculation
         public static readonly BigInteger FeeFactor = 10000;
         private Dictionary<Type, object>? states;
@@ -172,15 +171,6 @@ namespace Neo.SmartContract
                 return (long)consumed;
             }
         }
-
-        /// <summary>
-        /// The minimum transaction budget, in datoshi, required by the observed execution,
-        /// including admission of fixed bounded-call limits. This can exceed FeeConsumed.
-        /// Only a successful execution supplies a fee quote. State or fee-dependent scripts
-        /// must still be replayed with the final transaction; faults retain FeeConsumed's limits.
-        /// </summary>
-        public long MinimumRequiredFee => Math.Max(FeeConsumed,
-            (long)_minimumRequiredFee.DivideCeiling(FeeFactor * OpcodePriceMultiplier));
 
         /// <summary>
         /// Exec Fee Factor. In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
@@ -303,18 +293,15 @@ namespace Neo.SmartContract
                 };
             else
             {
-                ContractCallGasBudget? instructionBudget = null;
                 _preExecuteInstruction = instruction =>
                 {
                     _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
-                    instructionBudget = CurrentContext?.GetState<ExecutionContextState>().ContractCallGasBudget;
                 };
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();
                     long price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
-                    // CALLT and RET may switch contexts before their opcode charge.
-                    AddFemtoGas(price, false, instructionBudget);
+                    AddFemtoGas(price, false);
                 };
             }
 
@@ -635,14 +622,16 @@ namespace Neo.SmartContract
         /// <param name="applyFactor">Indicates whether to apply the fee factor to the gas argument.</param>
         protected internal void AddFemtoGas(BigInteger gas, bool applyFactor)
         {
-            AddFemtoGas(gas, applyFactor, CurrentContext?.GetState<ExecutionContextState>().ContractCallGasBudget);
-        }
-
-        private void AddFemtoGas(BigInteger gas, bool applyFactor, ContractCallGasBudget? budgetOverride)
-        {
             if (gas < 0)
             {
                 throw new InvalidOperationException("AddFemtoGas can't be negative.");
+            }
+
+            // Check whitelist.
+            if (_whitelisted)
+            {
+                // The execution is whitelisted.
+                return;
             }
 
             if (applyFactor)
@@ -650,25 +639,7 @@ namespace Neo.SmartContract
                 gas *= FeeFactor;
             }
 
-            ContractCallGasBudget? budget = budgetOverride;
-            for (ContractCallGasBudget? current = budget; current is not null; current = current.Parent)
-            {
-                if (current.Consumed + gas > current.Limit)
-                    throw new InvalidOperationException("The bounded contract call gas limit has been exhausted.");
-            }
-
-            // Check whitelist only for the transaction-level budget. A bounded call is
-            // deliberately charged even when the callee is transaction-whitelisted.
-            if (_whitelisted)
-            {
-                for (ContractCallGasBudget? current = budget; current is not null; current = current.Parent)
-                    current.Consumed += gas;
-                return;
-            }
-
-            _feeConsumed += gas;
-            for (ContractCallGasBudget? current = budget; current is not null; current = current.Parent)
-                current.Consumed += gas;
+            _feeConsumed = _feeConsumed + gas;
             if (_feeConsumed > _feeAmount)
                 throw new InvalidOperationException("Insufficient GAS.");
         }
@@ -677,13 +648,35 @@ namespace Neo.SmartContract
         {
             FaultException = ex;
             notifications = null;
-            GetState<SmartAccountInvocationContext>()?.Reset();
             base.OnFault(ex);
         }
 
         internal void Throw(Exception ex)
         {
             OnFault(ex);
+        }
+
+        /// <summary>
+        /// Runs the loaded script to <see cref="VMState.HALT"/> or <see cref="VMState.FAULT"/> and applies the
+        /// native end-of-execution checks to a run that halted. A native contract refuses there, through
+        /// <see cref="OnFault"/>, what only the end of the script can show: SmartAccount faults a transaction whose
+        /// reset left no governance validator, so the state of that run is never committed.
+        /// </summary>
+        public override VMState Execute()
+        {
+            VMState state = base.Execute();
+            if (state == VMState.HALT)
+            {
+                try
+                {
+                    NativeContract.SmartAccount.AssertResetsLanded(this);
+                }
+                catch (Exception ex)
+                {
+                    OnFault(ex);
+                }
+            }
+            return State;
         }
 
         private ExecutionContext CallContractInternal(UInt160 contractHash, string method, CallFlags flags, bool hasReturnValue, StackItem[] args)
@@ -695,7 +688,7 @@ namespace Neo.SmartContract
             return CallContractInternal(contract, md, flags, hasReturnValue, args);
         }
 
-        private ExecutionContext CallContractInternal(ContractState contract, ContractMethodDescriptor method, CallFlags flags, bool hasReturnValue, IReadOnlyList<StackItem> args, ContractCallGasBudget? gasBudget = null)
+        private ExecutionContext CallContractInternal(ContractState contract, ContractMethodDescriptor method, CallFlags flags, bool hasReturnValue, IReadOnlyList<StackItem> args)
         {
             if (NativeContract.Policy.IsBlocked(SnapshotCache, contract.Hash))
                 throw new InvalidOperationException($"The contract {contract.Hash} has been blocked.");
@@ -729,18 +722,14 @@ namespace Neo.SmartContract
             if (args.Count != method.Parameters.Length) throw new InvalidOperationException($"Method {method} Expects {method.Parameters.Length} Arguments But Receives {args.Count} Arguments");
             if (hasReturnValue ^ (method.ReturnType != ContractParameterType.Void)) throw new InvalidOperationException("The return value type does not match.");
 
-            gasBudget ??= state.ContractCallGasBudget;
-            var contextNew = LoadContract(contract, method, flags & callingFlags, gasBudget);
+            var contextNew = LoadContract(contract, method, flags & callingFlags);
             state = contextNew.GetState<ExecutionContextState>();
             state.CallingContext = currentContext;
             // Check whitelist
             if (IsHardforkEnabled(Hardfork.HF_Faun) &&
                 NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
             {
-                if (gasBudget is null)
-                    AddFee(fixedFee.Value, true);
-                else
-                    AddFemtoGas(fixedFee.Value * OpcodePriceMultiplier, true, gasBudget);
+                AddFee(fixedFee.Value, true);
                 state.WhiteListed = true;
             }
 
@@ -942,11 +931,6 @@ namespace Neo.SmartContract
         /// <returns>The loaded context.</returns>
         public ExecutionContext LoadContract(ContractState contract, ContractMethodDescriptor method, CallFlags callFlags)
         {
-            return LoadContract(contract, method, callFlags, null);
-        }
-
-        internal ExecutionContext LoadContract(ContractState contract, ContractMethodDescriptor method, CallFlags callFlags, ContractCallGasBudget? gasBudget)
-        {
             ExecutionContext context = LoadScript(contract.Script,
                 rvcount: method.ReturnType == ContractParameterType.Void ? 0 : 1,
                 initialPosition: method.Offset,
@@ -962,7 +946,6 @@ namespace Neo.SmartContract
                         Nef = contract.Nef,
                         Manifest = contract.Manifest
                     };
-                    p.ContractCallGasBudget = gasBudget;
                 });
 
             // Call initialization
@@ -1246,10 +1229,11 @@ namespace Neo.SmartContract
             if (ProtocolSettings == null)
                 return false;
 
-            if (PersistingBlock is null && hardfork == Hardfork.HF_SmartAccountV1)
+            if (PersistingBlock is null && hardfork is Hardfork.HF_SmartAccountV1)
             {
                 // Verification and RPC simulations have no persisting block. Presence
-                // of a future activation entry must not enable this opt-in profile.
+                // of a future activation entry must not enable an opt-in SmartAccount
+                // gate, so the height is read from the committed chain index instead.
                 return SnapshotCache is not null && ProtocolSettings.IsHardforkEnabled(
                     hardfork, NativeContract.Ledger.CurrentIndex(SnapshotCache));
             }

@@ -1,56 +1,42 @@
-# Bounded contract callbacks
+# Bounded contract callbacks (removed)
 
 `System.Contract.CallWithGasLimit(contractHash, method, callFlags, gasLimit, args)`
-is available only when `HF_SmartAccountV1` is explicitly activated. This is a
-resource-control prerequisite, not an implementation of native SmartAccount.
+and the per-callback budgets it enforced are removed from this core (native
+SmartAccount v4.1). No engine service of that name is registered;
+`UT_ApplicationEngine_NativeRawCall` asserts its absence. A contract call has no
+child budget: the transaction's declared `SystemFee` is the only limit, and every
+frame of the engine shares it. The bounded-call tests and receipts described by
+the previous version of this page were evidence for the removed design only.
 
-## Resource invariant
+## What the engine keeps for native SmartAccount
 
-The positive `gasLimit`, in datoshi, bounds the cumulative metered work of the
-callee and every descendant execution context. Ordinary contract calls, static
-calls, local calls, contract initialization, native callbacks, and scripts loaded
-by `System.Runtime.LoadScript` must retain the same budget object. A nested
-bounded call additionally owns a child budget; charges debit every active ancestor.
-Returning from a descendant never resets or refunds its consumed budget.
-When instruction pricing occurs after execution, the charge belongs to the
-context that executed the instruction, even if that instruction entered a
-callee or returned to a caller. In particular, a callback's `RET` remains
-subject to that callback's budget.
+Outside the generated native contract (`src/Neo/SmartContract/Native/SmartAccount*.cs`),
+the engine differs from upstream Neo in these places:
 
-The syscall's own dispatch and argument-evaluation costs are charged to its
-caller. The callee's budget is checked against the remaining transaction and
-ancestor budgets after that dispatch cost. Limits are converted to the engine's
-internal units with exact integer arithmetic. Budget checks are proportional to
-the number of active bounded ancestors, itself bounded by VM invocation limits.
+- `ApplicationEngine.CallFromNativeContractRawAsync(caller, target, method, flags, args)`
+  (`ApplicationEngine.NativeCalls.cs`): the current native contract calls a deployed
+  contract with explicit call flags and receives the exact VM type of the result.
+  It requires `HF_SmartAccountV1`, a native current script hash and a matching
+  `caller`, and charges the `System.Contract.Call` price. It creates no budget.
+- `ApplicationEngine.AddNativeCpuFee(cpuFee)` (`ApplicationEngine.cs`): charges CPU
+  work in the currently resumed native frame.
+- `ApplicationEngine.CheckWitnessInternal` (`ApplicationEngine.Runtime.cs`), three
+  checks under `HF_SmartAccountV1`: the native SmartAccount hash itself is never a
+  witness; an account proxy is a witness only for the frame of its own target
+  dispatch (`SmartAccountInvocationContext.IsAccountProxyActive`); a signer whose
+  verification script is an account proxy script
+  (`SmartAccountProtocol.IsProxyVerificationScript`) is never a witness through
+  signer scopes or the caller-identity shortcut.
+- Engine state: `SmartAccountInvocationContext`, read through `GetState<T>`. It
+  holds the entered account, the module callback in progress, the target frame and
+  the composite validation of one native entry.
+- Activation: `HF_SmartAccountV1` must be configured explicitly.
+  `ProtocolSettings.EnsureOmmitedHardforks` does not default it to 0,
+  `NativeContract.IsActive` keeps the native service disabled when its height is
+  omitted, and `ApplicationEngine.IsHardforkEnabled` evaluates the gate against the
+  committed chain index when no block is persisting.
 
-Transaction fee whitelisting does not exempt execution from a callback budget.
-Ordinary transaction fee accounting, call permissions, return values, and witness
-semantics are otherwise unchanged. In particular, dynamic scripts remain
-read-only and do not acquire a deployed contract's identity or additional flags.
-
-Exhaustion faults the engine before the offending charge is applied. It is not a
-catchable, successful callback result, nor an isolated transaction. State effects
-follow existing transaction FAULT semantics; callers must not assume that they
-can continue a successful operation after budget exhaustion.
-
-## Expected behavior
-
-- A bounded GAS `symbol` call with sufficient budget returns `GAS`.
-- A deployed self-loop faults with `The bounded contract call gas limit has been
-  exhausted.` while transaction gas remains.
-- Loading the self-loop through `System.Runtime.LoadScript` has the same result;
-  dynamic execution must not escape the parent budget.
-- A finite loaded script preserves its return value. After return, later work in
-  the original caller is outside the completed callback's budget.
-- Nonpositive limits and limits above remaining budgets are rejected.
-- Without activation, the new syscall is unavailable and legacy calls retain
-  their existing behavior. No public-network activation height is selected here.
-
-## Validation
-
-The focused engine tests exercise both exhaustion paths and legitimate returns.
-Private NeoExpress testing must use a node built with the exact core assembly,
-activate the hardfork only in the disposable chain, deploy valid NEF fixtures,
-and compare deployed script bytes with the fixtures before invoking them.
-Do not treat an invalid jump, a missing contract, or failure in the parent's
-dispatch cost as evidence that a descendant was bounded.
+No nested `ExecutionEngine`, opcode interpreter or lease scope stack is used: the
+core reads the operation back from the transaction script by a fixed-tail byte
+comparison plus literal decoding (`SmartAccountProtocol.ValidateEntryScript`) and
+never executes or builds a script.

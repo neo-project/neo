@@ -1,248 +1,337 @@
-> The current unreleased ABI-2 composite profile uses per-operation approval
-> receipts, at most three configured children and two selected approvals.
-> See [composite receipts](smartaccount-composite-receipts.md). Historical runtime
-> counts below do not establish this updated profile's performance or readiness.
+# Native SmartAccount service
 
-> ABI 2 supersedes the historical ABI 1 recovery/signature semantics described in
-> past receipts below. Current normative rules are in
-> [recovery and authority revocation](smartaccount-recovery-epoch.md).
+## Purpose and status
 
-# Native SmartAccount service integration
+The native SmartAccount service is a hardfork-gated native contract
+(`SmartAccount : NativeContract`, activation `Hardfork.HF_SmartAccountV1`). It
+is the account kernel of SA module protocol v4 as shipped by native v4.1:
+account identity, the control record, module registration and code binding,
+the single operation entry with its nonce channels, credential revocation,
+freeze and the reset landing. This page is the overview: what the service
+exports, where it stores state and who may call what. The byte-level rules
+are on the pages listed at the end. It describes the source as implemented;
+where an older draft disagrees, the source wins.
 
-## Purpose and release boundary
+The editable source is `contracts/native/SmartAccount/` in the neo-os-aa
+checkout. The copies under `src/Neo/SmartContract/Native/` here are generated
+from them by `scripts/sync_native_smartaccount.py`. The exported surface is
+declared in `docs/proposals/smartaccount-v4.1.idl.json` there: 26 methods and
+15 live events.
 
-Implement the native SmartAccount profile on the master-n3 integration checkout,
-not as an ordinary deployed proxy service. The service has the deterministic
-SmartAccount hash, follows TemporaryStorage in native registration, and
-requires the independently configured HF_SmartAccountV1 activation. Omission
-means disabled. No public-chain configuration is changed.
+- Protocol version: `SmartAccountProtocol.Version` =
+  `SmartAccountModuleProtocol.ModuleProtocolVersion` = 4. `getProtocolInfo()`
+  returns `[4]`; `getAccountImplementationId()` returns `NativeSmartAccount`
+  (`AccountImplementationId`).
+- Manifest extra, written by `OnManifestCompose` once the hardfork is active:
+  `smartAccount.abiVersion` = 4 and `smartAccount.profileParameterDigest` =
+  `ParameterDigest`
+  (`f9692d8cf7d74333b37142525de479f5742b1442aaf8baff64d883c4d16002f1`).
+- An inactive service exposes no method and no event; the activation wiring
+  is on [smartaccount-native-callbacks.md](smartaccount-native-callbacks.md).
+- The core hash is `SmartAccountProtocol.ServiceHash`, the script hash of
+  `Helper.GetContractHash(UInt160.Zero, 0, "SmartAccount")`.
 
-The draft protocol is the authority for fields, callbacks, delayed changes and
-resource limits. Work-in-progress integration is not activation approval. Full
-native ABI, execution, composition and persisted NeoExpress scenarios must pass
-before a complete implementation or production-readiness claim.
+## What the core owns
 
-## Architecture and records
+The native class owns storage, entry authorization and callback sequencing:
 
-The native class owns storage, entrypoint authorization and callback sequencing.
-SmartAccountState owns the immutable fourteen-field ABI 2 account record; the protocol
-codec owns operation validation, identity and nonce arithmetic. InvocationContext
-owns one strongly typed, engine-local state instance for transient account locks
-and exact frame grants. Registration and every continuation reuse that instance;
-loading a target or resuming a native callback must not recreate the lock table.
-The integration uses explicit typed lookup/insertion rather than changing legacy
-engine state-factory behavior. ModulePolicy checks current
-code and lifecycle ABI, with RFC 8785 binding hashes.
+- account identity, the proxy address and the proxy index;
+- the account control record (`AccountControl`): custody, status, authority
+  epoch, configuration nonce, the module id allocator, the two built-in route
+  switches, the required validator and the control revision;
+- module registration, enumeration and code binding metadata
+  (`ModuleInstance`);
+- the encoding, digest, admission, authorization, hooks, target dispatch and
+  completion of one operation.
 
-Storage prefixes are scoped to the native contract ID:
+It stores no policy of its own. Threshold, message, recovery and hook-order
+policy belong to installed modules (class comments of `SmartAccount.Modules.cs`
+and of `AccountControl` in `SmartAccountRecords.cs`).
 
-- 0x00: profile version and parameter digest, initialized at activation.
-- 0x10: canonical account record keyed by accountId.
-- 0x11: immutable proxy-address to accountId index.
-- 0x20: channel cursor keyed by accountId and 24-byte big-endian channel.
-- 0x30: pending module-call record keyed by accountId and role byte.
-- 0x40: dependency record keyed by accountId and role byte.
+## Exported methods
 
-Role bytes are verifier=0 and hook=1. A pending module call stores
-`[1, accountId, role, rootBinding, selectedBinding, methodBytes, argumentArray,
-proposedAt, matureAt, configurationNonce]`. A dependency record is
-`[rootBindingOrNull, cleanupBindings, activeChildHashes]`. All compound fields
-are owned canonical snapshots. Pending records require exact Integer version,
-role, epoch and UInt64 timestamps; the fixed delay and current root/epoch must
-match. The method is a strict UTF-8 ByteString and the argument Array includes
-the exact prepended accountId. Queries and confirmation reject malformed stored
-records without type coercion; cancellation may delete a malformed intent.
-Core-owned child bookkeeping includes bootstrap
-children before active-roster publication. Queries return independent copies.
+Every method charges the same flat CPU fee, `BaseCpuFee` (32768), before the
+execution fee factor. Each write entry requires the `Application` trigger
+(`RequireApplication`) and holds the account for the whole call
+(`SmartAccountInvocationContext.EnterAccount`).
 
-## Entrypoints and errors
+Read entries:
 
-Registration checks actual custody witness, identity uniqueness, recovery
-separation and module admission before publishing state, reverse index and event.
-Lifecycle methods use current ledger time, actual witnesses and the immutable
-state transitions, then persist all changes in the native invocation's snapshot.
-Every mutating account operation holds the same-account lock before external calls.
+| Method | Source | Flags | Result |
+| --- | --- | --- | --- |
+| `getProtocolInfo()` | `GetProtocolInfo` | `None` | `[4]` |
+| `getAccountImplementationId()` | `GetAccountImplementationId` | `None` | `NativeSmartAccount` |
+| `getAccount(accountId)` | `GetAccount` | `ReadStates` | 9 items, or the unknown-account tuple |
+| `getAccountAddress(accountId)` | `GetAccountAddress` | `ReadStates` | the proxy address of the account |
+| `getModules(accountId, moduleType, cursor, limit)` | `GetModules` | `ReadStates` | `[ids, nextCursor, configurationNonce]` |
+| `getModule(accountId, moduleId)` | `GetModule` | `ReadStates` | 15 items, or an empty `Array` |
+| `isModuleInstalled(accountId, moduleType, moduleHash, additionalContext)` | `IsModuleInstalled` | `ReadStates` | `Boolean`; `additionalContext` is accepted and ignored |
+| `getAuthorizedModuleId(accountId, phase)` | `GetAuthorizedModuleId` | `ReadStates` | the module id in the callback, else `-1` |
+| `getOperationDigest(accountId, operation)` | `GetOperationDigest` | `ReadStates` | the 32-byte operation digest |
+| `getNonce(accountId, validatorId, nonceSubkey)` | `GetNonce` | `ReadStates` | the packed nonce, or the exhaustion sentinel |
+| `getNonceSequence(accountId, channel)` | `GetNonceSequence` | `ReadStates` | the cursor of the channel |
+| `validateUserOp(accountId, operation)` | `ValidateUserOp` | `ReadStates` | `[accepted, digest]`; writes nothing, consumes no nonce |
+| `validateMember(accountId, memberId, operationDigest, operation)` | `ValidateMember` | `ReadStates` | `Boolean`; only from a routed composite validator |
+| `verify(accountId)` | `Verify` | `ReadOnly` | `Boolean` |
 
-Both execution entrypoints take exactly `(accountId, opOrOps, expectedAuthorityEpoch,
-expectedConfigurationNonce)`. There is no two-argument overload. The two counters
-are exact VM UInt64 Integers and must equal the current record in both Verification
-and Application before any callback or nonce update. Transaction witnesses thereby
-commit to the same authorization state as operation-digest signatures.
+Write entries:
 
-UserOperation execution snapshots all caller input, checks status/deadline/nonce,
-validates code, authorizes, consumes nonce, calls hook-pre/target/hook-post/verifier-
-post, and emits UserOpExecuted. An exact false target result is not a fault.
-Every callback gets an exact frame grant and the prescribed flags/budget. Verification
-parses the exact transaction application envelope, validates every operation with
-shadow nonces and no writes, and refuses Application-trigger verify calls.
+| Method | Source | Result |
+| --- | --- | --- |
+| `createAccount(accountId, custody, salt, actions)` | `CreateAccount` | `Void` |
+| `createAccounts(accountIds, custody, salts)` | `CreateAccounts` | `Void` |
+| `executeUserOp(accountId, operation)` | `ExecuteUserOp` | the target result |
+| `freezeAccount(accountId)` | `FreezeAccount` | `Void` |
+| `unfreezeAccount(accountId)` | `UnfreezeAccount` | `Void` |
+| `installModule(accountId, moduleType, moduleContractHash, initData)` | `InstallModule` | the new `moduleId` |
+| `removeModule(accountId, moduleId, deInitData)` | `RemoveModule` | `Void` |
+| `configureModule(accountId, moduleId, data)` | `ConfigureModule` | `Void` |
+| `setBuiltinAuthorization(accountId, defaultOperationAuthorization, defaultMessageAuthorization)` | `SetBuiltinAuthorization` | `Void` |
+| `applyConfigurationActions(accountId, actions)` | `ApplyConfigurationActions` | `Void` |
+| `revokeModuleCredentials(accountId, moduleId)` | `RevokeModuleCredentials` | `Void` |
+| `resetAccount(accountId, newCustody)` | `ResetAccount` | `Void` |
 
-A registered proxy's CheckWitnessInternal path must enforce a current authorized
-target frame before any existing fast-path or scope success. Existing Neo witness
-rules are additionally required; the grant never creates a witness. Legacy
-unregistered addresses are unchanged except for the service identity itself.
-After activation, `CheckWitness(SmartAccount.Hash)` is always false: the
-permissionless dispatcher is not a user principal, including when it is the
-immediate caller. Before activation the existing witness behavior is unchanged.
-Custody and nonzero recovery addresses must not be native contract hashes; this
-also applies to delayed rotation and stored-record validation. Zero remains the
-explicit absence of recovery, not an authority. Transient grants are revoked on FAULT.
+There is exactly one execution entry, the two-parameter
+`executeUserOp(accountId, operation)`. The authority epoch and the
+configuration nonce that an operation must carry are fields 9 and 10 of the
+13-field operation, not entry arguments. The IDL lists the batch entry
+`executeUserOps` as retired, together with the module-owned recovery,
+threshold, message and hook-order methods
+(`retiredNativeSurface.methods`).
 
-Generic module configuration uses the two-step, account-prefixed, manifest-declared
-capability in draft sections 8.2-8.3. It is not a generic privileged Contract.Call.
-The selected callback, pending intent, epoch and dependencies commit atomically.
-Normal errors and gas faults must leave durable state/notifications unchanged.
-Before committing configuration, both the selected module and its bound root
-must still pass admission against their original pins. A child callback may
-call another deployed contract without inheriting its configuration grant; if
-that path destroys or changes the root, confirmation must fault and roll back
-the child writes, root mutation, cleanup roster, pending intent and epoch.
+## Who may call a write entry
 
-## Cost and deployment
+Three helpers decide every authorization:
 
-Ordinary native CPU and storage charges apply; callbacks use the fixed profile
-caps. Raw native target dispatch retains exact VM types including Void to Null.
-Registry continuations inherit an active composite budget rather than allocating
-another full budget under it. Hashing/serialization work must be bounded and metered
-at the service boundary; profile constants are not caller-controlled values.
+- `Witness(engine, address)`: `address` is non-zero and
+  `engine.CheckWitnessInternal(address)` is true.
+- `RequireGovernanceCaller(engine, accountId)` (`TryRequireGovernanceCaller`):
+  `engine.CallingScriptHash` is the contract of an installed validator
+  instance of the account whose profile declared `governance`, and that
+  instance still passes `AssertModuleCodeBinding`. The custody key of the
+  account is not a module-administration principal.
+- `RequireRecoverySeat(engine, accountId)`: `engine.CallingScriptHash` is the
+  contract of the installed module instance of type 5 (`recovery`), with its
+  code binding intact.
 
-There is no migration of existing ordinary SmartAccounts or public chain restart.
-Private tests activate only disposable local chains. Cross-client vectors,
-full suite coverage, negative controls, independent review and exact runtime
-receipts are release requirements. The full NeoVM/compiler refinement and
-cryptographic trust assumptions remain separately reported, not hidden by native
-test counts.
+| Entry | Account status | Caller | Other gates |
+| --- | --- | --- | --- |
+| `createAccount` | must not exist | the custody witness | `accountId == GetAccountId(custody, salt)`; custody is neither the core nor a registered proxy (`RequireAuthorityAddress`); every initial action is an install (code 1) |
+| `createAccounts` | each must not exist | the custody witness | 1 to 64 id/salt pairs, registered in order without initial actions (`ErrorModuleLimitBatch`) |
+| `freezeAccount` | `Active` | the custody witness (`RequireCustody`) | none: the custody key may always stop the account |
+| `unfreezeAccount` | `Frozen` | the governance caller | the core holds no thaw delay; that policy is the governance module's |
+| `installModule`, `configureModule` | `Active` | the governance caller | admission rules on the [admission page](smartaccount-module-admission.md) |
+| `removeModule`, `setBuiltinAuthorization` | `Active` | the governance caller | the account must keep an operation route afterwards (`RequireFinalOperationRoute`) |
+| `applyConfigurationActions` | `Active` | the governance caller, or the reset seat right after its reset | 1 to 16 actions; see the [reset page](smartaccount-recovery-epoch.md) |
+| `revokeModuleCredentials` | `Active` | the custody witness or the governance caller | the instance must be a validator |
+| `resetAccount` | `Active` or `Frozen` | the recovery seat | one reset per account per engine |
+| `executeUserOp` | `Active` | the operation's credentials | admission, then the built-in custody signature or the routed validator module |
 
-## Validation examples
+`RequireFinalOperationRoute` refuses with `SA_BUILTIN_ROUTE_REQUIRED` when the
+account would be left with neither a required validator, nor the built-in
+operation switch, nor any validator instance.
 
-### Negative-path validation requirements
+## Storage layout
 
-Native admission tests must distinguish protocol rejection from unrelated VM
-faults. They check the expected error, absence of published notifications and
-unchanged authoritative account/cursor records. The matrix includes missing
-custody evidence, non-empty native-fallback signatures, exact verifier Boolean
-results, frozen execution, empty/oversized/non-Array batches, direct Verification
-without the exact proxy, unknown module roles and missing installed roots.
+A key is a platform `KeyBuilder` over the native contract id and one prefix
+byte (`Key`), followed by fixed-width fields in the order below. The SmartAccount
+files hold every prefix; nothing else writes under this contract id.
 
-Stored dependency records are tested independently of callback execution:
-noncanonical bytes, wrong VM types/widths, stale roots, over-limit rosters,
-duplicates, self-enrollment and active-but-unenrolled children must fail closed.
-These are defensive stored-state checks, not a claim that an unprivileged
-transaction can directly write native storage. Configuration tests also cover
-manifest capabilities, argument bounds, maturity overflow and cleanup capacity.
-Active leaf callbacks must exercise real root-to-child dispatch with the correct
-account/phase grant; registration or discovery alone is not delegation evidence.
+| Prefix | Constant | Key after the prefix | Value |
+| --- | --- | --- | --- |
+| `0x11` | `ProxyPrefix` (`SmartAccount.cs`) | proxy address (20 bytes) | the 20 raw `accountId` bytes |
+| `0x50` | `PrefixProtocolInfo` | nothing (bare key) | reserved; the core stores nothing under it |
+| `0x51` | `PrefixAccountControl` | `accountId` (20 bytes) | the tagged control record |
+| `0x52` | `PrefixModuleInstance` | `accountId`, `moduleId` (8 bytes big-endian) | the tagged module instance record |
+| `0x53` | `PrefixModuleIndex` | `accountId`, module type (1 byte), `moduleId` (8 bytes big-endian) | one byte, `0x01` |
+| `0x56` | `PrefixNonceCursor` | `accountId`, channel (24 bytes big-endian) | the serialized `Integer` cursor |
+| `0x5C` | `PrefixNonceNamespace` | `accountId`, channel (24 bytes big-endian) | the 32-byte namespace digest |
 
-Initialization is checked for exact profile-record bytes and activation gating.
-No-block invocations use the authoritative ledger timestamp and must fail if it
-is unavailable. These runtime tests do not replace the private-chain lifecycle
-matrix, complete VM refinement, or independent review.
+- The `0x11` row is written when the account is registered and read by
+  `RequireAuthorityAddress`, so no custody address and no proxy can be a
+  registered account proxy. The proxy address itself is derived from the
+  account id (`GetAccountAddress`), not stored.
+- The `0x53` row is written next to every `0x52` row
+  (`SaveModuleInstance`) and is what the per-type enumeration and the
+  per-account caps read (`EnumerateModuleIds`, `CountModulesOfType`).
+- The nonce rows are described on the
+  [wire-format page](smartaccount-wire-format.md), section 7. `resetAccount`
+  deletes every `0x56` and `0x5C` row of the account.
 
-- No configured hardfork: SmartAccount has no callable ABI or state.
-- Register a custody-authorized empty-module account: deterministic accountId,
-  proxy index, Active state, authority epoch zero and configuration nonce zero.
-- Propose and activate recovery-address rotation: immature confirmation faults;
-  maturity succeeds, advances the epoch and clears all pending intents.
-- Submit an expired, repeated or reentrant operation: FAULT and no nonce change.
-- A Global-scoped proxy signer outside its target invocation: witness false.
-- A child attempts to publish a root roster: FAULT; a root's authorized
-  configuration callback can publish only validated leaves.
-- Post-callback failure or post-Huyao return charge exhaustion: no persisted
-  nonce, target write, module write or notification from the operation.
+## The account record in brief
 
-## Current bounded validation snapshot (2026-10-06)
+The control record is one positional `Array` of 11 items,
+`["SA:AC", 1, ...9 fields]` (`AccountControl.ToStackItem`,
+`SmartAccountRecordSchema`). A fresh account (`AccountControl.Create`) is
+`Active`, starts with authority epoch 1, configuration nonce 0, next module
+id 1, both built-in switches on, no required validator and control revision
+1. `getAccount` reports nine of these values and never the next module id.
+Fields, decoding rules and every transition are on the
+[account-state page](smartaccount-account-state.md).
 
-The current receipt is
-`docs/reports/smartaccount-native-source-runtime-validation-20261006.json`.
-The full node suite passes 1,702 cases with no failures or skips, including 41
-focused native service cases. Entry and execution files reach 100% line/branch
-coverage; module management reaches 100% line and 98.46% branch coverage. All ten
-new native/component files exceed the 90% line/branch threshold. The tracked
-engine integration diff has 96/96 added instrumented lines and 64/66 branch
-conditions covered. Enum/attribute metadata without executable sequence points
-is not counted. Coverage closes this numeric gate, not full semantic refinement.
-The bounded/raw native bridge remains at 100% line and branch coverage.
+## One operation, from witness to commit
 
-A reproduced child-configuration defect allowed a callback to destroy its root
-and still commit. Confirmation now re-admits the root as well as the selected
-module before publishing state. Four core regressions cover destruction and
-manifest replacement for both module roles. The English native draft includes
-this explicit postcondition; no public proposal was edited in this validation.
+- Under the `Verification` trigger the proxy script calls `verify(accountId)`.
+  The core checks the proxy caller, the payer, the account status, the entry
+  script and admission (deadline, epoch, configuration nonce, nonce channel
+  and cursor). It verifies no signature, calls no module and writes nothing.
+- Under the `Application` trigger `verify` answers only the account's own
+  proxy, called directly by the target frame of that account's authorized
+  dispatch (`RequireProxyFrameCalledByTargetDispatch`).
+- `executeUserOp` is the only place authorization happens: validate the
+  operation, admit it, verify the credentials (the built-in custody P-256
+  signature, or the routed validator module, which also plans the hooks),
+  consume the nonce, run the pre-hooks, dispatch the target, run the
+  post-hooks in reverse order, run the completion callbacks, re-assert every
+  code binding and emit `UserOpExecuted`. A target that answers `false` is a
+  normal result. Any refusal or fault fails the whole transaction. The order
+  and the admission rules are sections 8 and 10 of the
+  [wire-format page](smartaccount-wire-format.md).
+- A composite validator approves leaf members through `validateMember`; the
+  core checks the caller, the member and a bound of
+  `MaxCompositeMemberValidators` (10) members per operation, and stores no
+  roster, weight or quorum.
 
-The core suite also passes against the exact five core/VM assemblies loaded by
-the new source-built private runtime, with byte identity checked after execution.
-The previous coverage run measures the same unchanged production source; the new
-uninstrumented assembly run is not presented as a separate coverage measurement.
+## Events
 
-Four clean offline builds (an initial pair and a receipt-pinned replay pair)
-compile eleven projects from 611 source files and 50 external package archives.
-All 104 runtime files match byte-for-byte, including symbols, dependencies and
-native libraries. No old private core/node package or assembly overlay is used.
-The build pins the SDK/host profile, source, compatibility patch, recipe, dependency
-archives and locks. This establishes same-host reproducibility, not compiler
-correctness or an independent security audit of external dependencies.
+`Notify` sends every event from the native contract hash.
 
-The private matrices rerun on this exact source-built assembly snapshot cover:
+| Id | Event | Payload | Sent by |
+| --- | --- | --- | --- |
+| 0 | `AccountRegistered` | `accountId`, `custody` | `CreateAccountCoreAsync` |
+| 1 | `ModuleInstalled` | `accountId`, `moduleType` (name), `moduleHash` | `InstallModuleCoreAsync` |
+| 2 | `ModuleRemoved` | `accountId`, `moduleType` (name), `moduleHash` | `RemoveModuleCoreAsync` |
+| 3 | `UserOpExecuted` | `accountId`, `targetContract`, `method`, `nonce` | `ExecuteUserOp` |
+| 4 | `ModuleInstanceInstalled` | `accountId`, `moduleId`, `moduleType` (code), `contractHash`, `credentialGeneration` | `InstallModuleCoreAsync` |
+| 5 | `ModuleInstanceRemoved` | `accountId`, `moduleId` | `RemoveModuleCoreAsync`, `ResetAccount` |
+| 6 | `NonceChannelOpened` | `accountId`, `channelDigest` | `ConsumeOperationNonce` |
+| 7 | `NonceChannelExhausted` | `accountId`, `channelDigest` | `ConsumeOperationNonce` |
+| 8 | `AccountFrozen` | `accountId`, `authorityEpoch` | `FreezeAccount` |
+| 9 | `AccountUnfrozen` | `accountId`, `authorityEpoch` | `UnfreezeAccount` |
+| 10 | `ModuleCredentialsRevoked` | `accountId`, `moduleId`, `credentialGeneration` | `RevokeModuleCredentials` |
+| 12 | `AccountReset` | `accountId`, `custody`, `authorityEpoch` | `ResetAccount` |
+| 13 | `BuiltinAuthorizationSet` | `accountId`, `defaultOperationAuthorization`, `defaultMessageAuthorization` | `ApplyBuiltinPolicy` |
+| 16 | `ModuleInstanceConfigured` | `accountId`, `moduleId`, `credentialGeneration` | `ConfigureModuleCoreAsync` |
+| 17 | `RequiredValidatorSet` | `accountId`, `validatorId`, `required` | `ApplyRequiredValidator` |
 
-- Seven native lifecycle/execution transactions and three preflight rejections,
-  including positive custody and negative service-hash witness controls.
-- Six signed proxy transactions, including two persisted callback-ABORT faults,
-  plus three distinct admission rejections. Script/witness bytes, signer scopes,
-  block inclusion, asset balances and nonce deltas are read back independently.
-- Ten configuration transactions and two registrations: destructive verifier
-  and hook children fault and roll back root destruction, child storage,
-  pending intent, cleanup roster and epoch. Benign controls under the same roots
-  then commit an exact false result, storage marker, enrollment and new epoch.
-- Twenty-five recovery/authorization transactions plus registration: fifteen
-  HALT and ten expected persisted FAULT outcomes. Real joint witnesses enforce
-  unfreeze, custody cancellation expires at maturity, and neutral-payer recovery
-  replaces custody while preserving account ID, proxy and nonce history. This is
-  a historical ABI 1 receipt: current ABI 2 recovery changes the authorization
-  domain, detaches all modules/pending intents and advances both counters.
-  The retired custody key no longer authorizes execution or joint unfreeze.
-- Four current-runtime activation diagnostics, including future, disabled,
-  active and exact live activation boundary cases. The historical regression
-  remains in its earlier receipt and was not counted again. Diagnostic modules are not certified
-  production plugins and these cases do not cover every native protocol path.
+The epoch of `AccountFrozen`, `AccountUnfrozen` and `AccountReset` is the
+value after the advance. Ids 11, 14 and 15 are retired
+(`RecoveryPolicySet`, `ThresholdPolicySet`, `MessageSubjectUpdated` in the
+IDL `retiredEvents`) and are never reused.
 
-The formal host gate passes 20 modules, 262 closed declarations and 130 rejected
-semantic mutations. Two-binding postconditions and snapshot selection are
-abstract model obligations, not host-runtime or compiler refinement proofs.
-Current container replay is unavailable; no daemon was started or changed.
+## Cost
 
-Remaining gates include adversarial conformance beyond the tested matrix, the
-full persisted plugin/lifecycle matrix, independent review, complete VM/native-host/compiler
-refinement, cryptographic and external-proof assumptions, arbitrary plugin
-behavior, current formal-container replay, and independent assessment of the
-external dependency and runner compatibility-adapter security. The source-built
-runtime closes the previous overlay-only build gap. No current result establishes
-arbitrary module availability or prevents externally initiated module changes.
-This validation turn changed build/validation tooling and documentation, not
-production C# or protocol parameters. Build-tool failure and interruption controls
-fail closed; 72 script tests and 4 document tests pass. All work
-remains uncommitted; no public network was used.
+- `BaseCpuFee` (32768) per method, the same flat fee for every entry.
+- `engine.AddNativeCpuFee(ApplicationEngine.CheckSigPrice)` once per built-in
+  custody signature that is verified (`VerifyBuiltInOperationSignature`).
+- `engine.AddNativeCpuFee(1 << 12)` per canonical operation view decoded for
+  a callback (`BuildCanonicalOperationView`).
+- No per-callback gas budget and no composite budget: a callback runs inside
+  the declared system fee of the transaction (`CallModuleAsync`).
 
-## Authority-transition semantics (audited corners)
+## Errors
 
-The audited authority corners of the converged ABI 2 service are:
+Refusals raise `InvalidOperationException` (or `FormatException` for shape
+errors) whose message starts with one of the `SA_*` codes of
+`SmartAccountModuleProtocol`. The wire, nonce and admission codes are tabled
+in section 12 of the [wire-format page](smartaccount-wire-format.md); the
+module codes on the [admission page](smartaccount-module-admission.md). The
+account-level codes are:
 
-- Freeze without recovery is structurally unavailable. `freeze` requires the
-  configured recovery witness, and an account registered with a zero recovery
-  address can never be frozen — there is no one to authorize that transition.
-  `unfreeze` then requires only the custody witness for such accounts. The
-  registration API exposes the recovery address explicitly so operators can see
-  this trade-off at registration time; the normative statement lives in the
-  profile draft, section 7.4.
-- `executeRecovery` is permissionless by design. After the custody recovery
-  delay matures, any relayer may submit the execution; the old custody never
-  needs to cooperate. Safety comes from the recovery address witness at proposal
-  time, the delay window, and the full authority revocation executed at maturity,
-  not from an execution-time permission gate.
-- The fee model is provisional. Every native ABI method currently declares the
-  same flat base CPU fee (32768 units before the execution-fee factor); a
-  differentiated per-method schedule remains the tracked "openGate" fee-model
-  TODO and may be revisited before activation. Fees are not covered by the
-  profile parameter digest, and clients must read them from the manifest.
-- The activation-time profile record (ABI version plus parameter digest) is
-  stored under storage key `0x00` and intentionally has no ABI getter; external
-  consumers close the identity loop through the raw `getstorage` readback that
-  the neo-os-sa service validator performs after activation.
+| Code | Raised by | Condition |
+| --- | --- | --- |
+| `SA_ACCOUNT_NOT_FOUND` | `RequireControl` | unknown account |
+| `SA_ACCOUNT_FROZEN` | `RequireActive` | the account is `Frozen` |
+| `SA_ACCOUNT_STATUS` | `RequireActive`, `UnfreezeAccount`, `Verify` | a status the call does not accept |
+| `SA_UNAUTHORIZED` | `RequireCustody`, `RequireGovernanceCaller`, `RequireRecoverySeat`, `RequireAuthorityAddress`, `CreateAccountCoreAsync`, `Verify` helpers | the caller is not the required principal |
+| `SA_REENTRANCY_FORBIDDEN` | `EnterAccount` | the account is already entered |
+| `SA_BUILTIN_ROUTE_REQUIRED` | `RequireFinalOperationRoute` | the account would lose every operation route |
+| `SA_CREDENTIAL_STALE` | `ResolveRouting`, `ValidateMember` | the operation names a credential generation that is not the current one |
+| `SA_MODULE_NOT_ROUTABLE` | `ResolveRouting`, `ApplyRequiredValidator`, `RequireFinalOperationRoute` | the route is switched off, not a validator, or not the required one |
+
+## Related pages
+
+- [smartaccount-wire-format.md](smartaccount-wire-format.md): identity,
+  scripts, the 13-field operation, digest, nonce channel, admission.
+- [smartaccount-account-state.md](smartaccount-account-state.md): the control
+  record and every state transition.
+- [smartaccount-module-admission.md](smartaccount-module-admission.md):
+  module admission, profile binding, code identity.
+- [smartaccount-recovery-epoch.md](smartaccount-recovery-epoch.md): the
+  recovery seat and the reset landing.
+- [smartaccount-native-callbacks.md](smartaccount-native-callbacks.md) and
+  [smartaccount-invocation-context.md](smartaccount-invocation-context.md):
+  the engine bridge, witness checks, re-entrancy lock and target frame.
+
+## Tests
+
+The editable copies are under `tests/SmartAccount.Native.Tests/` in the
+neo-os-aa checkout; the copies under
+`tests/Neo.UnitTests/SmartContract/Native/` here are generated from them.
+
+```sh
+dotnet test tests/Neo.UnitTests/Neo.UnitTests.csproj --filter 'FullyQualifiedName~UT_SmartAccount'
+```
+
+`UT_SmartAccount` covers the service surface (identity and manifest, the
+control record written at creation, the single entry, the proxy witness
+rules, nonce cursors, and that freeze is immediate while the thaw belongs to
+the governance instance). `UT_SmartAccountAuthorization` covers the entry
+authorizations of the table above, and `UT_SmartAccountKernel` the kernel
+paths (creation, configuration actions, reset, composite members). The full
+node suite remains the release gate; the focused filter alone is not.
+
+## Referenced source symbols
+
+Native contract (`contracts/native/SmartAccount/`, neo-os-aa checkout):
+
+- `SmartAccount.cs`: `BaseCpuFee`, `ParameterDigest`, `ProxyPrefix`,
+  `AccountImplementationId`, `Activations`, the `ContractEvent` attributes,
+  `OnManifestCompose`, `Key`, `Write`, `RequireApplication`, `Context`,
+  `Notify`, `RequireAuthorityAddress`, `Witness`, `Require`,
+  `RequireAccountId`, `TryControl`, `RequireControl`, `SaveControl`,
+  `RequireCustody`, `RequireActive`, `CreateAccount`, `CreateAccounts`,
+  `CreateAccountCoreAsync`, `FreezeAccount`, `UnfreezeAccount`,
+  `GetAccountImplementationId`, `GetProtocolInfo`, `GetAccount`,
+  `GetAccountAddress`.
+- `SmartAccount.Execution.cs`: `ExecuteUserOp`, `ConsumeOperationNonce`,
+  `GetNonce`, `GetNonceSequence`, `ResolveRouting`, `ValidateMember`,
+  `VerifyBuiltInOperationSignature`, `ValidateOperationAsync`,
+  `GetOperationDigest`, `ValidateUserOp`, `Verify`,
+  `RequireProxyFrameCalledByTargetDispatch`, `RequireProxyWitnessOfTransaction`.
+- `SmartAccount.Modules.cs`: `EnumerateModuleIds`, `CountModulesOfType`,
+  `SaveModuleInstance`, `InstallModuleCoreAsync`, `RemoveModuleCoreAsync`,
+  `InstallModule`, `RemoveModule`, `ConfigureModule`,
+  `ConfigureModuleCoreAsync`, `SetBuiltinAuthorization`, `ApplyBuiltinPolicy`,
+  `ApplyRequiredValidator`, `ApplyConfigurationActions`,
+  `TryRequireGovernanceCaller`, `RequireGovernanceCaller`,
+  `RequireFinalOperationRoute`, `RevokeModuleCredentials`, `ResetAccount`,
+  `RequireRecoverySeat`, `DeleteAccountPrefix`, `CallModuleAsync`,
+  `BuildCanonicalOperationView`, `GetModules`, `GetModule`,
+  `IsModuleInstalled`, `GetAuthorizedModuleId`.
+- `SmartAccountModulePolicy.cs`: `AssertCodeBinding`.
+- `SmartAccountModuleProtocol.cs`: `ModuleProtocolVersion`,
+  `MaxCompositeMemberValidators`, `PrefixProtocolInfo`, `PrefixAccountControl`,
+  `PrefixModuleInstance`, `PrefixModuleIndex`, `PrefixNonceCursor`,
+  `PrefixNonceNamespace`, `ErrorModuleLimitBatch`, `ErrorAccountNotFound`,
+  `ErrorAccountFrozen`, `ErrorAccountStatus`, `ErrorUnauthorized`,
+  `ErrorReentrancyForbidden`, `ErrorBuiltinRouteRequired`,
+  `ErrorCredentialStale`, `ErrorModuleNotRoutable`.
+- `SmartAccountProtocol.cs`: `Version`, `ServiceHash`, `GetAccountId`,
+  `GetAccountAddress`.
+- `SmartAccountRecords.cs`: `SmartAccountRecordSchema`,
+  `AccountControl` (`ToStackItem`, `Create`).
+- `SmartAccountInvocationContext.cs`: `EnterAccount`.
+
+Platform (`src/Neo/` here): `SmartContract/ApplicationEngine.Crypto.cs`
+(`ApplicationEngine.CheckSigPrice`); `SmartContract/ApplicationEngine.cs`
+(`AddNativeCpuFee`, `CheckWitnessInternal`); `SmartContract/Native/NativeContract.cs`
+(`NativeContract`); `SmartContract/Helper.cs` (`GetContractHash`).
+
+IDL (neo-os-aa checkout): `docs/proposals/smartaccount-v4.1.idl.json`
+(`methods`, `events`, `retiredEvents`, `retiredNativeSurface.methods`,
+`nativeContract.manifestExtra`).
+
+Tests: `tests/Neo.UnitTests/SmartContract/Native/UT_SmartAccount.cs`,
+`UT_SmartAccountAuthorization.cs`, `UT_SmartAccountKernel.cs` (here and in
+`tests/SmartAccount.Native.Tests/` in neo-os-aa).

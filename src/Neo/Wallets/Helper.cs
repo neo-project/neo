@@ -123,7 +123,22 @@ namespace Neo.Wallets
             int index = -1;
             var execFeeFactor = NativeContract.Policy.GetExecFeeFactor(settings, snapshot, NativeContract.Ledger.CurrentIndex(snapshot) + 1);
             BigInteger networkFee = 0;
-            BigInteger requiredVerificationFee = 0;
+            // The node hands the witness engines NetworkFee - byte fee - attribute fee - what the earlier witnesses
+            // cost (Transaction.VerifyStateDependent), the byte fee covering the whole signed transaction. Before
+            // each witness runs, the quote reserves the same amounts, its own bytes included: a quote that succeeds
+            // here cannot FAULT on chain at the boundary.
+            long feePerByte = NativeContract.Policy.GetFeePerByte(snapshot);
+            BigInteger attributeFee = 0;
+            foreach (var attr in tx.Attributes)
+            {
+                attributeFee += attr.CalculateNetworkFee(snapshot, tx);
+            }
+            long VerificationGas()
+            {
+                BigInteger gas = executionLimit - size * feePerByte - attributeFee - networkFee;
+                if (gas <= 0) throw new InvalidOperationException("Insufficient GAS.");
+                return (long)gas;
+            }
             foreach (var hash in hashes)
             {
                 index++;
@@ -198,7 +213,7 @@ namespace Neo.Wallets
 
                     // Check verify cost
                     using ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, tx,
-                        snapshot.CloneCache(), settings: settings, gas: executionLimit - (long)networkFee);
+                        snapshot.CloneCache(), settings: settings, gas: VerificationGas());
 
                     engine.LoadContract(contract, md, CallFlags.ReadOnly);
                     if (invocationScript != null) engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
@@ -208,7 +223,8 @@ namespace Neo.Wallets
                         if (engine.ResultStack.Count != 1) throw new ArgumentException($"Smart contract {contract.Hash} verification fault.");
                         _ = engine.ResultStack.Pop().GetBoolean(); // Ensure that the result is boolean
                     }
-                    requiredVerificationFee = BigInteger.Max(requiredVerificationFee, networkFee + engine.MinimumRequiredFee);
+                    maxExecutionCost -= engine.FeeConsumed;
+                    if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
                     networkFee += engine.FeeConsumed;
                 }
                 else
@@ -244,8 +260,9 @@ namespace Neo.Wallets
                         {
                             throw new ArgumentException("The custom witness script is malformed.", nameof(tx), error);
                         }
+                        size += invocationScript.GetVarSize() + witnessScript.GetVarSize();
                         using ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, tx,
-                            snapshot.CloneCache(), settings: settings, gas: executionLimit - (long)networkFee);
+                            snapshot.CloneCache(), settings: settings, gas: VerificationGas());
                         engine.LoadScript(verification, configureState: state =>
                         {
                             state.CallFlags = CallFlags.ReadOnly;
@@ -261,20 +278,13 @@ namespace Neo.Wallets
                             throw new ArgumentException("The custom witness must return a Boolean-compatible result.", nameof(tx), error);
                         }
                         if (!valid) throw new ArgumentException("The custom witness verification returned false.", nameof(tx));
-                        size += invocationScript.GetVarSize() + witnessScript.GetVarSize();
-                        requiredVerificationFee = BigInteger.Max(requiredVerificationFee, networkFee + engine.MinimumRequiredFee);
+                        maxExecutionCost -= engine.FeeConsumed;
+                        if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
                         networkFee += engine.FeeConsumed;
                     }
                 }
-                requiredVerificationFee = BigInteger.Max(requiredVerificationFee, networkFee);
-                if (requiredVerificationFee > executionLimit)
-                    throw new InvalidOperationException("The witnesses exceed the maximum verification GAS budget.");
             }
-            networkFee = requiredVerificationFee + size * NativeContract.Policy.GetFeePerByte(snapshot);
-            foreach (var attr in tx.Attributes)
-            {
-                networkFee += attr.CalculateNetworkFee(snapshot, tx);
-            }
+            networkFee += size * feePerByte + attributeFee;
             return (long)networkFee;
         }
     }
