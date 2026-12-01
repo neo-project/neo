@@ -6,7 +6,7 @@
 //
 // Redistribution and use in source and binary forms with or without modifications are permitted.
 
-// GENERATED from neo-os-sa implementations/native/core/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
+// GENERATED from neo-os-aa contracts/native/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
 
 #pragma warning disable IDE0051
 
@@ -609,8 +609,9 @@ namespace Neo.SmartContract.Native
             RequireRecoverySeat(engine, accountId);
             if (newCustody != UInt160.Zero) RequireAuthorityAddress(engine, newCustody);
             // Reduced reset (spec §12): the seat may land one reset per account in this engine, and the account it
-            // resets has to keep a governance validator until the engine halts (AssertResetsLanded). Custody and governance
-            // never reset through this path, and the landing advances the epoch exactly once below.
+            // resets has to carry a governance validator again before the engine halts (AssertResetsLanded). This path
+            // removes every module instance, governance included, and replaces custody when newCustody is nonzero;
+            // the landing advances the epoch exactly once below.
             UInt160 seat = engine.CallingScriptHash ?? UInt160.Zero;
             Require(!Context(engine).HasResetInitialization(accountId), SmartAccountModuleProtocol.ErrorPhaseViolation);
             List<(BigInteger Id, ModuleInstance Module)> instances = new();

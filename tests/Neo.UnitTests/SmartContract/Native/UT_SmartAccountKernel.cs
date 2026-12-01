@@ -1456,7 +1456,7 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(3, Balance(snapshot, Recipient));
             Assert.AreEqual(4, Balance(snapshot, address));
             Assert.AreEqual(nonce + 1, Nonce(snapshot, id, routed));
-            Console.WriteLine($"huyao={huyao} {threshold}-of-{members}: envelope {engine.FeeConsumed} datoshi, proxy witness {witness} datoshi");
+            Console.WriteLine($"huyao={huyao} {threshold}-of-{members}: envelope {engine.FeeConsumed} datoshi, proxy witness {witness} datoshi, network fee {tx.NetworkFee}, size {tx.Size} bytes");
             // Measured 2026-11: at most 4.6 GAS for ten members on either engine, witness about 0.001 GAS.
             // Pinned loosely, as a ceiling: no per-callback allowance is added to what the callbacks consume.
             Assert.IsLessThan(8_000_000_000L, engine.FeeConsumed);
@@ -1664,7 +1664,7 @@ namespace Neo.UnitTests.SmartContract.Native
             using var engine = Run(snapshot.CloneCache(), tx, settings, ApplicationEngine.TestModeGas);
             Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
             long consumed = engine.FeeConsumed;
-            Console.WriteLine($"huyao={huyao} custodial transfer: envelope {consumed} datoshi, proxy witness {witness} datoshi, network fee {tx.NetworkFee}");
+            Console.WriteLine($"huyao={huyao} custodial transfer: envelope {consumed} datoshi, proxy witness {witness} datoshi, network fee {tx.NetworkFee}, size {tx.Size} bytes");
             // Recorded, not pinned: measured 2026-11 at about 0.12 GAS on either engine. The ceiling is a
             // third of the platform verification cap; a callback budget margin would be a multiple of it.
             Assert.IsLessThan(500_000_000L, consumed);
@@ -1695,6 +1695,59 @@ namespace Neo.UnitTests.SmartContract.Native
                 "the node's witness check passes on the quoted network fee");
             Assert.IsFalse(Neo.SmartContract.Helper.VerifyWitness(tx, settings, snapshot, proxy, tx.Witnesses[1], witnessGas - 1, out _),
                 "and fails one datoshi lower");
+        }
+
+        /// <summary>
+        /// The fee-table baseline (module protocol §11.2): an ordinary single-signature NEO transfer with no
+        /// SmartAccount anywhere. The execution engine is the transfer call itself; the network fee is the one
+        /// signature witness plus the byte fee of the signed transaction, nothing beside. Recorded, not pinned.
+        /// </summary>
+        [TestMethod]
+        public void AnOrdinaryNeoTransferIsTheFeeTableBaseline()
+        {
+            var snapshot = UT_SmartAccount.Snapshot(Current);
+            var key = new Neo.Wallets.KeyPair(Enumerable.Repeat((byte)0x22, 32).ToArray());
+            UInt160 sender = Contract.CreateSignatureRedeemScript(key.PublicKey).ToScriptHash();
+            UInt160 funder = Contract.GetBFTAddress(Current.StandbyValidators);
+            UT_SmartAccount.Success(snapshot, "transfer", [funder, sender, 7, null], signers: [funder], target: Gas);
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.NEO.Hash, "transfer", sender, Recipient, 3, null);
+            Transaction tx = new()
+            {
+                Version = 0,
+                Script = script.ToArray(),
+                Signers = [new Signer { Account = sender, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Witnesses = [],
+            };
+            // A placeholder invocation of the signed length: the network fee quote must not depend on the signature bytes.
+            tx.Witnesses =
+            [
+                new Witness
+                {
+                    InvocationScript = new ScriptBuilder().EmitPush(new byte[64]).ToArray(),
+                    VerificationScript = Contract.CreateSignatureRedeemScript(key.PublicKey).ToArray(),
+                },
+            ];
+            tx.NetworkFee = Neo.Wallets.Helper.CalculateNetworkFee(tx, snapshot, Current);
+            using var invocation = new ScriptBuilder();
+            invocation.EmitPush(Neo.Cryptography.Crypto.Sign(tx.GetSignData(Current.Network), key, Neo.Cryptography.HashAlgorithm.SHA256));
+            tx.Witnesses[0].InvocationScript = invocation.ToArray();
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(Current));
+            Assert.IsTrue(tx.VerifyWitnesses(Current, snapshot, Neo.SmartContract.Helper.MaxVerificationGas),
+                "the node accepts the single signature witness under the platform cap");
+            Assert.IsTrue(Neo.SmartContract.Helper.VerifyWitness(tx, Current, snapshot, sender, tx.Witnesses[0],
+                Neo.SmartContract.Helper.MaxVerificationGas, out long witness), "the signature witness passes");
+            long byteFee = tx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
+            // The node charges a signature witness the platform price, not its measured consumption;
+            // the quote is that price plus the byte fee, nothing beside.
+            long signatureCost = NativeContract.Policy.GetExecFeeFactor(Current, snapshot, NativeContract.Ledger.CurrentIndex(snapshot))
+                * Neo.SmartContract.Helper.SignatureContractCost();
+            Assert.AreEqual(signatureCost + byteFee, tx.NetworkFee, "the quoted network fee carries no margin");
+            Assert.IsTrue(witness <= signatureCost, "the platform signature price covers the measured witness");
+            using var engine = Run(snapshot.CloneCache(), tx, Current, ApplicationEngine.TestModeGas);
+            Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+            Console.WriteLine($"ordinary transfer: envelope {engine.FeeConsumed} datoshi, witness {witness} datoshi, network fee {tx.NetworkFee}, size {tx.Size} bytes");
         }
 
         /// <summary>

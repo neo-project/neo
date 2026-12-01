@@ -6,7 +6,7 @@
 //
 // Redistribution and use in source and binary forms with or without modifications are permitted.
 
-// GENERATED from neo-os-sa implementations/native/core/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
+// GENERATED from neo-os-aa contracts/native/SmartAccount/ — do not edit here; regenerate via scripts/sync_native_smartaccount.py
 
 using Neo.Extensions;
 using Neo.IO;
