@@ -28,8 +28,8 @@ namespace Neo.SmartContract
         {
             // Convert's legacy array path interprets a non-array item as an integer count.
             // Match that conversion here so the limit is checked before it reads stack elements.
-            var length = item is Array array ? array.Count : (int)item.GetInteger();
-            if (length > _maxLength)
+            var length = item is Array array ? array.Count : item.GetInteger();
+            if (length < 0 || length > _maxLength)
                 throw new InvalidOperationException("The input exceeds the maximum array length.");
         }
     }

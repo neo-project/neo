@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.SmartContract;
 using Neo.VM.Types;
 using System;
+using System.Numerics;
 using Array = Neo.VM.Types.Array;
 
 namespace Neo.UnitTests.SmartContract
@@ -37,6 +38,15 @@ namespace Neo.UnitTests.SmartContract
                 attr.Validate(new Array { new Integer(1), new Integer(2), new Integer(3) }));
             Assert.ThrowsExactly<InvalidOperationException>(() => attr.Validate(new Integer(3)));
             Assert.ThrowsExactly<InvalidOperationException>(() => attr.Validate((ByteString)new byte[] { 3 }));
+        }
+
+        [TestMethod]
+        public void Validate_RejectsNegativeAndLargeLegacyCounts()
+        {
+            var attr = new MaxArrayLengthAttribute(2);
+            Assert.ThrowsExactly<InvalidOperationException>(() => attr.Validate(new Integer(-1)));
+            Assert.ThrowsExactly<InvalidOperationException>(() => attr.Validate(new Integer((BigInteger)int.MaxValue + 1)));
+            Assert.ThrowsExactly<InvalidOperationException>(() => attr.Validate(new Integer(BigInteger.Pow(2, 128))));
         }
     }
 }
