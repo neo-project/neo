@@ -143,6 +143,18 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void CreateMultisigAccount_ValidatesKeyCountBeforeConversion()
+        {
+            var pubKeys = ApplicationEngine.System_Contract_CreateMultisigAccount.Parameters[1];
+            Assert.AreEqual(typeof(byte[][]), pubKeys.Type);
+            pubKeys.Validate(new Array());
+            pubKeys.Validate(new Neo.VM.Types.Integer(1024));
+
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                pubKeys.Validate(new Neo.VM.Types.Integer(1025)));
+        }
+
+        [TestMethod]
         public void NativeOnPersist_WrongTrigger_Faults()
         {
             using var engine = TestEngineRunner.Create(_snapshot, trigger: TriggerType.Application);

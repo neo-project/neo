@@ -66,14 +66,14 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the price for an Oracle request. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to check witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="price">The price for an Oracle request.</param>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetPrice(ApplicationEngine engine, long price)
+        private void SetPrice(DataCache snapshot, long price)
         {
             if (price <= 0) throw new ArgumentOutOfRangeException(nameof(price), "Price must be positive");
 
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Price))!.Set(price);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_Price))!.Set(price);
         }
 
         /// <summary>

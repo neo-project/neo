@@ -500,39 +500,39 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the fee for attribute before Echidna hardfork. NotaryAssisted attribute type not supported.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type excluding <see cref="TransactionAttributeType.NotaryAssisted"/></param>
         /// <param name="value">Attribute fee value</param>
         /// <returns>The fee for attribute.</returns>
         [ContractMethod(true, Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee", CommitteeOnly = true)]
-        private void SetAttributeFeeV0(ApplicationEngine engine, byte attributeType, uint value)
+        private void SetAttributeFeeV0(DataCache snapshot, byte attributeType, uint value)
         {
-            SetAttributeFee(engine, attributeType, value, false);
+            SetAttributeFee(snapshot, attributeType, value, false);
         }
 
         /// <summary>
         /// Sets the fee for attribute after Echidna hardfork. NotaryAssisted attribute type supported.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type excluding <see cref="TransactionAttributeType.NotaryAssisted"/></param>
         /// <param name="value">Attribute fee value</param>
         /// <returns>The fee for attribute.</returns>
         [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee", CommitteeOnly = true)]
-        private void SetAttributeFeeV1(ApplicationEngine engine, byte attributeType, uint value)
+        private void SetAttributeFeeV1(DataCache snapshot, byte attributeType, uint value)
         {
-            SetAttributeFee(engine, attributeType, value, true);
+            SetAttributeFee(snapshot, attributeType, value, true);
         }
 
         /// <summary>
         /// Generic handler for SetAttributeFeeV0 and SetAttributeFeeV1 that
         /// gets the fee for attribute.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type</param>
         /// <param name="value">Attribute fee value</param>
         /// <param name="allowNotaryAssisted">Whether to support <see cref="TransactionAttributeType.NotaryAssisted"/> attribute type.</param>
         /// <returns>The fee for attribute.</returns>
-        private void SetAttributeFee(ApplicationEngine engine, byte attributeType, uint value, bool allowNotaryAssisted)
+        private void SetAttributeFee(DataCache snapshot, byte attributeType, uint value, bool allowNotaryAssisted)
         {
             if (!Enum.IsDefined(typeof(TransactionAttributeType), attributeType) ||
                 (!allowNotaryAssisted && attributeType == (byte)(TransactionAttributeType.NotaryAssisted)))
@@ -543,16 +543,16 @@ namespace Neo.SmartContract.Native
             if (value > MaxAttributeFee)
                 throw new ArgumentOutOfRangeException(nameof(value), $"AttributeFee must be less than {MaxAttributeFee}");
 
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_AttributeFee, attributeType), () => new StorageItem(DefaultAttributeFee)).Set(value);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_AttributeFee, attributeType), () => new StorageItem(DefaultAttributeFee)).Set(value);
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetFeePerByte(ApplicationEngine engine, long value)
+        private void SetFeePerByte(DataCache snapshot, long value)
         {
             if (value < 0 || value > 1_00000000)
                 throw new ArgumentOutOfRangeException(nameof(value), $"FeePerByte must be between [0, 100000000], got {value}");
 
-            engine.SnapshotCache.GetAndChange(_feePerByte)!.Set(value);
+            snapshot.GetAndChange(_feePerByte)!.Set(value);
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
@@ -568,45 +568,45 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetStoragePrice(ApplicationEngine engine, uint value)
+        private void SetStoragePrice(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxStoragePrice)
                 throw new ArgumentOutOfRangeException(nameof(value), $"StoragePrice must be between [1, {MaxStoragePrice}], got {value}");
 
-            engine.SnapshotCache.GetAndChange(_storagePrice)!.Set(value);
+            snapshot.GetAndChange(_storagePrice)!.Set(value);
         }
 
         [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetMaxValidUntilBlockIncrement(ApplicationEngine engine, uint value)
+        private void SetMaxValidUntilBlockIncrement(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxMaxValidUntilBlockIncrement)
                 throw new ArgumentOutOfRangeException(nameof(value), $"MaxValidUntilBlockIncrement must be between [1, {MaxMaxValidUntilBlockIncrement}], got {value}");
-            var mtb = GetMaxTraceableBlocks(engine.SnapshotCache);
+            var mtb = GetMaxTraceableBlocks(snapshot);
             if (value >= mtb)
                 throw new InvalidOperationException($"MaxValidUntilBlockIncrement must be lower than MaxTraceableBlocks ({value} vs {mtb})");
-            engine.SnapshotCache.GetAndChange(_maxValidUntilBlockIncrement)!.Set(value);
+            snapshot.GetAndChange(_maxValidUntilBlockIncrement)!.Set(value);
         }
 
         /// <summary>
         /// Sets the length of the chain accessible to smart contracts.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">MaxTraceableBlocks value.</param>
         [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetMaxTraceableBlocks(ApplicationEngine engine, uint value)
+        private void SetMaxTraceableBlocks(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxMaxTraceableBlocks)
                 throw new ArgumentOutOfRangeException(nameof(value), $"MaxTraceableBlocks must be between [1, {MaxMaxTraceableBlocks}], got {value}");
 
-            var oldVal = GetMaxTraceableBlocks(engine.SnapshotCache);
+            var oldVal = GetMaxTraceableBlocks(snapshot);
             if (value > oldVal)
                 throw new InvalidOperationException($"MaxTraceableBlocks can not be increased (old {oldVal}, new {value})");
 
-            var mVUBIncrement = GetMaxValidUntilBlockIncrement(engine.SnapshotCache);
+            var mVUBIncrement = GetMaxValidUntilBlockIncrement(snapshot);
             if (value <= mVUBIncrement)
                 throw new InvalidOperationException($"MaxTraceableBlocks must be larger than MaxValidUntilBlockIncrement ({value} vs {mVUBIncrement})");
 
-            engine.SnapshotCache.GetAndChange(_maxTraceableBlocks)!.Set(value);
+            snapshot.GetAndChange(_maxTraceableBlocks)!.Set(value);
         }
 
         [ContractMethod(true, Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "blockAccount", CommitteeOnly = true)]
@@ -642,12 +642,12 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private bool UnblockAccount(ApplicationEngine engine, UInt160 account)
+        private bool UnblockAccount(DataCache snapshot, UInt160 account)
         {
             var key = CreateStorageKey(Prefix_BlockedAccount, account);
-            if (!engine.SnapshotCache.Contains(key)) return false;
+            if (!snapshot.Contains(key)) return false;
 
-            engine.SnapshotCache.Delete(key);
+            snapshot.Delete(key);
             return true;
         }
 
@@ -821,15 +821,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the maximum allowed TTL value for key-value records in the native TemporaryStorage contract.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">TemporaryStorageMaxTTL value.</param>
         [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetTemporaryStorageMaxTTL(ApplicationEngine engine, ulong value)
+        private void SetTemporaryStorageMaxTTL(DataCache snapshot, ulong value)
         {
             if (value > MaxTemporaryStorageMaxTTL)
                 throw new ArgumentOutOfRangeException(nameof(value), $"TemporaryStorageMaxTTL must be between [0, {MaxTemporaryStorageMaxTTL}], got {value}");
 
-            engine.SnapshotCache.GetAndChange(_tempStorageMaxTTL)!.Set(value);
+            snapshot.GetAndChange(_tempStorageMaxTTL)!.Set(value);
         }
 
         /// <summary>

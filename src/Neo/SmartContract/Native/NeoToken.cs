@@ -325,15 +325,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the fees to be paid to register as a candidate. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="registerPrice">The fees to be paid to register as a candidate.</param>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetRegisterPrice(ApplicationEngine engine, long registerPrice)
+        private void SetRegisterPrice(DataCache snapshot, long registerPrice)
         {
             if (registerPrice <= 0)
                 throw new ArgumentOutOfRangeException(nameof(registerPrice), "RegisterPrice must be positive");
 
-            engine.SnapshotCache.GetAndChange(_registerPrice)!.Set(registerPrice);
+            snapshot.GetAndChange(_registerPrice)!.Set(registerPrice);
         }
 
         /// <summary>

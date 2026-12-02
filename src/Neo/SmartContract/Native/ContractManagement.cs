@@ -133,15 +133,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the minimum deployment fee for deploying a contract. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to write data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">The minimum deployment fee for deploying a contract.</param>
         /// <exception cref="InvalidOperationException">Thrown when the caller is not a committee member.</exception>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative.</exception>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
-        private void SetMinimumDeploymentFee(ApplicationEngine engine, BigInteger value/* In the unit of datoshi, 1 datoshi = 1e-8 GAS*/)
+        private void SetMinimumDeploymentFee(DataCache snapshot, BigInteger value/* In the unit of datoshi, 1 datoshi = 1e-8 GAS*/)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(nameof(value), "cannot be negative");
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_MinimumDeploymentFee))!.Set(value);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_MinimumDeploymentFee))!.Set(value);
         }
 
         /// <summary>
