@@ -252,7 +252,7 @@ namespace Neo.SmartContract
                 i += 34;
                 ++n;
             }
-            if (n < m) return false;
+            if (n < m || n > 1024) return false;
             var nOpcode = (OpCode)script[i];
             switch (script[i])
             {
