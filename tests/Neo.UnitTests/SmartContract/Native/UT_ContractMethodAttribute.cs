@@ -20,6 +20,28 @@ namespace Neo.UnitTests.SmartContract.Native
     [TestClass]
     public class UT_ContractMethodAttribute
     {
+        class CommitteeOnlyMethod
+        {
+            [ContractMethod(CommitteeOnly = true)]
+            public void WithEngine(ApplicationEngine engine) { }
+
+            [ContractMethod(CommitteeOnly = true)]
+            public void WithoutEngine() { }
+        }
+
+        [TestMethod]
+        public void TestCommitteeOnlyDoesNotRequireEngineParameter()
+        {
+            var withEngine = typeof(CommitteeOnlyMethod).GetMethod(nameof(CommitteeOnlyMethod.WithEngine))!;
+            var metadata = new ContractMethodMetadata(withEngine, new ContractMethodAttribute { CommitteeOnly = true });
+            Assert.IsTrue(metadata.CommitteeOnly);
+            Assert.IsTrue(metadata.NeedApplicationEngine);
+
+            var withoutEngine = typeof(CommitteeOnlyMethod).GetMethod(nameof(CommitteeOnlyMethod.WithoutEngine))!;
+            metadata = new ContractMethodMetadata(withoutEngine, new ContractMethodAttribute { CommitteeOnly = true });
+            Assert.IsTrue(metadata.CommitteeOnly);
+            Assert.IsFalse(metadata.NeedApplicationEngine);
+        }
         [TestMethod]
         public void TestConstructorOneArg()
         {

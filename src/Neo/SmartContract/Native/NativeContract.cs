@@ -468,6 +468,7 @@ namespace Neo.SmartContract.Native
                         (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
                 }
                 List<object?> parameters = new();
+                if (method.CommitteeOnly) AssertCommittee(engine);
                 if (method.NeedApplicationEngine) parameters.Add(engine);
                 if (method.NeedSnapshot) parameters.Add(engine.SnapshotCache);
                 for (int i = 0; i < method.Parameters.Length; i++)

@@ -68,11 +68,10 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="engine">The engine used to check witness and read data.</param>
         /// <param name="price">The price for an Oracle request.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetPrice(ApplicationEngine engine, long price)
         {
             if (price <= 0) throw new ArgumentOutOfRangeException(nameof(price), "Price must be positive");
-            AssertCommittee(engine);
 
             engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Price))!.Set(price);
         }

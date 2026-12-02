@@ -300,12 +300,11 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="engine">The engine used to check committee witness and read data.</param>
         /// <param name="gasPerBlock">The amount of GAS generated in each block.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetGasPerBlock(ApplicationEngine engine, BigInteger gasPerBlock)
         {
             if (gasPerBlock < 0 || gasPerBlock > 10 * GAS.Factor)
                 throw new ArgumentOutOfRangeException(nameof(gasPerBlock), $"GasPerBlock must be between [0, {10 * GAS.Factor}]");
-            AssertCommittee(engine);
 
             var index = engine.PersistingBlock!.Index + 1;
             var entry = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_GasPerBlock, index), () => new StorageItem(gasPerBlock));
@@ -328,12 +327,11 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="engine">The engine used to check committee witness and read data.</param>
         /// <param name="registerPrice">The fees to be paid to register as a candidate.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetRegisterPrice(ApplicationEngine engine, long registerPrice)
         {
             if (registerPrice <= 0)
                 throw new ArgumentOutOfRangeException(nameof(registerPrice), "RegisterPrice must be positive");
-            AssertCommittee(engine);
 
             engine.SnapshotCache.GetAndChange(_registerPrice)!.Set(registerPrice);
         }
