@@ -1169,6 +1169,58 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Check_Block_UnblockAccount_Events(bool iara)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var witness = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
+            if (iara)
+                NativeContract.Policy.Call(snapshot, witness, CreateBlock(1000), "activateHardfork", HardforkName("Iara"), DefaultActivationDelay);
+            var block = CreateBlock(1001);
+            block.Header.Witness = Witness.Empty;
+            Assert.AreEqual(iara, PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
+
+            // The Iara block updates the Policy manifest with the new events.
+            using (var script = new ScriptBuilder())
+            {
+                script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, TestProtocolSettings.Default);
+                engine.LoadScript(script.ToArray());
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            }
+            var events = UT_NativeContract.Call_GetContract(snapshot, NativeContract.Policy.Hash, block).Manifest.Abi.Events.Select(e => e.Name).ToArray();
+            Assert.AreEqual(iara, events.Contains("AccountBlocked"));
+            Assert.AreEqual(iara, events.Contains("AccountUnblocked"));
+            var account = UInt160.Parse("0xa400ff00ff00ff00ff00ff00ff00ff00ff00ff01");
+            var arg = new ContractParameter(ContractParameterType.Hash160) { Value = account };
+
+            NotifyEventArgs[] Run(string method, bool expected)
+            {
+                using var engine = ApplicationEngine.Create(TriggerType.Application, witness, snapshot, block, TestProtocolSettings.Default);
+                Assert.AreEqual(expected, NativeContract.Policy.Call(engine, method, arg).GetBoolean());
+                return engine.Notifications.Where(n => n.ScriptHash == NativeContract.Policy.Hash).ToArray();
+            }
+
+            void AssertEvent(NotifyEventArgs[] events, string name)
+            {
+                if (!iara)
+                {
+                    Assert.IsEmpty(events);
+                    return;
+                }
+                Assert.HasCount(1, events);
+                Assert.AreEqual(name, events[0].EventName);
+                Assert.AreEqual(account, new UInt160(events[0].State[0].GetSpan()));
+            }
+
+            AssertEvent(Run("blockAccount", true), "AccountBlocked");
+            Assert.IsEmpty(Run("blockAccount", false)); // Already blocked, no event
+            AssertEvent(Run("unblockAccount", true), "AccountUnblocked");
+            Assert.IsEmpty(Run("unblockAccount", false)); // Not blocked, no event
+        }
+
+        [TestMethod]
         public void Check_SetMaxTraceableBlocks()
         {
             var snapshot = _snapshotCache.CloneCache();
