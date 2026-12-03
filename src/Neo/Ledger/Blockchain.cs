@@ -176,6 +176,9 @@ namespace Neo.Ledger
                 list = new UnverifiedBlocksList();
                 _blockCacheUnverified.Add(block.Index, list);
             }
+            // Register the sender only after admission succeeds, so a capacity-rejected
+            // block does not leave the peer recorded for a block that was never cached;
+            // otherwise a retry of the same block would be mistaken for a conflicting proposal.
             list.Nodes.Add(Sender);
             list.Blocks.Add(block);
             _unverifiedBlockCount++;
@@ -185,6 +188,10 @@ namespace Neo.Ledger
         private void RestartUnverifiedBlock(Block block)
         {
             if (Sender == ActorRefs.NoSender) return;
+            // The block was offered to the cache but rejected for capacity, so tell
+            // the peer to retry later. The peer's ReceivedBlockHashes is reset by
+            // OnRestartTasks (source is passed), which is safe: a rejected block has
+            // no queued completion that this restart could overtake.
             _system.TaskManager.Tell(new TaskManager.RestartTasks(
                 InvPayload.Create(InventoryType.Block, block.Hash), Sender));
         }
@@ -194,6 +201,8 @@ namespace Neo.Ledger
             var hashes = list.Blocks.Select(p => p.Hash).ToArray();
             if (hashes.Length == 0) return;
 
+            // These blocks were admitted to the cache, so each peer that proposed one
+            // must have its ReceivedBlockHashes reset for the evicted hashes.
             var payload = InvPayload.Create(InventoryType.Block, hashes);
             foreach (var node in list.Nodes)
                 _system.TaskManager.Tell(new TaskManager.RestartTasks(payload, node));

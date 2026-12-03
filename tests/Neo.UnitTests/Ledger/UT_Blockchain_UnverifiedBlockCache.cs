@@ -221,6 +221,14 @@ namespace Neo.UnitTests.Ledger
                 message => message is RemoteNode.RestartInventory,
                 TimeSpan.FromSeconds(3),
                 cancellationToken: CancellationToken.None);
+            // The rejected proposal must not record the peer, so a retry of the
+            // same block is admitted rather than treated as a conflicting proposal
+            // and disconnected.
+            otherPeer.Send(blockchainActor, MakeBlock(cachedIndex, 30_000));
+            otherPeer.FishForMessage<object>(
+                message => message is RemoteNode.RestartInventory,
+                TimeSpan.FromSeconds(3),
+                cancellationToken: CancellationToken.None);
             var cached = GetCache(blockchain)[cachedIndex]!;
             var nodes = (HashSet<Akka.Actor.IActorRef>)cached.GetType().GetProperty("Nodes")!.GetValue(cached)!;
             Assert.IsFalse(nodes.Contains(otherPeer.Ref));

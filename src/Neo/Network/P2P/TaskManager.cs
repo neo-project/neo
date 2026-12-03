@@ -54,6 +54,10 @@ namespace Neo.Network.P2P
         /// A set of known hashes, of inventories or payloads, already received.
         /// </summary>
         private readonly HashSetCache<UInt256> _knownHashes;
+        /// <summary>
+        /// Hashes whose restart was processed while their completion may still be queued.
+        /// </summary>
+        private readonly HashSet<UInt256> _pendingRestartedHashes = new();
         private readonly Dictionary<UInt256, int> globalInvTasks = new();
         private readonly Dictionary<uint, int> globalIndexTasks = new();
         private readonly Dictionary<IActorRef, TaskSession> sessions = new();
@@ -233,7 +237,10 @@ namespace Neo.Network.P2P
                 {
                     session.ReceivedBlockHashes.Remove(index);
                 }
-
+                // A restart for a block that was rejected before reaching the
+                // unverified-block cache can overtake its queued completion. The
+                // completion must not re-add the stale hash afterwards.
+                _pendingRestartedHashes.UnionWith(payload.Hashes);
                 source.Tell(new RemoteNode.RestartInventory(payload.Hashes));
                 return;
             }
@@ -246,8 +253,14 @@ namespace Neo.Network.P2P
 
         private void OnTaskCompleted(IInventory inventory)
         {
-            _knownHashes.TryAdd(inventory.Hash);
             globalInvTasks.Remove(inventory.Hash);
+            // A restart for this hash was already processed while the completion was
+            // queued (rejected block that never reached the unverified-block cache).
+            // Do not re-add the stale hash or the peer's received state.
+            if (_pendingRestartedHashes.Remove(inventory.Hash))
+                _knownHashes.Remove(inventory.Hash);
+            else
+                _knownHashes.TryAdd(inventory.Hash);
 
             if (inventory is Block block)
             {
@@ -273,6 +286,12 @@ namespace Neo.Network.P2P
 
             if (inventory is Block requestedBlock)
             {
+                // A restart may overtake this completion when the block was rejected
+                // and never reached the unverified-block cache. Re-adding the hash
+                // here would undo OnRestartTasks' cleanup and permanently block
+                // recovery from the peer.
+                if (_pendingRestartedHashes.Contains(requestedBlock.Hash))
+                    return;
                 TrackReceivedBlockHash(session, requestedBlock);
             }
             else
