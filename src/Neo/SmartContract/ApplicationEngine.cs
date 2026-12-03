@@ -21,7 +21,6 @@ using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
@@ -40,6 +39,7 @@ namespace Neo.SmartContract
         protected static readonly JumpTable DefaultJumpTable = ComposeDefaultJumpTable();
         protected static readonly JumpTable NotEchidnaJumpTable = ComposeNotEchidnaJumpTable();
         protected static readonly JumpTable NotGorgonJumpTable = ComposeNotGorgonJumpTable();
+        protected static readonly JumpTable NotHuyaoJumpTable = ComposeNotHuyaoJumpTable();
 
         /// <summary>
         /// The maximum cost that can be spent when a contract is executed in test mode.
@@ -139,6 +139,7 @@ namespace Neo.SmartContract
 
         /// <summary>
         /// The block being persisted. This field could be <see langword="null"/> if the <see cref="Trigger"/> is <see cref="TriggerType.Verification"/>.
+        /// Use <see cref="GetPersistingIndex()"/> to get the index of persisting block.
         /// </summary>
         public Block? PersistingBlock { get; }
 
@@ -265,9 +266,8 @@ namespace Neo.SmartContract
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
 
-            var persistingIndex = persistingBlock?.Index ?? (snapshotCache is null ? 0 : NativeContract.Ledger.CurrentIndex(snapshotCache) + 1 /* Ledger.CurrentIndex returns already persisted block, hence use +1 to define _persisting_ block index */);
-
-            if (snapshotCache is null || persistingBlock?.Index == 0)
+            var persistingIndex = GetPersistingIndex();
+            if (snapshotCache is null || persistingIndex == 0)
             {
                 // Policy storage isn't available yet (genesis or no snapshot): fall back to the defaults.
                 _execFeeFactor = PolicyContract.DefaultExecFeeFactor * FeeFactor; // Add fee decimals
@@ -342,7 +342,7 @@ namespace Neo.SmartContract
 
         public static JumpTable ComposeNotGorgonJumpTable()
         {
-            var table = ComposeDefaultJumpTable();
+            var table = ComposeNotHuyaoJumpTable();
 
             // Before https://github.com/neo-project/neo-vm/pull/543
             table[OpCode.HASKEY] = HasKey_Before543;
@@ -355,6 +355,34 @@ namespace Neo.SmartContract
             table[OpCode.SHL] = VulnerableSHL;
 
             return table;
+        }
+
+        public static JumpTable ComposeNotHuyaoJumpTable()
+        {
+            var table = ComposeDefaultJumpTable();
+
+            table[OpCode.CALLA] = CallA_BeforeHuyao;
+            table[OpCode.EQUAL] = Equal_BeforeHuyao;
+            table[OpCode.NOTEQUAL] = NotEqual_BeforeHuyao;
+
+            // Before https://github.com/neo-project/neo-vm/pull/606
+            table[OpCode.SETITEM] = SetItem_Before606;
+            // Before https://github.com/neo-project/neo-vm/pull/575
+            table[OpCode.ROLL] = Roll_Before575;
+
+            return table;
+        }
+
+        private static void Roll_Before575(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
+        {
+            var stack = engine.CurrentContext!.EvaluationStack;
+            if (stack.Count == 1 && stack.Peek().GetInteger().IsZero)
+            {
+                engine.Pop();
+                return;
+            }
+
+            DefaultJumpTable.Roll(engine, instruction, ref runStats);
         }
 
         private static void Remove_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
@@ -400,7 +428,7 @@ namespace Neo.SmartContract
                         var index = (int)key.GetInteger();
                         if (index < 0 || index >= array.Count)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).", out int _);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
                             return;
                         }
                         if (array.IsStackReferenced)
@@ -432,7 +460,7 @@ namespace Neo.SmartContract
                         var index = (int)key.GetInteger();
                         if (index < 0 || index >= buffer.Size)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size}).", out int _);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
                             return;
                         }
                         if (value is not PrimitiveType p)
@@ -441,6 +469,71 @@ namespace Neo.SmartContract
                         if (b < sbyte.MinValue || b > byte.MaxValue)
                             throw new InvalidOperationException($"Overflow in {instruction.OpCode}, {b} is not a byte type.");
                         buffer.InnerBuffer.Span[index] = (byte)b;
+                        break;
+                    }
+                default:
+                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
+            }
+        }
+
+        private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats _)
+        {
+            var value = engine.Pop();
+            if (value is Struct s)
+            {
+                value = s.Clone(engine.Limits, out var _);
+            }
+            var key = engine.Pop<PrimitiveType>();
+            var x = engine.Pop();
+            switch (x)
+            {
+                case VMArray array:
+                    {
+                        var index = key.GetInteger();
+                        if (index < 0 || index >= array.Count)
+                        {
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
+                            return;
+                        }
+                        var i = (int)index;
+                        if (array.IsStackReferenced)
+                            engine.ReferenceCounter.RemoveStackReference(array[i]);
+                        array[i] = value;
+                        if (array.IsStackReferenced)
+                            engine.ReferenceCounter.AddStackReference(value);
+                        break;
+                    }
+                case Map map:
+                    {
+                        if (map.IsStackReferenced)
+                        {
+                            if (map.TryGetValue(key, out var value1))
+                            {
+                                engine.ReferenceCounter.RemoveStackReference(value1);
+                            }
+                            else
+                            {
+                                engine.ReferenceCounter.AddStackReference(key);
+                            }
+                            engine.ReferenceCounter.AddStackReference(value);
+                        }
+                        map[key] = value;
+                        break;
+                    }
+                case Buffer buffer:
+                    {
+                        var index = key.GetInteger();
+                        if (index < 0 || index >= buffer.Size)
+                        {
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
+                            return;
+                        }
+                        if (value is not PrimitiveType p)
+                            throw new InvalidOperationException($"Only primitive type values can be set in {nameof(Buffer)} in {instruction.OpCode}.");
+                        var b = p.GetInteger();
+                        if (b < sbyte.MinValue || b > byte.MaxValue)
+                            throw new InvalidOperationException($"Overflow in {instruction.OpCode}, {b} is not a byte type.");
+                        buffer.InnerBuffer.Span[(int)index] = (byte)b;
                         break;
                     }
                 default:
@@ -459,7 +552,7 @@ namespace Neo.SmartContract
                         var index = (int)key.GetInteger();
                         if (index < 0 || index >= array.Count)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).", out int _);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
                             return;
                         }
                         engine.Push(array[index]);
@@ -469,7 +562,10 @@ namespace Neo.SmartContract
                     {
                         if (!map.TryGetValue(key, out var value))
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"Key {key} not found in {nameof(Map)}.", out int _);
+                            var keyText = key is Neo.VM.Types.Integer
+                                ? key.GetInteger().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                : key.ToString();
+                            engine.JumpTable.ExecuteThrow(engine, $"Key {keyText} not found in {nameof(Map)}.", out int _);
                             return;
                         }
                         engine.Push(value);
@@ -481,7 +577,7 @@ namespace Neo.SmartContract
                         var index = (int)key.GetInteger();
                         if (index < 0 || index >= byteArray.Length)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"The index of {nameof(PrimitiveType)} is out of range, {index}/[0, {byteArray.Length}).", out int _);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(PrimitiveType)} is out of range, {index}/[0, {byteArray.Length})."), out int _);
                             return;
                         }
                         engine.Push((BigInteger)byteArray[index]);
@@ -492,7 +588,7 @@ namespace Neo.SmartContract
                         var index = (int)key.GetInteger();
                         if (index < 0 || index >= buffer.Size)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, $"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size}).", out int _);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
                             return;
                         }
                         engine.Push((BigInteger)buffer.InnerBuffer.Span[index]);
@@ -565,7 +661,7 @@ namespace Neo.SmartContract
                 StackItem[] args = new StackItem[token.ParametersCount];
                 for (int i = 0; i < token.ParametersCount; i++)
                     args[i] = app.Pop();
-                app.CallContractInternal(token.Hash, token.Method, token.CallFlags, token.HasReturnValue, args);
+                app.CallContractInternal(token.Hash, token.Method, token.CallFlags, token.HasReturnValue, args, chargeCallFee: true);
             }
             else
             {
@@ -611,13 +707,18 @@ namespace Neo.SmartContract
         /// <param name="applyFactor">Indicates whether to apply the fee factor to the gas argument.</param>
         protected internal void AddFemtoGas(BigInteger gas, bool applyFactor)
         {
+            AddFemtoGas(gas, applyFactor, respectWhitelist: true);
+        }
+
+        private void AddFemtoGas(BigInteger gas, bool applyFactor, bool respectWhitelist)
+        {
             if (gas < 0)
             {
                 throw new InvalidOperationException("AddFemtoGas can't be negative.");
             }
 
             // Check whitelist.
-            if (_whitelisted)
+            if (respectWhitelist && _whitelisted)
             {
                 // The execution is whitelisted.
                 return;
@@ -645,9 +746,11 @@ namespace Neo.SmartContract
             OnFault(ex);
         }
 
-        private ExecutionContext CallContractInternal(UInt160 contractHash, string method, CallFlags flags, bool hasReturnValue, StackItem[] args)
+        private ExecutionContext CallContractInternal(UInt160 contractHash, string method, CallFlags flags, bool hasReturnValue, StackItem[] args, bool chargeCallFee = false)
         {
             ContractState? contract = NativeContract.ContractManagement.GetContract(SnapshotCache, contractHash);
+            if (chargeCallFee)
+                AddContractCallFee(contract);
             if (contract is null) throw new InvalidOperationException($"Called Contract Does Not Exist: {contractHash}");
             ContractMethodDescriptor? md = contract.Manifest.Abi.GetMethod(method, args.Length);
             if (md is null) throw new InvalidOperationException($"Method \"{method}\" with {args.Length} parameter(s) doesn't exist in the contract {contractHash}.");
@@ -695,7 +798,9 @@ namespace Neo.SmartContract
             if (IsHardforkEnabled(Hardfork.HF_Faun) &&
                 NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
             {
-                AddFee(fixedFee.Value, true);
+                // The callee's fixed fee is payable even when the caller's execution is exempt.
+                // Keep the cached caller state intact for instruction pricing after this call.
+                AddFemtoGas((BigInteger)fixedFee.Value * OpcodePriceMultiplier, true, respectWhitelist: false);
                 state.WhiteListed = true;
             }
 
@@ -730,7 +835,7 @@ namespace Neo.SmartContract
         protected override void ContextUnloaded(ExecutionContext context)
         {
             base.ContextUnloaded(context);
-            if (context.Script != CurrentContext?.Script)
+            if (!ReferenceEquals(context.Script, CurrentContext?.Script))
             {
                 ExecutionContextState state = context.GetState<ExecutionContextState>();
                 if (UncaughtException is null)
@@ -784,15 +889,19 @@ namespace Neo.SmartContract
         /// <returns>The engine instance created.</returns>
         public static ApplicationEngine Create(TriggerType trigger, IVerifiable? container, DataCache snapshot, Block? persistingBlock = null, ProtocolSettings? settings = null, long gas = TestModeGas, IDiagnostic? diagnostic = null)
         {
-            var index = persistingBlock?.Index ?? NativeContract.Ledger.CurrentIndex(snapshot);
+            var index = GetPersistingIndex(persistingBlock, snapshot);
             settings ??= ProtocolSettings.Default;
             // Adjust jump table according persistingBlock
 
             JumpTable jumpTable;
 
-            if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
+            if (settings.IsHardforkEnabled(Hardfork.HF_Huyao, index))
             {
                 jumpTable = DefaultJumpTable;
+            }
+            else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
+            {
+                jumpTable = NotHuyaoJumpTable;
             }
             else
             {
@@ -835,7 +944,7 @@ namespace Neo.SmartContract
             if (index + count > x.Length)
                 throw new InvalidOperationException($"The index + count is out of range for {nameof(OpCode.SUBSTR)}, index: {index}, count: {count}, {index + count}/[0, {x.Length}].");
 
-            Buffer result = new(count, false);
+            Buffer result = new(count);
             x.Slice(index, count).CopyTo(result.InnerBuffer.Span);
             engine.Push(result);
         }
@@ -882,7 +991,7 @@ namespace Neo.SmartContract
         {
             // Set default execution context state
             var state = context.GetState<ExecutionContextState>();
-            state.ScriptHash ??= ((ReadOnlyMemory<byte>)context.Script).Span.ToScriptHash();
+            state.ScriptHash ??= context.Script.ToScriptHash();
             invocationCounter.TryAdd(state.ScriptHash, 1);
             base.LoadContext(context);
             Diagnostic?.ContextLoaded(context);
@@ -1082,14 +1191,7 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of femtoGAS.</returns>
         private BigInteger GetSysCallPrice(InteropDescriptor descriptor)
         {
-            var prices = descriptor.Prices;
-            for (int i = 0; i < prices.Count; i++)
-            {
-                var (hardfork, price) = prices[i];
-                if (hardfork is null || IsHardforkEnabled(hardfork.Value))
-                    return price * _execFeeFactor;
-            }
-            throw new UnreachableException($"Price of {descriptor.Name} isn't found.");
+            return descriptor.GetPrice(IsHardforkEnabled) * _execFeeFactor;
         }
 
         protected override void PreExecuteInstruction(Instruction instruction)
@@ -1223,8 +1325,30 @@ namespace Neo.SmartContract
             if (ProtocolSettings == null)
                 return false;
 
-            var persistingIndex = PersistingBlock?.Index ?? (SnapshotCache is null ? 0 : NativeContract.Ledger.CurrentIndex(SnapshotCache) + 1 /* Ledger.CurrentIndex returns already persisted block, hence use +1 to define _persisting_ block index */);
-            return ProtocolSettings.IsHardforkEnabled(hardfork, persistingIndex);
+            var persistingIndex = GetPersistingIndex();
+            return PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+        }
+
+        /// <summary>
+        /// Retrieves index of the persisting block. It's based on the <see cref="PersistingBlock"/> (if set),
+        /// otherwise on the increment of native Ledger's current index (if <see cref="SnapshotCache"/> is set),
+        /// otherwise 0.
+        /// </summary>
+        /// <returns>Index of the persisting block.</returns>
+        public uint GetPersistingIndex()
+        {
+            return GetPersistingIndex(PersistingBlock, SnapshotCache);
+        }
+
+        /// <summary>
+        /// Retrieves index of the persisting block from the given argument (if provided),
+        /// otherwise from the native Ledger's contract (if <see cref="SnapshotCache"/> is set),
+        /// otherwise 0.
+        /// </summary>
+        /// <returns>Index of the persisting block.</returns>
+        public static uint GetPersistingIndex(Block? persistingBlock, DataCache? snapshot)
+        {
+            return persistingBlock?.Index ?? (snapshot is null ? 0 : NativeContract.Ledger.CurrentIndex(snapshot) + 1 /* Ledger.CurrentIndex returns already persisted block, hence use +1 to define _persisting_ block index */);
         }
     }
 }
