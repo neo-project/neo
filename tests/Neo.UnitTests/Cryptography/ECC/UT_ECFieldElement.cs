@@ -202,15 +202,15 @@ namespace Neo.UnitTests.Cryptography.ECC
         }
 
         [TestMethod]
-        [DataRow(1, 3, 1, 1)]
-        [DataRow(1, 3, 1, 2)]
-        [DataRow(1, 3, 1, 7)]
-        [DataRow(1, 3, 1, 8)]
-        [DataRow(1, 3, 1, 15)]
-        [DataRow(1, 3, 1, 16)]
-        [DataRow(1, 3, 1, 100)]
-        [DataRow(1, 5, 7, 33)]
-        [DataRow(1, 5, 7, 64)]
+        [DataRow(17, 3, 1, 1)]
+        [DataRow(17, 3, 1, 2)]
+        [DataRow(17, 3, 1, 7)]
+        [DataRow(17, 3, 1, 8)]
+        [DataRow(17, 3, 1, 15)]
+        [DataRow(17, 3, 1, 16)]
+        [DataRow(17, 3, 1, 100)]
+        [DataRow(17, 5, 7, 33)]
+        [DataRow(17, 5, 7, 64)]
         public void TestFastLucasSequence(int p, int P, int Q, int k)
         {
             var result = ECFieldElement.FastLucasSequence(new BigInteger(p), new BigInteger(P), new BigInteger(Q), new BigInteger(k));
