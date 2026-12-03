@@ -12,6 +12,7 @@
 #pragma warning disable IDE0051
 
 using Neo.Extensions;
+using Neo.IO;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract.Iterators;
@@ -72,9 +73,9 @@ namespace Neo.SmartContract.Native
         {
             foreach (NativeContract contract in Contracts)
             {
-                if (contract.IsInitializeBlock(engine.ProtocolSettings, engine.PersistingBlock!.Index, out var hfs))
+                if (contract.IsInitializeBlock(engine.ProtocolSettings, engine.SnapshotCache, engine.PersistingBlock!.Index, out var hfs))
                 {
-                    ContractState contractState = contract.GetContractState(engine.ProtocolSettings, engine.PersistingBlock.Index);
+                    ContractState contractState = contract.GetContractState(engine.ProtocolSettings, engine.SnapshotCache, engine.PersistingBlock.Index);
                     StorageItem? state = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Contract, contract.Hash));
 
                     if (state is null)
@@ -158,6 +159,33 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets ID of the contract with the specified hash. Does not perform full
+        /// contract state deserialization hence may be used as an optimized version
+        /// of GetContract is only ID is needed.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The contract hash.</param>
+        /// <returns>ID of the contract (if exists).</returns>
+        public int? GetContractId(IReadOnlyStore snapshot, UInt160 hash)
+        {
+            var key = CreateStorageKey(Prefix_Contract, hash);
+            if (!snapshot.TryGet(key, out var item))
+                return null;
+
+            MemoryReader reader = new(item.Value);
+            var type = (StackItemType)reader.ReadByte(); // ContractState container type.
+            if (type != StackItemType.Array)
+                return null;
+            int count = (int)reader.ReadVarInt(); // the number of items in ContractState.
+            if (count < 5)
+                return null;
+            type = (StackItemType)reader.ReadByte(); // the type of the first item (contract ID).
+            if (type != StackItemType.Integer)
+                return null;
+            return (int)new BigInteger(reader.ReadVarMemory(Integer.MaxSize).Span); // the ID itself.
+        }
+
+        /// <summary>
         /// Check if exists the deployed contract with the specified hash.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -189,7 +217,7 @@ namespace Neo.SmartContract.Native
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <returns>Iterator with hashes of all deployed contracts.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private IIterator GetContractHashes(IReadOnlyStore snapshot)
+        public IIterator GetContractHashes(IReadOnlyStore snapshot)
         {
             const FindOptions options = FindOptions.RemovePrefix;
             var prefixKey = CreateStorageKey(Prefix_ContractHash);
@@ -272,8 +300,11 @@ namespace Neo.SmartContract.Native
                 GetMinimumDeploymentFee(engine.SnapshotCache)), true);
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
-            ContractManifest parsedManifest = ContractManifest.Parse(manifest);
-            Helper.Check(new Script(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk)), parsedManifest.Abi);
+            ContractManifest parsedManifest = ContractManifest.Parse(manifest,
+                engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
+            Script script = new(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+            Helper.Check(script, parsedManifest.Abi);
+            nef.Script = script;
             UInt160 hash = Helper.GetContractHash(tx.Sender, nef.CheckSum, parsedManifest.Name);
 
             if (Policy.IsBlocked(engine.SnapshotCache, hash))
@@ -361,14 +392,17 @@ namespace Neo.SmartContract.Native
                 if (manifest.Length == 0)
                     throw new ArgumentException($"Manifest length cannot be zero.");
 
-                var manifestNew = ContractManifest.Parse(manifest);
+                var manifestNew = ContractManifest.Parse(manifest,
+                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
                 if (manifestNew.Name != contract.Manifest.Name)
                     throw new InvalidOperationException("The name of the contract can't be changed.");
                 if (!manifestNew.IsValid(engine.Limits, contract.Hash))
                     throw new InvalidOperationException($"Invalid Manifest: {contract.Hash}");
                 contract.Manifest = manifestNew;
             }
-            Helper.Check(new Script(contract.Nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk)), contract.Manifest.Abi);
+            Script script = new(contract.Nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+            Helper.Check(script, contract.Manifest.Abi);
+            contract.Nef.Script = script;
             // Increase update counter
             contract.UpdateCounter++;
             return OnDeployAsync(engine, contract, data, true);
@@ -410,8 +444,8 @@ namespace Neo.SmartContract.Native
 
             if (blockBeforeErase)
             {
-                // Lock contract (and allow to receive an unclaimed GAS after votes revoke, if so,
-                // because the contract is not yet removed from the snapshot).
+                // From Huyao, mint accrued rewards to Treasury when blocking the contract.
+                // Earlier hardforks still claim GAS before removing the contract.
                 await Policy.BlockAccountInternal(engine, hash);
                 // Clean whitelist (emit event if exists with the old manifest information).
                 Policy.CleanWhitelist(engine, contract);

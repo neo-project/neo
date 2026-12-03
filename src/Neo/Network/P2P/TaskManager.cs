@@ -11,7 +11,6 @@
 
 using Akka.Actor;
 using Akka.Configuration;
-using Akka.IO;
 using Neo.Extensions;
 using Neo.IO.Actors;
 using Neo.IO.Caching;
@@ -48,6 +47,8 @@ namespace Neo.Network.P2P
         private static readonly UInt256 HeaderTaskHash = UInt256.Zero;
 
         private const int MaxConcurrentTasks = 3;
+        // Retain at most one full inventory announcement beyond the active task budget per peer.
+        private const int MaxDeferredTasks = InvPayload.MaxHashesCount;
 
         private readonly NeoSystem system;
         /// <summary>
@@ -91,7 +92,7 @@ namespace Neo.Network.P2P
                 if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash))
                 {
                     if (blockHash == invalidBlock.Hash)
-                        actor.Tell(Tcp.Abort.Instance);
+                        actor.Tell(new Connection.Close { Abort = true });
                 }
             }
         }
@@ -109,30 +110,14 @@ namespace Neo.Network.P2P
                 return;
             }
 
-            HashSet<UInt256> hashes = [.. payload.Hashes];
-            // Remove all previously processed knownHashes from the list that is being requested
-            hashes.Remove(_knownHashes);
-            // Add to AvailableTasks the ones, of type InventoryType.Block, that are global (already under process by other sessions)
-            if (payload.Type == InventoryType.Block)
-                session.AvailableTasks.UnionWith(hashes.Where(p => globalInvTasks.ContainsKey(p)));
-
-            // Remove those that are already in process by other sessions
-            hashes.Remove(globalInvTasks);
-            if (hashes.Count == 0)
+            foreach (UInt256 hash in payload.Hashes)
             {
-                RequestTasks(Sender, session);
-                return;
+                if (_knownHashes.Contains(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                    continue;
+                if (session.DeferredTasks.Count < MaxDeferredTasks)
+                    session.DeferredTasks.TryAdd(hash, payload.Type);
             }
-
-            // Update globalTasks with the ones that will be requested within this current session
-            foreach (UInt256 hash in hashes)
-            {
-                IncrementGlobalTask(hash);
-                session.InvTasks[hash] = TimeProvider.Current.UtcNow;
-            }
-
-            foreach (InvPayload group in InvPayload.CreateGroup(payload.Type, hashes))
-                Sender.Tell(Message.Create(MessageCommand.GetData, group));
+            RequestTasks(Sender, session);
         }
 
         private void OnPersistCompleted(Block block)
@@ -140,13 +125,23 @@ namespace Neo.Network.P2P
             lastSeenPersistedIndex = block.Index;
 
             foreach (var (actor, session) in sessions)
+            {
+                // Release persisted heights first so RequestTasks sees the freed capacity.
+                // This is not a timeout, so BlockTaskTimeouts is intentionally untouched.
+                session.IndexTasks.RemoveWhere(p => p.Key <= block.Index, p => DecrementGlobalTask(p.Key));
+
                 if (session.ReceivedBlockHashes.Remove(block.Index, out var receivedBlockHash))
                 {
                     if (block.Hash == receivedBlockHash)
                         RequestTasks(actor, session);
                     else
-                        actor.Tell(Tcp.Abort.Instance);
+                        actor.Tell(new Connection.Close { Abort = true });
                 }
+
+                // Safety net: drop any remaining entries for heights at or below the one
+                // just persisted, so they cannot linger until the peer disconnects.
+                session.ReceivedBlockHashes.RemoveWhere(p => p.Key <= block.Index);
+            }
         }
 
         protected override void OnReceive(object message)
@@ -207,6 +202,12 @@ namespace Neo.Network.P2P
             foreach (var hash in payload.Hashes)
             {
                 globalInvTasks.Remove(hash);
+                foreach (var session in sessions.Values)
+                {
+                    session.AvailableTasks.Remove(hash);
+                    session.InvTasks.Remove(hash);
+                    session.DeferredTasks.Remove(hash);
+                }
             }
 
             foreach (var group in InvPayload.CreateGroup(payload.Type, payload.Hashes))
@@ -217,42 +218,64 @@ namespace Neo.Network.P2P
 
         private void OnTaskCompleted(IInventory inventory)
         {
-            var block = inventory as Block;
             _knownHashes.TryAdd(inventory.Hash);
             globalInvTasks.Remove(inventory.Hash);
-            if (block is not null)
+
+            if (inventory is Block block)
             {
                 globalIndexTasks.Remove(block.Index);
             }
 
+            // Clear the entry from every session, not only the sender's: with
+            // MaxConcurrentTasks allowing the same hash/index to be assigned to more
+            // than one session, leaving it behind on the others would let a later
+            // OnTimer/DecrementGlobalTask steal the slot from whichever session was
+            // reassigned to it in the meantime.
             foreach (var ms in sessions.Values)
             {
                 ms.AvailableTasks.Remove(inventory.Hash);
+                ms.InvTasks.Remove(inventory.Hash);
+
+                if (inventory is Block completedBlock)
+                    ms.IndexTasks.Remove(completedBlock.Index);
             }
 
-            if (sessions.TryGetValue(Sender, out var session))
+            if (!sessions.TryGetValue(Sender, out var session) || session is null)
+                return;
+
+            if (inventory is Block requestedBlock)
             {
-                session.InvTasks.Remove(inventory.Hash);
-                if (block is not null)
-                {
-                    session.IndexTasks.Remove(block.Index);
-                    if (session.ReceivedBlockHashes.TryGetValue(block.Index, out var blockOldHash))
-                    {
-                        if (block.Hash != blockOldHash)
-                        {
-                            Sender.Tell(Tcp.Abort.Instance);
-                            return;
-                        }
-                    }
-                    else
-                    {
-                        session.ReceivedBlockHashes.Add(block.Index, block.Hash);
-                    }
-                }
-                else
-                {
-                    RequestTasks(Sender, session);
-                }
+                TrackReceivedBlockHash(session, requestedBlock);
+            }
+            else
+            {
+                RequestTasks(Sender, session);
+            }
+        }
+
+        /// <summary>
+        /// Records index -> hash for a block received from the sending peer, as long as
+        /// its height is within the window RequestTasks and OnPersistCompleted care about.
+        /// </summary>
+        private void TrackReceivedBlockHash(TaskSession session, Block block)
+        {
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+
+            if (block.Index <= currentHeight)
+                return;
+
+            // Overflow-safe: block.Index > currentHeight is already guaranteed above.
+            if (block.Index - currentHeight > InvPayload.MaxHashesCount)
+                return;
+
+            if (session.ReceivedBlockHashes.TryGetValue(block.Index, out var previousHash))
+            {
+                if (block.Hash != previousHash)
+                    Sender.Tell(new Connection.Close { Abort = true });
+            }
+            else
+            {
+                session.ReceivedBlockHashes.Add(block.Index, block.Hash);
             }
         }
 
@@ -330,10 +353,16 @@ namespace Neo.Network.P2P
             {
                 var now = TimeProvider.Current.UtcNow;
                 session.InvTasks.RemoveWhere(p => now - p.Value > TaskTimeout, p => DecrementGlobalTask(p.Key));
-                session.IndexTasks.RemoveWhere(p => now - p.Value > TaskTimeout, p => DecrementGlobalTask(p.Key));
+                session.IndexTasks.RemoveWhere(p => now - p.Value > TaskTimeout, p =>
+                {
+                    DecrementGlobalTask(p.Key);
+                    if (session.BlockTaskTimeouts < uint.MaxValue)
+                        session.BlockTaskTimeouts++;
+                });
             }
 
-            foreach (var (actor, session) in sessions)
+            // Prefer peers with fewer timed-out block requests.
+            foreach (var (actor, session) in sessions.OrderBy(p => p.Value.BlockTaskTimeouts))
             {
                 RequestTasks(actor, session);
             }
@@ -355,9 +384,42 @@ namespace Neo.Network.P2P
             return Akka.Actor.Props.Create(() => new TaskManager(system)).WithMailbox("task-manager-mailbox");
         }
 
+        private bool RequestDeferredTasks(IActorRef remoteNode, TaskSession session)
+        {
+            if (session.DeferredTasks.Count == 0) return false;
+
+            Dictionary<InventoryType, List<UInt256>> requests = new();
+            List<UInt256> processed = new();
+            foreach (var (hash, type) in session.DeferredTasks)
+            {
+                if (session.HasTooManyTasks) break;
+                processed.Add(hash);
+                if (_knownHashes.Contains(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                    continue;
+                if (globalInvTasks.ContainsKey(hash))
+                {
+                    if (type == InventoryType.Block)
+                        session.AvailableTasks.Add(hash);
+                    continue;
+                }
+                IncrementGlobalTask(hash);
+                session.InvTasks[hash] = TimeProvider.Current.UtcNow;
+                if (!requests.TryGetValue(type, out var hashes))
+                    requests[type] = hashes = new();
+                hashes.Add(hash);
+            }
+            foreach (UInt256 hash in processed)
+                session.DeferredTasks.Remove(hash);
+            foreach (var (type, hashes) in requests)
+                foreach (InvPayload group in InvPayload.CreateGroup(type, hashes))
+                    remoteNode.Tell(Message.Create(MessageCommand.GetData, group));
+            return requests.Count > 0;
+        }
+
         private void RequestTasks(IActorRef remoteNode, TaskSession session)
         {
-            if (session.HasTooManyTasks) return;
+            if (session.PendingTaskCount >= TaskSession.MaxTasks) return;
+            if (RequestDeferredTasks(remoteNode, session)) return;
 
             var snapshot = system.StoreView;
 
@@ -365,12 +427,19 @@ namespace Neo.Network.P2P
             if (session.AvailableTasks.Count > 0)
             {
                 session.AvailableTasks.Remove(_knownHashes);
+                session.AvailableTasks.Remove(session.InvTasks);
                 // Search any similar hash that is on Singleton's knowledge, which means, on the way or already processed
                 session.AvailableTasks.RemoveWhere(p => NativeContract.Ledger.ContainsBlock(snapshot, p));
-                HashSet<UInt256> hashes = [.. session.AvailableTasks];
+                HashSet<UInt256> hashes = new();
+                foreach (UInt256 hash in session.AvailableTasks)
+                {
+                    if (hashes.Count >= TaskSession.MaxTasks - session.PendingTaskCount)
+                        break;
+                    if (IncrementGlobalTask(hash))
+                        hashes.Add(hash);
+                }
                 if (hashes.Count > 0)
                 {
-                    hashes.RemoveWhere(p => !IncrementGlobalTask(p));
                     session.AvailableTasks.Remove(hashes);
 
                     foreach (UInt256 hash in hashes)
@@ -387,7 +456,11 @@ namespace Neo.Network.P2P
             // When the number of AvailableTasks is no more than 0,
             // no pending tasks of InventoryType.Block, it should process pending the tasks of headers
             // If not HeaderTask pending to be processed it should ask for more Blocks
-            if ((!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) && headerHeight < session.LastBlockIndex && !system.HeaderCache.Full)
+            if (session.TaskCount < TaskSession.MaxTasks &&
+                !session.InvTasks.ContainsKey(HeaderTaskHash) &&
+                (!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) &&
+                headerHeight < session.LastBlockIndex &&
+                !system.HeaderCache.Full)
             {
                 session.InvTasks[HeaderTaskHash] = DateTime.UtcNow;
                 IncrementGlobalTask(HeaderTaskHash);
@@ -396,11 +469,31 @@ namespace Neo.Network.P2P
             else if (currentHeight < session.LastBlockIndex)
             {
                 uint startHeight = currentHeight + 1;
-                while (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight)) { startHeight++; }
-                if (startHeight > session.LastBlockIndex || startHeight >= currentHeight + InvPayload.MaxHashesCount) return;
+                // Bound the scan by uint.MaxValue so it cannot wrap to 0 if every height up to
+                // uint.MaxValue is already tracked (mirrors the endHeight scan guard below).
+                while (startHeight < uint.MaxValue && (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight))) { startHeight++; }
+                // Avoid uint overflow: compare via subtraction (startHeight >= currentHeight here) instead of currentHeight + MaxHashesCount
+                // which can wrap when currentHeight is near uint.MaxValue.
+                // The loop above may leave startHeight == uint.MaxValue still tracked (it stopped there instead of wrapping) so re-check it explicitly rather than assuming it is free.
+                if (startHeight > session.LastBlockIndex ||
+                    startHeight - currentHeight >= InvPayload.MaxHashesCount ||
+                    globalIndexTasks.ContainsKey(startHeight) ||
+                    session.ReceivedBlockHashes.ContainsKey(startHeight)) return;
+
                 uint endHeight = startHeight;
-                while (!globalIndexTasks.ContainsKey(++endHeight) && endHeight <= session.LastBlockIndex && endHeight <= currentHeight + InvPayload.MaxHashesCount) { }
-                uint count = Math.Min(endHeight - startHeight, InvPayload.MaxHashesCount);
+                while (endHeight < uint.MaxValue)
+                {
+                    var next = endHeight + 1;
+                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
+                        break;
+                    endHeight = next;
+                }
+
+                uint count = Math.Min(endHeight - startHeight + 1,
+                    (uint)Math.Min(InvPayload.MaxHashesCount, TaskSession.MaxTasks - session.TaskCount));
+                // A full session cannot track another index task. Count zero is invalid on the wire,
+                // so wait for a task to complete or expire before requesting more blocks.
+                if (count == 0) return;
                 for (uint i = 0; i < count; i++)
                 {
                     session.IndexTasks[startHeight + i] = TimeProvider.Current.UtcNow;

@@ -13,8 +13,8 @@ using Akka.IO;
 using Neo.Extensions;
 using Neo.IO;
 using Neo.IO.Caching;
+using Neo.Network.P2P.Payloads;
 using System;
-using System.Buffers.Binary;
 using System.IO;
 
 namespace Neo.Network.P2P
@@ -57,6 +57,11 @@ namespace Neo.Network.P2P
         public bool IsCompressed => Flags.HasFlag(MessageFlags.Compressed);
 
         public int Size => sizeof(MessageFlags) + sizeof(MessageCommand) + _payloadCompressed.GetVarSize();
+
+        // Budget both serialized buffers and the serialized size of the object graph.
+        // This is an accounting bound, not an estimate of exact CLR heap usage.
+        internal long QueueSize => (long)(Payload?.Size ?? 0) + _payloadRaw.Length +
+            (_payloadRaw.Equals(_payloadCompressed) ? 0 : _payloadCompressed.Length) + 3;
 
         /// <summary>
         /// True if the message should be compressed
@@ -113,9 +118,20 @@ namespace Neo.Network.P2P
         private void DecompressPayload()
         {
             if (_payloadCompressed.Length == 0) return;
-            var decompressed = Flags.HasFlag(MessageFlags.Compressed)
-                ? _payloadCompressed.Span.DecompressLz4(PayloadMaxSize)
-                : _payloadCompressed;
+            var maxLength = PayloadMaxSize;
+            if (Command == MessageCommand.Transaction)
+                maxLength = Transaction.MaxTransactionSize;
+            ReadOnlyMemory<byte> decompressed;
+            if (Flags.HasFlag(MessageFlags.Compressed))
+            {
+                decompressed = _payloadCompressed.Span.DecompressLz4(maxLength);
+            }
+            else
+            {
+                if (_payloadCompressed.Length > maxLength)
+                    throw new FormatException($"The {Command} payload size exceeds the maximum of {maxLength} bytes.");
+                decompressed = _payloadCompressed;
+            }
             Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, decompressed);
         }
 
@@ -161,27 +177,26 @@ namespace Neo.Network.P2P
             msg = null;
             if (data.Count < 3) return 0;
 
-            var header = data.Slice(0, 3).ToArray();
-            var flags = (MessageFlags)header[0];
-            ulong length = header[2];
+            var flags = (MessageFlags)data[0];
+            ulong length = data[2];
             var payloadIndex = 3;
 
             if (length == 0xFD)
             {
                 if (data.Count < 5) return 0;
-                length = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(payloadIndex, 2).ToArray());
+                length = ReadLittleEndian(data, payloadIndex, 2);
                 payloadIndex += 2;
             }
             else if (length == 0xFE)
             {
                 if (data.Count < 7) return 0;
-                length = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(payloadIndex, 4).ToArray());
+                length = ReadLittleEndian(data, payloadIndex, 4);
                 payloadIndex += 4;
             }
             else if (length == 0xFF)
             {
                 if (data.Count < 11) return 0;
-                length = BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(payloadIndex, 8).ToArray());
+                length = ReadLittleEndian(data, payloadIndex, 8);
                 payloadIndex += 8;
             }
 
@@ -192,12 +207,20 @@ namespace Neo.Network.P2P
             msg = new Message()
             {
                 Flags = flags,
-                Command = (MessageCommand)header[1],
+                Command = (MessageCommand)data[1],
                 _payloadCompressed = length <= 0 ? ReadOnlyMemory<byte>.Empty : data.Slice(payloadIndex, (int)length).ToArray()
             };
             msg.DecompressPayload();
 
             return payloadIndex + (int)length;
+        }
+
+        private static ulong ReadLittleEndian(ByteString data, int index, int size)
+        {
+            ulong value = 0;
+            for (int i = 0; i < size; i++)
+                value |= (ulong)data[index + i] << (8 * i);
+            return value;
         }
     }
 }
