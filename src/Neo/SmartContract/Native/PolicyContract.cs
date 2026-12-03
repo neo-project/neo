@@ -673,7 +673,10 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, Name = "unblockAccount")]
         private bool UnblockAccountV1(ApplicationEngine engine, UInt160 account)
         {
-            return UnblockAccountInternal(engine, account);
+            if (!UnblockAccountInternal(engine, account)) return false;
+
+            engine.SendNotification(Hash, AccountUnblockedEventName, [new ByteString(account.ToArray())]);
+            return true;
         }
 
         private bool UnblockAccountInternal(ApplicationEngine engine, UInt160 account)
@@ -684,10 +687,6 @@ namespace Neo.SmartContract.Native
             if (!engine.SnapshotCache.Contains(key)) return false;
 
             engine.SnapshotCache.Delete(key);
-
-            if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
-                engine.SendNotification(Hash, AccountUnblockedEventName, [new ByteString(account.ToArray())]);
-
             return true;
         }
 
