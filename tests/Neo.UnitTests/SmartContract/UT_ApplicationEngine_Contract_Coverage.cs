@@ -76,8 +76,25 @@ namespace Neo.UnitTests.SmartContract
         {
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP }, gas: 100_0000_0000);
             var pub = TestProtocolSettings.Default.StandbyCommittee[0];
-            var hash = engine.CreateStandardAccount(pub);
+            var hash = engine.CreateStandardAccount(pub.EncodePoint(true));
             Assert.AreEqual(Contract.CreateSignatureRedeemScript(pub).ToScriptHash(), hash);
+        }
+
+        [TestMethod]
+        public void CreateStandardAccount_ChargesBeforeDecodingPublicKey()
+        {
+            Assert.AreEqual(typeof(byte[]), ApplicationEngine.System_Contract_CreateStandardAccount.Parameters[0].Type);
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+            using var engine = TestEngineRunner.Create(_snapshot, gas: 0, settings: settings);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                engine.CreateStandardAccount(new byte[] { 0x00 }));
+
+            Assert.AreEqual("Insufficient GAS.", error.Message);
         }
 
         [TestMethod]
@@ -102,7 +119,12 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CreateMultisigAccount_ChargesBeforeDecodingPublicKeys()
         {
-            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP }, gas: 0);
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+            using var engine = TestEngineRunner.Create(_snapshot, gas: 0, settings: settings);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
 
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() =>
                 engine.CreateMultisigAccount(1, [new byte[] { 0x00 }]));
@@ -118,6 +140,18 @@ namespace Neo.UnitTests.SmartContract
 
             Assert.ThrowsExactly<ArgumentException>(() => engine.CreateMultisigAccount(1, keys));
             Assert.ThrowsExactly<ArgumentException>(() => engine.CreateMultisigAccount(0, [new byte[] { 0x00 }]));
+        }
+
+        [TestMethod]
+        public void CreateMultisigAccount_ValidatesKeyCountBeforeConversion()
+        {
+            var pubKeys = ApplicationEngine.System_Contract_CreateMultisigAccount.Parameters[1];
+            Assert.AreEqual(typeof(byte[][]), pubKeys.Type);
+            pubKeys.Validate(new Array());
+            pubKeys.Validate(new Neo.VM.Types.Integer(1024));
+
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                pubKeys.Validate(new Neo.VM.Types.Integer(1025)));
         }
 
         [TestMethod]

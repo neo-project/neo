@@ -156,7 +156,7 @@ namespace Neo.SmartContract
         /// <param name="pubKey">The public key of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
-        internal protected UInt160 CreateStandardAccount(ECPoint pubKey)
+        internal protected UInt160 CreateStandardAccount(byte[] pubKey)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
@@ -166,7 +166,7 @@ namespace Neo.SmartContract
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
             }
-            return Contract.CreateSignatureRedeemScript(pubKey).ToScriptHash();
+            return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey, ECCurve.Secp256r1)).ToScriptHash();
         }
 
         /// <summary>
@@ -177,7 +177,7 @@ namespace Neo.SmartContract
         /// <param name="pubKeys">The public keys of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
-        internal protected UInt160 CreateMultisigAccount(int m, byte[][] pubKeys)
+        internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] byte[][] pubKeys)
         {
             if (!(1 <= m && m <= pubKeys.Length && pubKeys.Length <= 1024))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
