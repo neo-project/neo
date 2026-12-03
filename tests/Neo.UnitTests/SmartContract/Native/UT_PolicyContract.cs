@@ -1175,20 +1175,7 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             var snapshot = _snapshotCache.CloneCache();
             var witness = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
-            if (iara)
-                NativeContract.Policy.Call(snapshot, witness, CreateBlock(1000), "activateHardfork", HardforkName("Iara"), DefaultActivationDelay);
-            var block = CreateBlock(1001);
-            block.Header.Witness = Witness.Empty;
-            Assert.AreEqual(iara, PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
-
-            // The Iara block updates the Policy manifest with the new events.
-            using (var script = new ScriptBuilder())
-            {
-                script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
-                using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, TestProtocolSettings.Default);
-                engine.LoadScript(script.ToArray());
-                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
-            }
+            var block = PersistBlockAfterIara(snapshot, witness, iara);
             var events = UT_NativeContract.Call_GetContract(snapshot, NativeContract.Policy.Hash, block).Manifest.Abi.Events.Select(e => e.Name).ToArray();
             Assert.AreEqual(iara, events.Contains("AccountBlocked"));
             Assert.AreEqual(iara, events.Contains("AccountUnblocked"));
@@ -1218,6 +1205,58 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsEmpty(Run("blockAccount", false)); // Already blocked, no event
             AssertEvent(Run("unblockAccount", true), "AccountUnblocked");
             Assert.IsEmpty(Run("unblockAccount", false)); // Not blocked, no event
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Check_UnblockAccount_CallFlags(bool iara)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var witness = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
+            var block = PersistBlockAfterIara(snapshot, witness, iara);
+            var account = UInt160.Parse("0xa400ff00ff00ff00ff00ff00ff00ff00ff00ff01");
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, witness, block, "blockAccount",
+                new ContractParameter(ContractParameterType.Hash160) { Value = account }).GetBoolean());
+
+            // Returns the fault message, or null on HALT
+            string Unblock(CallFlags flags)
+            {
+                using var script = new ScriptBuilder();
+                script.EmitDynamicCall(NativeContract.Policy.Hash, "unblockAccount", flags, account);
+                using var engine = ApplicationEngine.Create(TriggerType.Application, witness, snapshot, block, TestProtocolSettings.Default);
+                engine.LoadScript(script.ToArray());
+                return engine.Execute() == VMState.HALT ? null : engine.FaultException.GetBaseException().Message;
+            }
+
+            // Before Iara, CallFlags.States is enough. After Iara, AllowNotify is required too.
+            if (!iara)
+            {
+                Assert.IsNull(Unblock(CallFlags.States));
+                Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, account));
+                return;
+            }
+            Assert.AreEqual("Cannot call this method with the flag States.", Unblock(CallFlags.States));
+            Assert.IsTrue(NativeContract.Policy.IsBlocked(snapshot, account));
+            Assert.IsNull(Unblock(CallFlags.States | CallFlags.AllowNotify));
+            Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, account));
+        }
+
+        private static Block PersistBlockAfterIara(DataCache snapshot, IVerifiable witness, bool iara)
+        {
+            if (iara)
+                NativeContract.Policy.Call(snapshot, witness, CreateBlock(1000), "activateHardfork", HardforkName("Iara"), DefaultActivationDelay);
+            var block = CreateBlock(1001);
+            block.Header.Witness = Witness.Empty;
+            Assert.AreEqual(iara, PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
+
+            // The Iara block updates the Policy manifest with the new events.
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+            using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            return block;
         }
 
         [TestMethod]
