@@ -39,7 +39,7 @@ namespace Neo.SmartContract
     public static class Helper
     {
         /// <summary>
-        /// The maximum GAS that can be consumed when <see cref="VerifyWitnesses"/> is called.
+        /// The maximum GAS that can be consumed when <see cref="VerifyWitnesses"/> is called with the GAS cap enabled.
         /// The unit is datoshi, 1 datoshi = 1e-8 GAS
         /// </summary>
         public const long MaxVerificationGas = 1_50000000;
@@ -339,17 +339,28 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Computes the hash of the specified script.
+        /// </summary>
+        /// <param name="script">The specified script.</param>
+        /// <returns>The hash of the script.</returns>
+        public static UInt160 ToScriptHash(this Script script)
+        {
+            return new UInt160(script.ScriptHash.Span);
+        }
+
+        /// <summary>
         /// Verifies the witnesses of the specified <see cref="IVerifiable"/>.
         /// </summary>
         /// <param name="verifiable">The <see cref="IVerifiable"/> to be verified.</param>
         /// <param name="settings">The <see cref="ProtocolSettings"/> to be used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="datoshi">The maximum GAS that can be used, in the unit of datoshi, 1 datoshi = 1e-8 GAS.</param>
+        /// <param name="capGas">Whether to limit the GAS to <see cref="MaxVerificationGas"/>.</param>
         /// <returns><see langword="true"/> if the <see cref="IVerifiable"/> is verified as valid; otherwise, <see langword="false"/>.</returns>
-        public static bool VerifyWitnesses(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, long datoshi)
+        public static bool VerifyWitnesses(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, long datoshi, bool capGas = true)
         {
             if (datoshi < 0) return false;
-            if (datoshi > MaxVerificationGas) datoshi = MaxVerificationGas;
+            if (capGas && datoshi > MaxVerificationGas) datoshi = MaxVerificationGas;
 
             UInt160[] hashes;
             try
