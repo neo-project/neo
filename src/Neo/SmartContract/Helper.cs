@@ -402,23 +402,21 @@ namespace Neo.SmartContract
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
 
                     // Block/header witnesses: after HF_Iara an empty verification script is allowed, and the
-                    // multi-signature verification script is synthesized from the validators that the NEO
-                    // native contract caches for the next block. Both that cached committee and the Policy
-                    // hardfork record are read from `snapshot`, so the synthesis is only sound when the
-                    // snapshot sits exactly at the parent block: at any other height (header-first sync, or a
-                    // block that is ahead of the block tip) the witness must still carry its verification
-                    // script. Before HF_Iara nothing changes.
+                    // multi-signature verification script is synthesized from the validators recorded for the
+                    // parent block. Historical records are keyed by parent hash and are bounded to one committee
+                    // period, so verification does not depend on the snapshot being at the parent height. If the
+                    // required history or Policy activation record has not been persisted yet, verification fails
+                    // and header synchronization temporarily switches to block download. Before HF_Iara nothing changes.
                     bool synthesized = false;
                     Header? header = verifiable as Header ?? (verifiable as Block)?.Header;
                     if (header is not null)
                     {
                         try
                         {
-                            if (NativeContract.Ledger.CurrentIndex(snapshot) + 1 == header.Index
-                                && PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
+                            if (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
                             {
-                                ECPoint[] validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
-                                if (validators.Length == 0) return false;
+                                ECPoint[]? validators = NativeContract.NEO.GetBlockValidators(snapshot, header.PrevHash, header.Index, settings);
+                                if (validators is null || validators.Length == 0) return false;
                                 // Same construction as Contract.GetBFTAddress; the two are pinned together by a unit test.
                                 byte[] script = Contract.CreateMultiSigRedeemScript(validators.Length - (validators.Length - 1) / 3, validators);
                                 if (hash != script.ToScriptHash()) return false;

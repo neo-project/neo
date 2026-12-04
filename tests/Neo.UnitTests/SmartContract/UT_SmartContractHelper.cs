@@ -255,6 +255,15 @@ namespace Neo.UnitTests.SmartContract
                 Witness = Witness.Empty,
             };
 
+        private static void AddValidatorHistory(DataCache snapshot, Header block, params ECPoint[] validators)
+            => snapshot.Add(StorageKey.Create(NativeContract.NEO.Id, 34 /* Prefix_BlockValidators */, block.Hash),
+                new StorageItem(new NeoToken.CachedCommittee(validators.Select(p => (p, BigInteger.Zero)))));
+
+        // Unlike TestUtils.BlocksAdd, do not advance Ledger's current block or write the height index.
+        private static void AddTrimmedBlock(DataCache snapshot, TrimmedBlock block)
+            => snapshot.Add(StorageKey.Create(NativeContract.Ledger.Id, 5 /* Prefix_Block */, block.Hash),
+                new StorageItem(block.ToArray()));
+
         private static Witness CreateWitnessWithoutVerificationScript(Header header, KeyPair key, uint network)
         {
             using ScriptBuilder sb = new();
@@ -278,8 +287,11 @@ namespace Neo.UnitTests.SmartContract
             var header = CreateHeader(system.GenesisBlock.Header, 1);
             header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
 
-            // The multi-signature script is synthesized from the cached committee, so the block verifies.
+            // The multi-signature script is synthesized from the cached committee, so both the Header
+            // and its Block wrapper verify without a verification script.
             Assert.IsTrue(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+            var block = new Block { Header = header, Transactions = [] };
+            Assert.IsTrue(Helper.VerifyWitnesses(block, settings, snapshot, 3_00000000L, capGas: false));
         }
 
         [TestMethod]
@@ -317,7 +329,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void VerifyWitnesses_BlockWithoutVerificationScript_SnapshotNotAtParentHeight()
+        public void VerifyWitnesses_BlockWithoutVerificationScript_UsesHistoricalParentState()
         {
             var key = CreateKey();
             var settings = SingleValidatorSettings(key);
@@ -325,9 +337,54 @@ namespace Neo.UnitTests.SmartContract
             var snapshot = system.GetSnapshotCache();
             ActivateIara(snapshot, 1);
 
-            // The snapshot is at index 0 while the header claims index 2: the cached committee and the
-            // Policy record belong to another height, so the script must not be synthesized.
-            var header = CreateHeader(system.GenesisBlock.Header, 2);
+            var prev = CreateHeader(system.GenesisBlock.Header, 1);
+            AddTrimmedBlock(snapshot, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+            // Leave the record on the grandparent to exercise bounded parent-hash traversal. The current
+            // committee cache and current block hash cannot be used because the snapshot is still at index 0.
+            AddValidatorHistory(snapshot, system.GenesisBlock.Header, key.PublicKey);
+
+            var header = CreateHeader(prev, 2);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            Assert.IsTrue(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_RequiresHistoricalRecord()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
+
+            var prev = CreateHeader(system.GenesisBlock.Header, 1);
+            AddTrimmedBlock(snapshot, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+            var header = CreateHeader(prev, 2);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            // Without either an exact current-parent match or a historical record, verification cannot
+            // be completed yet. Header synchronization will download the missing blocks and retry.
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_DoesNotUseAnotherParentAtSameHeight()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
+
+            var prev = CreateHeader(system.GenesisBlock.Header, 1);
+            var otherParent = CreateHeader(system.GenesisBlock.Header, 1);
+            otherParent.Nonce = 1; // Same height and NextConsensus, different block hash.
+            AddTrimmedBlock(snapshot, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+            AddTrimmedBlock(snapshot, new TrimmedBlock { Header = otherParent, Hashes = [UInt256.Zero] });
+            AddValidatorHistory(snapshot, otherParent, key.PublicKey);
+
+            var header = CreateHeader(prev, 2);
             header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
 
             Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
@@ -353,7 +410,8 @@ namespace Neo.UnitTests.SmartContract
                 NextConsensus = UInt160.Zero,
                 Witness = Witness.Empty,
             };
-            TestUtils.BlocksAdd(snapshot, prev.Hash, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+            AddTrimmedBlock(snapshot, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+            AddValidatorHistory(snapshot, prev, key.PublicKey);
 
             var header = CreateHeader(prev, 2);
             header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);

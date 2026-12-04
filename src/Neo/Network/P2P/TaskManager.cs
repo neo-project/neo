@@ -61,6 +61,9 @@ namespace Neo.Network.P2P
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
+        // Height of the first empty-script header whose parent state has not been persisted yet.
+        // While set, download blocks first instead of repeatedly requesting the same unverifiable headers.
+        private uint? deferredHeaderHeight;
 
         private bool HasHeaderTask => globalInvTasks.ContainsKey(HeaderTaskHash);
 
@@ -77,11 +80,20 @@ namespace Neo.Network.P2P
             Context.System.EventStream.Subscribe(Self, typeof(Blockchain.RelayResult));
         }
 
-        private void OnHeaders(Header[] _)
+        private void OnHeaders(Header[] headers)
         {
             if (!sessions.TryGetValue(Sender, out var session)) return;
             if (session.InvTasks.Remove(HeaderTaskHash))
                 DecrementGlobalTask(HeaderTaskHash);
+
+            uint currentHeight = Math.Max(NativeContract.Ledger.CurrentIndex(system.StoreView), lastSeenPersistedIndex);
+            uint headerHeight = system.HeaderCache.Last?.Index ?? currentHeight;
+            Header? pending = headers.FirstOrDefault(p => p.Index == headerHeight + 1);
+            if (pending?.Witness.VerificationScript.Length == 0 && pending.Index > 0 && pending.Index - 1 > currentHeight)
+                deferredHeaderHeight = pending.Index;
+            else if (deferredHeaderHeight is uint deferred && headerHeight >= deferred)
+                deferredHeaderHeight = null;
+
             RequestTasks(Sender, session);
         }
 
@@ -123,6 +135,8 @@ namespace Neo.Network.P2P
         private void OnPersistCompleted(Block block)
         {
             lastSeenPersistedIndex = block.Index;
+            if (deferredHeaderHeight is uint deferred && block.Index >= deferred - 1)
+                deferredHeaderHeight = null;
 
             foreach (var (actor, session) in sessions)
             {
@@ -453,10 +467,12 @@ namespace Neo.Network.P2P
 
             uint currentHeight = Math.Max(NativeContract.Ledger.CurrentIndex(snapshot), lastSeenPersistedIndex);
             uint headerHeight = system.HeaderCache.Last?.Index ?? currentHeight;
+            bool waitingForDeferredParent = deferredHeaderHeight is uint deferred && currentHeight < deferred - 1;
             // When the number of AvailableTasks is no more than 0,
             // no pending tasks of InventoryType.Block, it should process pending the tasks of headers
             // If not HeaderTask pending to be processed it should ask for more Blocks
-            if (session.TaskCount < TaskSession.MaxTasks &&
+            if (!waitingForDeferredParent &&
+                session.TaskCount < TaskSession.MaxTasks &&
                 !session.InvTasks.ContainsKey(HeaderTaskHash) &&
                 (!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) &&
                 headerHeight < session.LastBlockIndex &&

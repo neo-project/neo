@@ -232,6 +232,14 @@ namespace Neo.Ledger
             }
             if (block.Index == headerHeight + 1)
             {
+                // A future empty-script block may be perfectly valid, but its historical validator record
+                // or Policy activation record is not available until the intervening blocks are persisted.
+                // Defer it instead of rejecting the block (and its sender); persistence replays it in order.
+                if (block.Index > currentHeight + 1 && block.Witness.VerificationScript.Length == 0)
+                {
+                    AddUnverifiedBlockToCache(block);
+                    return VerifyResult.UnableToVerify;
+                }
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
                     return VerifyResult.Invalid;
             }

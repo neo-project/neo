@@ -13,6 +13,7 @@
 
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
+using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Manifest;
@@ -51,6 +52,9 @@ namespace Neo.SmartContract.Native
         private const byte Prefix_GasPerBlock = 29;
         private const byte Prefix_RegisterPrice = 13;
         private const byte Prefix_VoterRewardPerCommittee = 23;
+        // Validators that signed the child of a particular block, indexed by that block's hash.
+        // Written only after HF_Iara, at activation and committee refresh boundaries.
+        private const byte Prefix_BlockValidators = 34;
 
         private const byte NeoHolderRewardRatio = 10;
         private const byte CommitteeRewardRatio = 10;
@@ -229,8 +233,21 @@ namespace Neo.SmartContract.Native
 
         internal override ContractTask OnPersistAsync(ApplicationEngine engine)
         {
+            var block = engine.PersistingBlock!;
+            bool iara = engine.IsHardforkEnabled(Hardfork.HF_Iara);
+            bool iaraActivatedHere = iara && (block.Index == 0 ||
+                !PolicyContract.IsHardforkEnabled(engine.ProtocolSettings, engine.SnapshotCache, Hardfork.HF_Iara, block.Index - 1));
+
+            // The first block at the activation height is verified against the parent snapshot. Preserve
+            // that validator set under the parent hash as well, so the block remains verifiable after the
+            // committee cache is refreshed by this or a later block.
+            if (iaraActivatedHere && block.Index > 0)
+                StoreBlockValidators(engine.SnapshotCache, block.PrevHash,
+                    GetNextBlockValidators(engine.SnapshotCache, engine.ProtocolSettings.ValidatorsCount));
+
+            bool refreshCommittee = ShouldRefreshCommittee(block.Index, engine.ProtocolSettings.CommitteeMembersCount);
             // Set next committee
-            if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
+            if (refreshCommittee)
             {
                 var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
                 var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
@@ -255,6 +272,13 @@ namespace Neo.SmartContract.Native
                     }
                 }
             }
+
+            // A record at every refresh boundary bounds historical lookup to one committee period.
+            // Keying by block hash, rather than height alone, keeps forks at the same height distinct.
+            if (iara && (iaraActivatedHere || refreshCommittee))
+                StoreBlockValidators(engine.SnapshotCache, block.Hash,
+                    GetNextBlockValidators(engine.SnapshotCache, engine.ProtocolSettings.ValidatorsCount));
+
             return ContractTask.CompletedTask;
         }
 
@@ -675,6 +699,47 @@ namespace Neo.SmartContract.Native
                 .Select(p => p.PublicKey)
                 .OrderBy(p => p)
                 .ToArray();
+        }
+
+        private void StoreBlockValidators(DataCache snapshot, UInt256 blockHash, ECPoint[] validators)
+        {
+            var key = CreateStorageKey(Prefix_BlockValidators, blockHash);
+            if (snapshot.Contains(key)) return;
+            snapshot.Add(key, new StorageItem(new CachedCommittee(validators.Select(p => (p, BigInteger.Zero)))));
+        }
+
+        /// <summary>
+        /// Gets the validators for a block from the validator history keyed by its parent block hash.
+        /// Falls back to the current committee cache only when the snapshot is exactly the parent state.
+        /// </summary>
+        internal ECPoint[]? GetBlockValidators(IReadOnlyStore snapshot, UInt256 prevHash, uint blockIndex, ProtocolSettings settings)
+        {
+            if (blockIndex == 0) return null;
+
+            // This also covers the activation block, whose historical record is written while that block
+            // is persisted and therefore is not yet present when its witness is first verified.
+            uint currentIndex = Ledger.CurrentIndex(snapshot);
+            if (currentIndex == blockIndex - 1 && Ledger.CurrentHash(snapshot) == prevHash)
+                return GetNextBlockValidators(snapshot, settings.ValidatorsCount);
+
+            // Records are created at activation and every committee refresh. Walking parent hashes rather
+            // than heights makes the lookup branch-safe; the bound prevents attacker-controlled long scans.
+            UInt256 hash = prevHash;
+            uint expectedIndex = blockIndex;
+            for (int i = 0; i <= settings.CommitteeMembersCount; i++)
+            {
+                TrimmedBlock? block = Ledger.GetTrimmedBlock(snapshot, hash);
+                if (block is null || block.Index != expectedIndex - 1) return null;
+                if (snapshot.TryGet(CreateStorageKey(Prefix_BlockValidators, hash), out var item))
+                    return item.GetInteroperable<CachedCommittee>()
+                        .Select(p => p.PublicKey)
+                        .OrderBy(p => p)
+                        .ToArray();
+                if (block.Index == 0) return null;
+                hash = block.Header.PrevHash;
+                expectedIndex = block.Index;
+            }
+            return null;
         }
 
         /// <summary>
