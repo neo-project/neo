@@ -116,19 +116,19 @@ namespace Neo.SmartContract.Manifest
         {
             ContractManifest manifest = new()
             {
-                Name = json["name"]!.GetString(),
+                Name = GetRequiredField(json, "name").GetString(),
                 Groups = ((JArray?)json["groups"])?.Select(u => ContractGroup.FromJson((JObject)u!)).ToArray() ?? [],
                 SupportedStandards = ((JArray?)json["supportedstandards"])?.Select(u => u!.GetString()).ToArray() ?? [],
-                Abi = ContractAbi.FromJson((JObject)json["abi"]!),
+                Abi = ContractAbi.FromJson((JObject)GetRequiredField(json, "abi")),
                 Permissions = ((JArray?)json["permissions"])?.Select(u => ContractPermission.FromJson((JObject)u!)).ToArray() ?? [],
-                Trusts = WildcardContainer<ContractPermissionDescriptor>.FromJson(json["trusts"]!, u => ContractPermissionDescriptor.FromJson((JString)u)),
+                Trusts = WildcardContainer<ContractPermissionDescriptor>.FromJson(GetRequiredField(json, "trusts"), u => ContractPermissionDescriptor.FromJson((JString)u)),
                 Extra = (JObject?)json["extra"]
             };
 
             if (string.IsNullOrEmpty(manifest.Name))
                 throw new FormatException("Name in ContractManifest is empty");
             _ = manifest.Groups.ToDictionary(p => p.PubKey);
-            if (json["features"] is not JObject features || features.Count != 0)
+            if (GetRequiredField(json, "features") is not JObject { Count: 0 })
                 throw new FormatException("Features field must be empty");
             if (manifest.SupportedStandards.Any(string.IsNullOrEmpty))
                 throw new FormatException("SupportedStandards in ContractManifest has empty string");
@@ -136,6 +136,11 @@ namespace Neo.SmartContract.Manifest
             _ = manifest.Permissions.ToDictionary(p => p.Contract, descriptorComparer);
             _ = manifest.Trusts.ToDictionary(p => p, descriptorComparer);
             return manifest;
+        }
+
+        private static JToken GetRequiredField(JObject json, string name)
+        {
+            return json[name] ?? throw new FormatException($"Field '{name}' in ContractManifest is missing or null");
         }
 
         /// <summary>
