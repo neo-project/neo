@@ -71,11 +71,14 @@ namespace Neo.UnitTests.Ledger
         }
 
         /// <summary>
-        /// Builds a header that hands consensus over to <paramref name="signers"/> themselves and is
-        /// signed by the first <paramref name="signatures"/> of them, in the order the script lists them.
+        /// Builds a header that hands consensus over to <paramref name="signers"/> themselves, or to
+        /// the set named by <paramref name="nextConsensusHash"/> when it is given, and is signed by the first
+        /// <paramref name="signatures"/> of them, in the order the script lists them. The signatures
+        /// are made once the header is complete.
         /// </summary>
         private static Header MakeHeader(
-            uint index, UInt256 prevHash, ulong prevTimestamp, KeyPair[] signers, int signatures, bool scriptless)
+            uint index, UInt256 prevHash, ulong prevTimestamp, KeyPair[] signers, int signatures, bool scriptless,
+            UInt160 nextConsensusHash = null!)
         {
             ECPoint[] publicKeys = signers.Select(k => k.PublicKey).ToArray();
             byte[] script = Contract.CreateMultiSigRedeemScript(publicKeys.Length - (publicKeys.Length - 1) / 3, publicKeys);
@@ -87,7 +90,7 @@ namespace Neo.UnitTests.Ledger
                 Timestamp = prevTimestamp + 15_000,
                 Index = index,
                 PrimaryIndex = 0,
-                NextConsensus = script.ToScriptHash(),
+                NextConsensus = nextConsensusHash is null ? script.ToScriptHash() : nextConsensusHash,
                 Witness = null!
             };
 
@@ -109,11 +112,10 @@ namespace Neo.UnitTests.Ledger
         private static (Header Header1, Header Header2) MakeHeaders(NeoSystem system)
         {
             Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
-            Header header1 = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 5, scriptless: false);
-            // Block 1 keeps the current set: the script built from s_currentKeys hashes to their address.
-            // It has to hand over to the elected set, so NextConsensus is replaced accordingly.
+            // Block 1 is produced by the current set and hands over to the elected set.
             byte[] electedScript = Contract.CreateMultiSigRedeemScript(5, s_electedKeys.Select(k => k.PublicKey).ToArray());
-            header1.NextConsensus = electedScript.ToScriptHash();
+            Header header1 = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 5, scriptless: false,
+                nextConsensusHash: electedScript.ToScriptHash());
             Header header2 = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
             return (header1, header2);
         }
@@ -318,19 +320,90 @@ namespace Neo.UnitTests.Ledger
 
             // The header is not accepted: the validator set it must be checked against is not in
             // the state. Header sync pauses here instead of hammering the same request, and the
-            // blocks are fetched up to (and including) the waiting header.
+            // blocks are fetched by height in the ordinary window instead.
             Assert.IsNull(system.HeaderCache[2]);
             Message request = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
             var payload = (GetBlockByIndexPayload)request.Payload!;
             Assert.AreEqual(1u, payload.IndexStart);
-            Assert.AreEqual((short)2, payload.Count, "the request stops at the header that has to wait");
+            Assert.AreEqual((short)10, payload.Count, "the request is not cut at the header that has to wait");
             peer.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
 
-            // Block 1 is persisted: the wait is over and headers are requested again.
+            // Block 1 is persisted: the header could be verified now, but headers are asked for
+            // again on the periodic tick, not on the spot.
             system.TaskManager.Tell(new Blockchain.PersistCompleted(new Block { Header = header1, Transactions = [] }), ActorRefs.NoSender);
-            TestProbe latePeer = RegisterPeer(system, height: 10);
+            // The first peer still has every height up to ten asked for, so this one is given more.
+            TestProbe latePeer = RegisterPeer(system, height: 40);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex,
+                latePeer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None).Command);
+
+            system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
             Message resumed = latePeer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
             Assert.AreEqual(2u, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
+        }
+
+        [TestMethod]
+        public void Sync_AcrossAValidatorChange_FetchesBlocksAheadAndDoesNotAskHeadersPerBlock()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+            TestProbe peer = RegisterPeer(system, height: 10);
+            peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+
+            // An honest chain that hands consensus over to a new validator set in block 1, the way an
+            // election does. From block 2 on the headers leave their script out. The state only reached
+            // genesis and still holds the old set, so header sync can take block 1 but no further:
+            // the others have to wait for the state of their parent.
+            const int Length = 6;
+            Block[] blocks = new Block[Length + 1];
+            (Header header1, Header header2) = MakeHeaders(system);
+            blocks[1] = new Block { Header = header1, Transactions = [] };
+            blocks[2] = new Block { Header = header2, Transactions = [] };
+            for (uint i = 3; i <= Length; i++)
+            {
+                Header header = MakeHeader(i, blocks[i - 1].Hash, blocks[i - 1].Header.Timestamp, s_electedKeys, 5, scriptless: true);
+                blocks[i] = new Block { Header = header, Transactions = [] };
+            }
+            peer.Send(system.Blockchain, blocks.Skip(1).Select(b => b.Header).ToArray());
+            AwaitAssert(
+                () => Assert.AreEqual(1, system.HeaderCache.Count, $"only the header whose parent is persisted is taken (last={system.HeaderCache.Last?.Index})"),
+                Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(0u, NativeContract.Ledger.CurrentIndex(system.StoreView));
+
+            // The blocks are asked for by height in the ordinary window. A peer that is ten blocks
+            // ahead has all of them, and they can be verified one after another as their parents land,
+            // so nothing is gained by stopping the request at the waiting header.
+            Message request = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            var payload = (GetBlockByIndexPayload)request.Payload!;
+            Assert.AreEqual(1u, payload.IndexStart);
+            Assert.AreEqual((short)10, payload.Count, "the whole range the peer announced is asked for");
+
+            // The honest peer answers with the blocks, in whatever order they arrive. Each one reaches
+            // the task manager first and the ledger right after, the way a remote node hands it on.
+            for (int i = Length; i >= 2; i--)
+            {
+                peer.Send(system.TaskManager, blocks[i]);
+                peer.Send(system.Blockchain, blocks[i]);
+                peer.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+            }
+            Assert.AreEqual(0u, NativeContract.Ledger.CurrentIndex(system.StoreView), "nothing is persisted before block 1");
+
+            // Block 1 arrives last. Persisting it brings the elected set into the state.
+            ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
+            peer.Send(system.TaskManager, blocks[1]);
+            peer.Send(system.Blockchain, blocks[1]);
+            peer.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+            AwaitAssert(
+                () => Assert.AreEqual((uint)Length, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+
+            // Every block that landed resolved the wait for the next header and has the peer asked
+            // for its next task. Asking for headers after each of them would pull the same headers over
+            // and over: that is left to the periodic tick. Nothing else is left to ask this peer for.
+            peer.ExpectNoMsg(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+            system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
+            Message resumed = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual((uint)Length + 1, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
         }
 
         [TestMethod]

@@ -43,12 +43,13 @@ namespace Neo.Network.P2P
         /// <summary>
         /// Sent to <see cref="TaskManager"/> when <see cref="Ledger.Blockchain"/> could not verify the
         /// header at <see cref="Index"/> because its witness is checked against the state of its
-        /// parent block, which is not persisted yet. Header sync pauses there until the blocks catch up.
+        /// parent block, which is not persisted yet. Asking for headers again can not help before
+        /// that block is persisted, so header sync pauses there while the blocks catch up.
         /// </summary>
         /// <param name="Index">The index of the header that has to wait for the state of its parent.</param>
         internal record HeaderStall(uint Index);
 
-        private record Timer;
+        internal record Timer;
 
         private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan TaskTimeout = TimeSpan.FromMinutes(1);
@@ -73,6 +74,11 @@ namespace Neo.Network.P2P
         /// The lowest header index that could not be verified for lacking the state of its parent,
         /// or <see langword="null"/> when header sync is not waiting for the blocks to catch up.
         /// </summary>
+        /// <remarks>
+        /// It only holds header requests back. Blocks are still fetched by height in the ordinary
+        /// window: a block whose header is not verified yet is kept and verified against the state
+        /// of its parent once that is persisted, so the blocks make progress without the headers.
+        /// </remarks>
         private uint? _headerStall;
 
         private bool HasHeaderTask => globalInvTasks.ContainsKey(HeaderTaskHash);
@@ -92,8 +98,15 @@ namespace Neo.Network.P2P
 
         private void OnHeaderStall(HeaderStall stall)
         {
-            // Keep the lowest index: no header can be accepted before that one is verified.
-            _headerStall = _headerStall is uint existing ? Math.Min(existing, stall.Index) : stall.Index;
+            // A header whose parent is persisted can be verified right away: there is nothing to wait for.
+            if (HeaderStallIsResolved(stall.Index, CurrentHeight())) return;
+
+            // Keep the lowest index: no header can be accepted before that one is verified. A stall
+            // whose parent is persisted by now has done its job and gives way to the new one.
+            if (_headerStall is uint existing && !HeaderStallIsResolved(existing, CurrentHeight()))
+                _headerStall = Math.Min(existing, stall.Index);
+            else
+                _headerStall = stall.Index;
         }
 
         private void OnHeaders(Header[] _)
@@ -142,7 +155,6 @@ namespace Neo.Network.P2P
         private void OnPersistCompleted(Block block)
         {
             lastSeenPersistedIndex = block.Index;
-            if (_headerStall is uint stalled && HeaderStallIsResolved(stalled, block.Index)) _headerStall = null;
 
             foreach (var (actor, session) in sessions)
             {
@@ -215,20 +227,26 @@ namespace Neo.Network.P2P
         private static bool HeaderStallIsResolved(uint stalled, uint persistedIndex) => persistedIndex + 1 >= stalled;
 
         /// <summary>
-        /// Gets the index of the header that header sync is still waiting for, clearing the stall
-        /// once the block it depends on has been persisted.
+        /// Gets the index of the last persisted block, as far as this actor knows: the store can
+        /// still lag a little behind the blocks it was told about.
         /// </summary>
-        /// <param name="persistedIndex">The index of the last persisted block.</param>
-        /// <returns>The stalled header index, or <see langword="null"/> when headers can be requested.</returns>
-        private uint? PendingHeaderStall(uint persistedIndex)
+        private uint CurrentHeight()
         {
-            if (_headerStall is not uint stalled) return null;
-            if (HeaderStallIsResolved(stalled, persistedIndex))
-            {
+            return Math.Max(NativeContract.Ledger.CurrentIndex(system.StoreView), lastSeenPersistedIndex);
+        }
+
+        /// <summary>
+        /// Ends a stall whose parent block is persisted. It is done here, on the periodic tick, and
+        /// not on every persisted block: a peer can report a header that waits for the state of its
+        /// parent right behind the block tip, again after each block. Headers asked for on every
+        /// block would then be pulled over and over for nothing, while the blocks themselves do not
+        /// need them. Waiting for the tick costs header sync at most one interval; the blocks are
+        /// fetched by height all the same.
+        /// </summary>
+        private void ReleaseResolvedHeaderStall()
+        {
+            if (_headerStall is uint stalled && HeaderStallIsResolved(stalled, CurrentHeight()))
                 _headerStall = null;
-                return null;
-            }
-            return stalled;
         }
 
         private void OnRegister(VersionPayload version)
@@ -398,6 +416,8 @@ namespace Neo.Network.P2P
 
         private void OnTimer()
         {
+            ReleaseResolvedHeaderStall();
+
             foreach (var session in sessions.Values)
             {
                 var now = TimeProvider.Current.UtcNow;
@@ -502,13 +522,13 @@ namespace Neo.Network.P2P
 
             uint currentHeight = Math.Max(NativeContract.Ledger.CurrentIndex(snapshot), lastSeenPersistedIndex);
             uint headerHeight = system.HeaderCache.Last?.Index ?? currentHeight;
-            uint? headerStall = PendingHeaderStall(currentHeight);
             // When the number of AvailableTasks is no more than 0,
             // no pending tasks of InventoryType.Block, it should process pending the tasks of headers
             // If not HeaderTask pending to be processed it should ask for more Blocks
             // A header that waits for the state of its parent can not be verified yet, so headers are
-            // not requested and the blocks are fetched to catch up with it instead.
-            if (headerStall is null &&
+            // not requested and the blocks are fetched instead. They are fetched in the ordinary
+            // window, past the waiting header too: they are kept until their parent is persisted.
+            if (_headerStall is null &&
                 session.TaskCount < TaskSession.MaxTasks &&
                 !session.InvTasks.ContainsKey(HeaderTaskHash) &&
                 (!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) &&
@@ -532,15 +552,12 @@ namespace Neo.Network.P2P
                     startHeight - currentHeight >= InvPayload.MaxHashesCount ||
                     globalIndexTasks.ContainsKey(startHeight) ||
                     session.ReceivedBlockHashes.ContainsKey(startHeight)) return;
-                // Nothing before the waiting header is left to fetch: the blocks in flight have to land first.
-                if (headerStall is uint waiting && startHeight > waiting) return;
 
                 uint endHeight = startHeight;
                 while (endHeight < uint.MaxValue)
                 {
                     var next = endHeight + 1;
-                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount
-                        || (headerStall is uint stalled && next > stalled))
+                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
                         break;
                     endHeight = next;
                 }
