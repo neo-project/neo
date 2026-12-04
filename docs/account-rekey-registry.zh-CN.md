@@ -161,6 +161,11 @@ kind=0 的账户不改这一条：交易通过验证合约的见证后，`CheckW
 2. **协议守卫。** `resetAccount`（以及任何「受治理的换托管」动作，若被采纳）把托管指向一个 `getRekey` 返回
    kind=1 的地址时必须拒绝（待生效与已生效都算），报 `SA_OPERATION_MALFORMED`。登记表本身不读智能账户的状态，
    所以守卫在智能账户侧，用本节已有的只读方法 `getRekey` 即可，不需要新方法。
+   **实现状态：这条守卫尚未落地。** 换钥登记表的参考实现（`ContractManagement.Rekey.cs`）只覆盖登记表自己；
+   `SmartAccount.Modules.cs` 的 `ResetAccount` 目前只做 `RequireAuthorityAddress(engine, newCustody)`，
+   没有读 `getRekey`，所以今天把托管换成一个 kind=1 的地址不会被拒绝。落地时在 `ResetAccount` 里
+   `newCustody != UInt160.Zero` 分支之后加一次 `ContractManagement.GetRekeyRecord(engine.SnapshotCache, newCustody)`
+   判定（待生效与已生效都算），并补一个覆盖「托管指向 kind=1 地址被拒」的测试。
 3. **钱包提示。** 用户对「正在用作托管的地址」发起 `registerRekey` 时，钱包必须提示上述后果；纯单托管的账户
    只有这一条管理入口。智能账户应提供只读视图（托管地址、该地址是否有换钥记录及其种类），供钱包与浏览器展示。
 
