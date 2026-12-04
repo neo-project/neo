@@ -24,12 +24,13 @@ namespace Neo.Wallets.NEP6
         public static NEP6Contract? FromJson(JObject? json)
         {
             if (json == null) return null;
+            var parameters = (JArray)NEP6Wallet.GetRequiredField(json, "parameters", nameof(NEP6Contract));
             return new NEP6Contract
             {
-                Script = Convert.FromBase64String(json["script"]!.AsString()),
-                ParameterList = ((JArray)json["parameters"]!).Select(p => p!["type"]!.GetEnum<ContractParameterType>()).ToArray(),
-                ParameterNames = ((JArray)json["parameters"]!).Select(p => p!["name"]!.AsString()).ToArray(),
-                Deployed = json["deployed"]!.AsBoolean()
+                Script = Convert.FromBase64String(NEP6Wallet.GetRequiredField(json, "script", nameof(NEP6Contract)).AsString()),
+                ParameterList = parameters.Select(p => NEP6Wallet.GetRequiredField((JObject)p!, "type", "NEP6Contract parameter").GetEnum<ContractParameterType>()).ToArray(),
+                ParameterNames = parameters.Select(p => NEP6Wallet.GetRequiredField((JObject)p!, "name", "NEP6Contract parameter").AsString()).ToArray(),
+                Deployed = NEP6Wallet.GetRequiredField(json, "deployed", nameof(NEP6Contract)).AsBoolean()
             };
         }
 

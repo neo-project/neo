@@ -58,7 +58,10 @@ namespace Neo.Wallets.NEP6
         /// <returns>The converted parameters.</returns>
         public static ScryptParameters FromJson(JObject json)
         {
-            return new ScryptParameters((int)json["n"]!.AsNumber(), (int)json["r"]!.AsNumber(), (int)json["p"]!.AsNumber());
+            return new ScryptParameters(
+                (int)NEP6Wallet.GetRequiredField(json, "n", nameof(ScryptParameters)).AsNumber(),
+                (int)NEP6Wallet.GetRequiredField(json, "r", nameof(ScryptParameters)).AsNumber(),
+                (int)NEP6Wallet.GetRequiredField(json, "p", nameof(ScryptParameters)).AsNumber());
         }
 
         /// <summary>
