@@ -354,6 +354,25 @@ namespace Neo.UnitTests
         }
 
         [TestMethod]
+        public void StandbyValidators_FollowTheRecordTheyBelongTo()
+        {
+            // Read the property before deriving: a derived record must never inherit a list that
+            // was computed for the committee it just replaced.
+            ECPoint[] original = [.. TestProtocolSettings.Default.StandbyValidators];
+            ECPoint[] other = Enumerable.Range(41, 7).Select(i => new KeyPair(System.Security.Cryptography.SHA256.HashData([(byte)i])).PublicKey).ToArray();
+
+            ProtocolSettings derived = TestProtocolSettings.Default with { StandbyCommittee = other };
+
+            Assert.IsTrue(original.SequenceEqual(TestProtocolSettings.Default.StandbyValidators));
+            Assert.IsTrue(other.SequenceEqual(derived.StandbyValidators));
+            Assert.IsTrue(original.SequenceEqual(TestProtocolSettings.Default.StandbyValidators));
+
+            ProtocolSettings fewer = derived with { ValidatorsCount = 4 };
+            Assert.AreEqual(4, fewer.StandbyValidators.Count);
+            Assert.IsTrue(other.Take(4).SequenceEqual(fewer.StandbyValidators));
+        }
+
+        [TestMethod]
         public void TestLoad()
         {
             var loadedSetting = ProtocolSettings.Load("test.config.json");

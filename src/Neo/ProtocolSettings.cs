@@ -118,7 +118,12 @@ namespace Neo
         /// <summary>
         /// The public keys of the standby validators.
         /// </summary>
-        public IReadOnlyList<ECPoint> StandbyValidators => field ??= StandbyCommittee.Take(ValidatorsCount).ToArray();
+        /// <remarks>
+        /// Deliberately not cached: a <see langword="with"/> expression copies the backing field of a cached
+        /// property, so a copy with another <see cref="StandbyCommittee"/> would keep reporting the previous
+        /// validators.
+        /// </remarks>
+        public IReadOnlyList<ECPoint> StandbyValidators => StandbyCommittee.Take(ValidatorsCount).ToArray();
 
         /// <summary>
         /// The default protocol settings for NEO MainNet.
