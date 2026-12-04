@@ -9,7 +9,6 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo;
 using Neo.Cryptography;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
@@ -402,35 +401,44 @@ namespace Neo.SmartContract
                 {
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
 
-                    // Block witness: after HF_Iara, if no verification script is present, synthesize the
-                    // multi-signature verification script from the current consensus validators obtained
-                    // from the NEO native contract. This allows blocks to be validated without a witness
-                    // verification script, while remaining backward compatible before HF_Iara activates.
+                    // Block/header witnesses: after HF_Iara an empty verification script is allowed, and the
+                    // multi-signature verification script is synthesized from the validators that the NEO
+                    // native contract caches for the next block. Both that cached committee and the Policy
+                    // hardfork record are read from `snapshot`, so the synthesis is only sound when the
+                    // snapshot sits exactly at the parent block: at any other height (header-first sync, or a
+                    // block that is ahead of the block tip) the witness must still carry its verification
+                    // script. Before HF_Iara nothing changes.
+                    bool synthesized = false;
                     Header? header = verifiable as Header ?? (verifiable as Block)?.Header;
-                    if (header is not null && PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
+                    if (header is not null)
                     {
-                        ECPoint[] validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
-                        if (validators.Length == 0) return false;
-                        int m = validators.Length - (validators.Length - 1) / 3;
-                        byte[] script = Contract.CreateMultiSigRedeemScript(m, validators);
-                        UInt160 scriptHash = script.ToScriptHash();
-                        if (hash != scriptHash) return false;
-                        Script verificationScript;
                         try
                         {
-                            verificationScript = new Script(script, true);
+                            if (NativeContract.Ledger.CurrentIndex(snapshot) + 1 == header.Index
+                                && PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
+                            {
+                                ECPoint[] validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
+                                if (validators.Length == 0) return false;
+                                // Same construction as Contract.GetBFTAddress; the two are pinned together by a unit test.
+                                byte[] script = Contract.CreateMultiSigRedeemScript(validators.Length - (validators.Length - 1) / 3, validators);
+                                if (hash != script.ToScriptHash()) return false;
+                                engine.LoadScript(new Script(script, true), initialPosition: 0, configureState: p =>
+                                {
+                                    p.CallFlags = CallFlags.ReadOnly;
+                                    p.ScriptHash = hash;
+                                });
+                                synthesized = true;
+                            }
                         }
                         catch (Exception)
                         {
+                            // This path is reachable from unauthenticated P2P input: a missing committee cache
+                            // or an unusable validator set must fail the verification, not escape as an exception.
                             return false;
                         }
-                        engine.LoadScript(verificationScript, initialPosition: 0, configureState: p =>
-                        {
-                            p.CallFlags = CallFlags.ReadOnly;
-                            p.ScriptHash = hash;
-                        });
                     }
-                    else
+
+                    if (!synthesized)
                     {
                         ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
                         if (cs is null) return false;

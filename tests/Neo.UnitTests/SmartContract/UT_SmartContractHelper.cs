@@ -12,9 +12,11 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
+using Neo.VM;
 using Neo.Wallets;
 using System;
 using System.Linq;
@@ -229,84 +231,150 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(Helper.VerifyWitnesses(tx, TestProtocolSettings.Default, snapshotCache3, 1000));
         }
 
+        // A single-validator chain whose only committee member is a key we control, so that the
+        // committee cache written at genesis is exactly the key we can sign with.
+        private static ProtocolSettings SingleValidatorSettings(KeyPair key)
+            => TestProtocolSettings.SoleNode with { StandbyCommittee = [key.PublicKey] };
+
+        private static KeyPair CreateKey()
+            => new(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+
+        // Mirrors PolicyContract.CreateHardforkKey: Prefix_Hardfork (25) + the raw hardfork name.
+        private static void ActivateIara(DataCache snapshot, uint height)
+            => snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()),
+                new StorageItem((BigInteger)height));
+
+        private static Header CreateHeader(Header prev, uint index)
+            => new()
+            {
+                PrevHash = prev.Hash,
+                MerkleRoot = UInt256.Zero,
+                Timestamp = prev.Timestamp + 1,
+                Index = index,
+                NextConsensus = prev.NextConsensus,
+                Witness = Witness.Empty,
+            };
+
+        private static Witness CreateWitnessWithoutVerificationScript(Header header, KeyPair key, uint network)
+        {
+            using ScriptBuilder sb = new();
+            sb.EmitPush(header.Sign(key, network));
+            return new Witness
+            {
+                InvocationScript = sb.ToArray(),
+                VerificationScript = ReadOnlyMemory<byte>.Empty,
+            };
+        }
+
         [TestMethod]
         public void VerifyWitnesses_BlockWithoutVerificationScript_AfterIara()
         {
-            // Prepare snapshot with genesis-like prev block so GetScriptHashesForVerifying works.
-            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            var prevHash = UInt256.Parse("0xa400ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff01");
-            // Standby validators (7 of them) -> BFT multisig address.
-            var validators = TestProtocolSettings.Default.StandbyCommittee.Take(TestProtocolSettings.Default.ValidatorsCount).ToArray();
-            var bftAddress = Contract.GetBFTAddress(validators);
-            TestUtils.BlocksAdd(snapshot, prevHash, new TrimmedBlock
-            {
-                Header = new Header
-                {
-                    Timestamp = 1,
-                    PrevHash = UInt256.Zero,
-                    MerkleRoot = UInt256.Zero,
-                    NextConsensus = bftAddress,
-                    Witness = Witness.Empty
-                },
-                Hashes = [UInt256.Zero],
-            });
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
 
-            // Build a header whose prev is the genesis-like block; NextConsensus is the BFT address.
-            var header = new Header
+            var header = CreateHeader(system.GenesisBlock.Header, 1);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            // The multi-signature script is synthesized from the cached committee, so the block verifies.
+            Assert.IsTrue(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_AfterIara_StillRequiresSignatures()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
+
+            var header = CreateHeader(system.GenesisBlock.Header, 1);
+            header.Witness = new Witness
             {
-                PrevHash = prevHash,
+                InvocationScript = ReadOnlyMemory<byte>.Empty,
+                VerificationScript = ReadOnlyMemory<byte>.Empty,
+            };
+
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_BeforeIara()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            // No Policy activation record: the behavior must be the pre-Iara one.
+
+            var header = CreateHeader(system.GenesisBlock.Header, 1);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_SnapshotNotAtParentHeight()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
+
+            // The snapshot is at index 0 while the header claims index 2: the cached committee and the
+            // Policy record belong to another height, so the script must not be synthesized.
+            var header = CreateHeader(system.GenesisBlock.Header, 2);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_NextConsensusMismatch()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+            ActivateIara(snapshot, 1);
+
+            // A parent block that declares a NextConsensus other than the BFT address of the cached
+            // validators: the synthesized script does not match, so the witness is rejected.
+            var prev = new Header
+            {
+                PrevHash = system.GenesisBlock.Hash,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = bftAddress,
-                Timestamp = 2,
+                Timestamp = system.GenesisBlock.Timestamp + 1,
                 Index = 1,
-                Witness = new Witness
-                {
-                    InvocationScript = ReadOnlyMemory<byte>.Empty,
-                    VerificationScript = ReadOnlyMemory<byte>.Empty
-                }
-            };
-
-            // Before HF_Iara: empty verification script on a block must fail (backward compatibility).
-            var settingsBeforeIara = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks
-                    .Remove(Hardfork.HF_Iara)
-                    .Remove(Hardfork.HF_Jackalope)
-            };
-            Assert.IsFalse(Helper.VerifyWitnesses(header, settingsBeforeIara, snapshot, 3_00000000L, capGas: false));
-
-            // After HF_Iara: enable via Policy storage. Write the Iara activation height (1) into
-            // Policy storage so IsHardforkEnabled(HF_Iara, index=1) returns true.
-            var settingsAfterIara = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks
-                    .Remove(Hardfork.HF_Iara)
-                    .Remove(Hardfork.HF_Jackalope)
-            };
-            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
-            snapshot.Add(iaraKey, new StorageItem(BigInteger.One));
-
-            // Empty invocation -> no signatures -> verification must still fail.
-            Assert.IsFalse(Helper.VerifyWitnesses(header, settingsAfterIara, snapshot, 3_00000000L, capGas: false));
-
-            // Build a valid invocation: push signatures for the 5-of-7 BFT multisig (m = 7 - (7-1)/3 = 5).
-            // We don't have the private keys, so we instead verify that the synthesized script hash
-            // matches bftAddress by using a wrong hash and expecting false, and that the empty-script
-            // path is taken (no ContractManagement lookup).
-            var wrongHashHeader = new Header
-            {
-                PrevHash = prevHash,
-                MerkleRoot = UInt256.Zero,
                 NextConsensus = UInt160.Zero,
-                Timestamp = 2,
-                Index = 1,
-                Witness = new Witness
-                {
-                    InvocationScript = ReadOnlyMemory<byte>.Empty,
-                    VerificationScript = ReadOnlyMemory<byte>.Empty
-                }
+                Witness = Witness.Empty,
             };
-            Assert.IsFalse(Helper.VerifyWitnesses(wrongHashHeader, settingsAfterIara, snapshot, 3_00000000L, capGas: false));
+            TestUtils.BlocksAdd(snapshot, prev.Hash, new TrimmedBlock { Header = prev, Hashes = [UInt256.Zero] });
+
+            var header = CreateHeader(prev, 2);
+            header.Witness = CreateWitnessWithoutVerificationScript(header, key, settings.Network);
+
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settings, snapshot, 3_00000000L, capGas: false));
+        }
+
+        [TestMethod]
+        public void SynthesizedBlockScript_MatchesGetBFTAddress()
+        {
+            var key = CreateKey();
+            var settings = SingleValidatorSettings(key);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var snapshot = system.GetSnapshotCache();
+
+            // Pins the construction used by Helper.VerifyWitness to Contract.GetBFTAddress.
+            var validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
+            var script = Contract.CreateMultiSigRedeemScript(validators.Length - (validators.Length - 1) / 3, validators);
+
+            Assert.AreEqual(Contract.GetBFTAddress(validators), script.ToScriptHash());
+            Assert.AreEqual(system.GenesisBlock.NextConsensus, script.ToScriptHash());
         }
     }
 }
