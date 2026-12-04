@@ -45,6 +45,35 @@ namespace Neo.UnitTests.Wallets.NEP6
         }
 
         [TestMethod]
+        [DataRow("script")]
+        [DataRow("parameters")]
+        [DataRow("deployed")]
+        public void TestFromJson_MissingRequiredField(string field)
+        {
+            string json = "{\"script\":\"IQPviR30wLfu+5N9IeoPuIzejg2Cp/8RhytecEeWna+062h0dHaq\"," +
+                "\"parameters\":[{\"name\":\"signature\",\"type\":\"Signature\"}],\"deployed\":false}";
+            JObject @object = (JObject)JToken.Parse(json);
+            @object.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => NEP6Contract.FromJson(@object));
+            Assert.Contains($"'{field}'", ex.Message);
+        }
+
+        [TestMethod]
+        [DataRow("name")]
+        [DataRow("type")]
+        public void TestFromJson_MissingParameterField(string field)
+        {
+            string json = "{\"script\":\"IQPviR30wLfu+5N9IeoPuIzejg2Cp/8RhytecEeWna+062h0dHaq\"," +
+                "\"parameters\":[{\"name\":\"signature\",\"type\":\"Signature\"}],\"deployed\":false}";
+            JObject @object = (JObject)JToken.Parse(json);
+            ((JObject)((JArray)@object["parameters"])[0]).Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => NEP6Contract.FromJson(@object));
+            Assert.Contains($"'{field}'", ex.Message);
+        }
+
+        [TestMethod]
         public void TestToJson()
         {
             NEP6Contract nep6Contract = new()

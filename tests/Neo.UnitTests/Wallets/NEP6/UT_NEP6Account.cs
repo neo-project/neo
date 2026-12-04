@@ -15,6 +15,7 @@ using Neo.Json;
 using Neo.SmartContract;
 using Neo.Wallets;
 using Neo.Wallets.NEP6;
+using System;
 
 namespace Neo.UnitTests.Wallets.NEP6
 {
@@ -109,6 +110,26 @@ namespace Neo.UnitTests.Wallets.NEP6
             account = NEP6Account.FromJson(json, _wallet);
             Assert.AreEqual("label", account.Label);
             Assert.IsTrue(account.HasKey);
+        }
+
+        [TestMethod]
+        [DataRow("address")]
+        [DataRow("isDefault")]
+        [DataRow("lock")]
+        public void TestFromJson_MissingRequiredField(string field)
+        {
+            JObject json = new();
+            json["address"] = "NdtB8RXRmJ7Nhw1FPTm7E6HoDZGnDw37nf";
+            json["key"] = null;
+            json["label"] = null;
+            json["isDefault"] = true;
+            json["lock"] = false;
+            json["contract"] = null;
+            json["extra"] = null;
+            json.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => NEP6Account.FromJson(json, _wallet));
+            Assert.Contains($"'{field}'", ex.Message);
         }
 
         [TestMethod]
