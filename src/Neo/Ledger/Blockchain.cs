@@ -95,6 +95,9 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
+        // Distinct blocks at one height can not all be honest; only a few are kept while waiting for the
+        // state that decides between them, so a peer can not pile up arbitrary many of them.
+        private const int MaxBlocksAwaitingState = 4;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
@@ -232,16 +235,21 @@ namespace Neo.Ledger
             }
             if (block.Index == headerHeight + 1)
             {
-                // A future empty-script block may be perfectly valid, but its historical validator record
-                // or Policy activation record is not available until the intervening blocks are persisted.
-                // Defer it instead of rejecting the block (and its sender); persistence replays it in order.
-                if (block.Index > currentHeight + 1 && block.Witness.VerificationScript.Length == 0)
+                if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
                 {
+                    if (!block.Header.RequiresParentState(snapshot) || block.Index - 1 <= currentHeight)
+                        return VerifyResult.Invalid;
+
+                    // The header omits its verification script, so its witness is verified against the state of the
+                    // parent block. The parent is only a cached header here, so that state is not available yet and
+                    // this failure proves nothing. Keep the block and take it up again once the parent is persisted;
+                    // reporting it as invalid would disconnect the honest peers that relayed it. Honest peers all
+                    // relay the same block, so only a handful of copies is worth keeping.
+                    if (_blockCacheUnverified.TryGetValue(block.Index, out var parked) && parked.Blocks.Count >= MaxBlocksAwaitingState)
+                        return VerifyResult.UnableToVerify;
                     AddUnverifiedBlockToCache(block);
                     return VerifyResult.UnableToVerify;
                 }
-                if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    return VerifyResult.Invalid;
             }
             else
             {
@@ -302,13 +310,22 @@ namespace Neo.Ledger
             if (!_system.HeaderCache.Full)
             {
                 var snapshot = _system.StoreView;
-                var headerHeight = _system.HeaderCache.Last?.Index ?? NativeContract.Ledger.CurrentIndex(snapshot);
+                var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+                var headerHeight = _system.HeaderCache.Last?.Index ?? currentHeight;
                 foreach (var header in headers)
                 {
                     if (!header.TryGetHash(out _)) continue;
                     if (header.Index > headerHeight + 1) break;
                     if (header.Index < headerHeight + 1) continue;
-                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache)) break;
+                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache))
+                    {
+                        // The header omits its verification script and its parent is only a cached header, so the
+                        // validator set it must be checked against is not in the state yet. This is a lack of
+                        // information, not a verdict: header sync pauses here and the blocks catch up first.
+                        if (header.RequiresParentState(snapshot) && header.Index - 1 > currentHeight)
+                            _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index));
+                        break;
+                    }
                     if (!_system.HeaderCache.Add(header)) break;
                     ++headerHeight;
                 }

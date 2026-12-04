@@ -225,6 +225,24 @@ namespace Neo.Network.P2P.Payloads
             return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
         }
 
+        /// <summary>
+        /// Determines whether the witness of this header can only be verified against the state of its
+        /// parent block. That is the case when the witness omits its verification script and the rule of
+        /// <see cref="Hardfork.HF_Iara"/> may apply at the height of this header: the script is then
+        /// derived from the validator set held by the NEO native contract.
+        /// </summary>
+        /// <param name="snapshot">A snapshot holding the <see cref="PolicyContract"/> storage to consult.</param>
+        /// <returns><see langword="true"/> if the witness may depend on the state of the parent block; otherwise, <see langword="false"/>.</returns>
+        internal bool RequiresParentState(DataCache snapshot)
+        {
+            if (!Witness.VerificationScript.IsEmpty) return false;
+
+            // HF_Iara is activated on chain, so its height is only known wherever the activation record is. A
+            // snapshot that predates that record cannot tell whether the rule covers this header; only an index
+            // below a known activation height is conclusively outside it.
+            return !NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out uint height) || Index >= height;
+        }
+
         public Header Clone()
         {
             return new Header()
