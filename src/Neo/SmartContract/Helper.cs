@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo;
 using Neo.Cryptography;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
@@ -400,11 +401,43 @@ namespace Neo.SmartContract
                 if (witness.VerificationScript.Length == 0)
                 {
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
-                    ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
-                    if (cs is null) return false;
-                    ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
-                    if (md?.ReturnType != ContractParameterType.Boolean) return false;
-                    engine.LoadContract(cs, md, CallFlags.ReadOnly);
+
+                    // Block witness: after HF_Iara, if no verification script is present, synthesize the
+                    // multi-signature verification script from the current consensus validators obtained
+                    // from the NEO native contract. This allows blocks to be validated without a witness
+                    // verification script, while remaining backward compatible before HF_Iara activates.
+                    Header? header = verifiable as Header ?? (verifiable as Block)?.Header;
+                    if (header is not null && PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
+                    {
+                        ECPoint[] validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
+                        if (validators.Length == 0) return false;
+                        int m = validators.Length - (validators.Length - 1) / 3;
+                        byte[] script = Contract.CreateMultiSigRedeemScript(m, validators);
+                        UInt160 scriptHash = script.ToScriptHash();
+                        if (hash != scriptHash) return false;
+                        Script verificationScript;
+                        try
+                        {
+                            verificationScript = new Script(script, true);
+                        }
+                        catch (Exception)
+                        {
+                            return false;
+                        }
+                        engine.LoadScript(verificationScript, initialPosition: 0, configureState: p =>
+                        {
+                            p.CallFlags = CallFlags.ReadOnly;
+                            p.ScriptHash = hash;
+                        });
+                    }
+                    else
+                    {
+                        ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
+                        if (cs is null) return false;
+                        ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
+                        if (md?.ReturnType != ContractParameterType.Boolean) return false;
+                        engine.LoadContract(cs, md, CallFlags.ReadOnly);
+                    }
                 }
                 else
                 {

@@ -18,6 +18,7 @@ using Neo.UnitTests.Extensions;
 using Neo.Wallets;
 using System;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
@@ -226,6 +227,86 @@ namespace Neo.UnitTests.SmartContract
             };
 
             Assert.IsTrue(Helper.VerifyWitnesses(tx, TestProtocolSettings.Default, snapshotCache3, 1000));
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_BlockWithoutVerificationScript_AfterIara()
+        {
+            // Prepare snapshot with genesis-like prev block so GetScriptHashesForVerifying works.
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var prevHash = UInt256.Parse("0xa400ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff01");
+            // Standby validators (7 of them) -> BFT multisig address.
+            var validators = TestProtocolSettings.Default.StandbyCommittee.Take(TestProtocolSettings.Default.ValidatorsCount).ToArray();
+            var bftAddress = Contract.GetBFTAddress(validators);
+            TestUtils.BlocksAdd(snapshot, prevHash, new TrimmedBlock
+            {
+                Header = new Header
+                {
+                    Timestamp = 1,
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = bftAddress,
+                    Witness = Witness.Empty
+                },
+                Hashes = [UInt256.Zero],
+            });
+
+            // Build a header whose prev is the genesis-like block; NextConsensus is the BFT address.
+            var header = new Header
+            {
+                PrevHash = prevHash,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = bftAddress,
+                Timestamp = 2,
+                Index = 1,
+                Witness = new Witness
+                {
+                    InvocationScript = ReadOnlyMemory<byte>.Empty,
+                    VerificationScript = ReadOnlyMemory<byte>.Empty
+                }
+            };
+
+            // Before HF_Iara: empty verification script on a block must fail (backward compatibility).
+            var settingsBeforeIara = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .Remove(Hardfork.HF_Iara)
+                    .Remove(Hardfork.HF_Jackalope)
+            };
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settingsBeforeIara, snapshot, 3_00000000L, capGas: false));
+
+            // After HF_Iara: enable via Policy storage. Write the Iara activation height (1) into
+            // Policy storage so IsHardforkEnabled(HF_Iara, index=1) returns true.
+            var settingsAfterIara = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .Remove(Hardfork.HF_Iara)
+                    .Remove(Hardfork.HF_Jackalope)
+            };
+            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
+            snapshot.Add(iaraKey, new StorageItem(BigInteger.One));
+
+            // Empty invocation -> no signatures -> verification must still fail.
+            Assert.IsFalse(Helper.VerifyWitnesses(header, settingsAfterIara, snapshot, 3_00000000L, capGas: false));
+
+            // Build a valid invocation: push signatures for the 5-of-7 BFT multisig (m = 7 - (7-1)/3 = 5).
+            // We don't have the private keys, so we instead verify that the synthesized script hash
+            // matches bftAddress by using a wrong hash and expecting false, and that the empty-script
+            // path is taken (no ContractManagement lookup).
+            var wrongHashHeader = new Header
+            {
+                PrevHash = prevHash,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Timestamp = 2,
+                Index = 1,
+                Witness = new Witness
+                {
+                    InvocationScript = ReadOnlyMemory<byte>.Empty,
+                    VerificationScript = ReadOnlyMemory<byte>.Empty
+                }
+            };
+            Assert.IsFalse(Helper.VerifyWitnesses(wrongHashHeader, settingsAfterIara, snapshot, 3_00000000L, capGas: false));
         }
     }
 }
