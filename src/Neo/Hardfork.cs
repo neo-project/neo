@@ -23,6 +23,7 @@ namespace Neo
         HF_Huyao,
         HF_Iara,
         HF_SmartAccountV1,
-        HF_ImplicitBlockWitness
+        HF_ImplicitBlockWitness,
+        HF_AccountRekey
     }
 }

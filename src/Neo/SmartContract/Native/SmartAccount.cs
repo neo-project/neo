@@ -37,7 +37,18 @@ namespace Neo.SmartContract.Native
         internal const string ParameterDigest = "f9692d8cf7d74333b37142525de479f5742b1442aaf8baff64d883c4d16002f1";
 
         /// <summary>Reverse index of registered native proxy addresses.</summary>
-        private const byte ProxyPrefix = 0x11;
+        internal const byte ProxyPrefix = 0x11;
+
+        /// <summary>The account a registered proxy address names, if any.</summary>
+        internal bool TryGetProxyAccount(IReadOnlyStore snapshot, UInt160 address, out UInt160 accountId)
+        {
+            accountId = UInt160.Zero;
+            if (!TryRead(snapshot, Key(ProxyPrefix).Add(address), out ReadOnlyMemory<byte> value)
+                || value.Length != UInt160.Length)
+                return false;
+            accountId = new UInt160(value.Span);
+            return true;
+        }
 
         internal const string AccountImplementationId = "NativeSmartAccount";
 

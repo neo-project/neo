@@ -31,7 +31,7 @@ namespace Neo.SmartContract.Native
     /// <summary>
     /// A native contract used to manage all deployed smart contracts.
     /// </summary>
-    public sealed class ContractManagement : NativeContract
+    public sealed partial class ContractManagement : NativeContract
     {
         private const byte Prefix_MinimumDeploymentFee = 20;
         private const byte Prefix_NextAvailableId = 15;
@@ -41,6 +41,9 @@ namespace Neo.SmartContract.Native
         [ContractEvent(0, name: "Deploy", "Hash", ContractParameterType.Hash160)]
         [ContractEvent(1, name: "Update", "Hash", ContractParameterType.Hash160)]
         [ContractEvent(2, name: "Destroy", "Hash", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_AccountRekey, 3, name: "RekeyRegistered", "Account", ContractParameterType.Hash160,
+            "Kind", ContractParameterType.Integer, "Target", ContractParameterType.Hash160, "EffectiveHeight", ContractParameterType.Integer)]
+        [ContractEvent(Hardfork.HF_AccountRekey, 4, name: "RekeyCancelled", "Account", ContractParameterType.Hash160)]
         internal ContractManagement() : base() { }
 
         private int GetNextAvailableId(DataCache snapshot)

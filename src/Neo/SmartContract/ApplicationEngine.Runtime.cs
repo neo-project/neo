@@ -259,27 +259,44 @@ namespace Neo.SmartContract
             // must never become a witness principal through the legacy fast path.
             if (IsHardforkEnabled(Hardfork.HF_SmartAccountV1) && hash == NativeContract.SmartAccount.Hash)
                 return false;
-            // An active account proxy is authorized only by its exact target
+            // An address rekeyed to a SmartAccount is that account's alias: it is authorized only inside the account's own
+            // dispatched target, exactly like the proxy address itself, and never through a signer scope. It is looked up
+            // only for a signer of this transaction, which is the only case a witness could ever have been granted.
+            UInt160? aliasOf = null;
+            if (ScriptContainer is Transaction aliasTx && IsSigner(aliasTx, hash))
+            {
+                var rekey = ContractManagement.GetEffectiveRekey(
+                    SnapshotCache, ProtocolSettings, hash, ContractManagement.NextBlockIndex(SnapshotCache));
+                if (rekey is { Kind: ContractManagement.RekeyKind.SmartAccountProxy })
+                    aliasOf = SmartAccountProtocol.GetAccountAddress(rekey.Value.Target);
+            }
+            // An active account proxy, or one of its rekeyed aliases, is authorized only by its exact target
             // lease and VM frame, independently of transaction signer scopes.
             if (Trigger == TriggerType.Application && IsHardforkEnabled(Hardfork.HF_SmartAccountV1) &&
                 GetState<SmartAccountInvocationContext>() is { } accountContext &&
-                accountContext.IsAccountProxyActive(hash))
-                return accountContext.IsWitnessAuthorized(this, hash);
+                (accountContext.IsAccountProxyActive(hash) || (aliasOf is not null && accountContext.IsAccountProxyActive(aliasOf))))
+                return accountContext.IsWitnessAuthorized(this, aliasOf ?? hash);
+            static bool IsSigner(Transaction container, UInt160 account)
+            {
+                if (container.Signers is null) return false;
+                foreach (Signer signer in container.Signers)
+                    if (signer.Account.Equals(account)) return true;
+                return false;
+            }
             static bool IsAccountProxySigner(Transaction container, UInt160 account)
             {
-                if (container.Signers is null || container.Witnesses is null) return false;
+                if (container.Witnesses is null) return false;
                 for (int i = 0; i < container.Signers.Length && i < container.Witnesses.Length; i++)
                     if (container.Signers[i].Account.Equals(account))
                         return SmartAccountProtocol.IsProxyVerificationScript(
                             container.Witnesses[i].VerificationScript.Span);
                 return false;
             }
-            // An account proxy is never a witness principal through signer scopes
-            // or the caller-identity shortcut: only its own verified dispatch
-            // authorizes it (spec §3.6). The proxy witness script names it without
-            // a reverse index.
+            // An account proxy, or one of its rekeyed aliases, is never a witness principal through signer scopes
+            // or the caller-identity shortcut: only its own verified execution authorizes it (spec §3.6). The proxy
+            // witness script names it without a reverse index.
             if (IsHardforkEnabled(Hardfork.HF_SmartAccountV1) && ScriptContainer is Transaction witnessTx &&
-                IsAccountProxySigner(witnessTx, hash))
+                (aliasOf is not null || IsAccountProxySigner(witnessTx, hash)))
                 return false;
             if (hash.Equals(CallingScriptHash)) return true;
 

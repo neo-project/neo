@@ -348,9 +348,13 @@ namespace Neo.Network.P2P.Payloads
             var execFeeFactor = NativeContract.Policy.GetExecFeeFactor(settings, snapshot, height);
             for (int i = 0; i < hashes.Length; i++)
             {
-                if (IsSignatureContract(Witnesses[i].VerificationScript.Span) && IsSingleSignatureInvocationScript(Witnesses[i].InvocationScript, out var _))
+                // The signature and multisig shortcuts never reach the witness engine, so a rekeyed account must not take
+                // them: its old script is dead, and the full check is what says so.
+                bool rekeyed = ContractManagement.GetEffectiveRekey(
+                    snapshot, settings, hashes[i], ContractManagement.NextBlockIndex(snapshot)) is not null;
+                if (!rekeyed && IsSignatureContract(Witnesses[i].VerificationScript.Span) && IsSingleSignatureInvocationScript(Witnesses[i].InvocationScript, out var _))
                     netFeeDatoshi -= execFeeFactor * SignatureContractCost();
-                else if (IsMultiSigContract(Witnesses[i].VerificationScript.Span, out int m, out int n) && IsMultiSignatureInvocationScript(m, Witnesses[i].InvocationScript, out var _))
+                else if (!rekeyed && IsMultiSigContract(Witnesses[i].VerificationScript.Span, out int m, out int n) && IsMultiSignatureInvocationScript(m, Witnesses[i].InvocationScript, out var _))
                 {
                     netFeeDatoshi -= execFeeFactor * MultiSignatureContractCost(m, n);
                 }

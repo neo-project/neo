@@ -330,19 +330,55 @@ namespace Neo.SmartContract
             {
                 return false;
             }
+            // An effective account rekey (transactions only) replaces the script the address was derived from: the witness
+            // must then carry no verification script, and the registered target decides. A pending record changes nothing.
+            Native.ContractManagement.RekeyRecord? rekey = verifiable is Transaction
+                ? Native.ContractManagement.GetEffectiveRekey(snapshot, settings, hash, Native.ContractManagement.NextBlockIndex(snapshot))
+                : null;
             using (ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, verifiable, snapshot.CloneCache(), null, settings, datoshi))
             {
+                // The witness of a rekeyed SmartAccount alias is an admission, never a signature: whoever holds it must not be
+                // able to spend the alias's balance on fees.
+                if (rekey is { Kind: Native.ContractManagement.RekeyKind.SmartAccountProxy } && verifiable is Transaction { Sender: var payer }
+                    && payer.Equals(hash))
+                    return false;
                 if (witness.VerificationScript.Length == 0)
                 {
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
-                    ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
-                    if (cs is null) return false;
-                    ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
-                    if (md?.ReturnType != ContractParameterType.Boolean) return false;
-                    engine.LoadContract(cs, md, CallFlags.ReadOnly);
+                    if (rekey is { Kind: Native.ContractManagement.RekeyKind.SmartAccountProxy } proxy)
+                    {
+                        // The account's proxy script, run exactly as the account's own address runs it.
+                        byte[] script = Native.SmartAccountProtocol.CreateVerificationScript(proxy.Target);
+                        engine.LoadScript(new Script(script), configureState: p => p.CallFlags = CallFlags.ReadOnly);
+                    }
+                    else
+                    {
+                        ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, rekey?.Target ?? hash);
+                        if (cs is null) return false;
+                        ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
+                        if (md?.ReturnType != ContractParameterType.Boolean) return false;
+                        if (rekey is not null)
+                        {
+                            // An empty calling frame that names the rekeyed account: the verifier reads it as its calling
+                            // script hash, so one shared contract can serve many accounts without trusting the witness.
+                            // The link is set the way System.Contract.Call sets it; loading alone does not.
+                            ExecutionContext shim = engine.LoadScript(ReadOnlyMemory<byte>.Empty, configureState: p =>
+                            {
+                                p.CallFlags = CallFlags.ReadOnly;
+                                p.ScriptHash = hash;
+                            });
+                            ExecutionContext verifier = engine.LoadContract(cs, md, CallFlags.ReadOnly);
+                            verifier.GetState<ExecutionContextState>().CallingContext = shim;
+                        }
+                        else
+                        {
+                            engine.LoadContract(cs, md, CallFlags.ReadOnly);
+                        }
+                    }
                 }
                 else
                 {
+                    if (rekey is not null) return false;
                     if (NativeContract.IsNative(hash)) return false;
                     if (hash != witness.ScriptHash) return false;
                     Script verificationScript;

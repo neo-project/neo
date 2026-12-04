@@ -279,7 +279,7 @@ namespace Neo
         /// <param name="hardfork">The hardfork to check.</param>
         /// <returns><see langword="true"/> if the hardfork is opt-in; otherwise, <see langword="false"/>.</returns>
         private static bool IsOptInHardfork(Hardfork hardfork) => hardfork is Hardfork.HF_SmartAccountV1
-            or Hardfork.HF_ImplicitBlockWitness;
+            or Hardfork.HF_ImplicitBlockWitness or Hardfork.HF_AccountRekey;
 
         private static void CheckingHardfork(ProtocolSettings settings)
         {
