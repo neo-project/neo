@@ -62,11 +62,11 @@ namespace Neo.UnitTests.Ledger
         /// Schedules HF_Iara from height 1 in the store of <paramref name="system"/>, the way the
         /// committee does on chain.
         /// </summary>
-        private static void ActivateIara(NeoSystem system)
+        private static void ActivateIara(NeoSystem system, uint height = 1)
         {
             using StoreCache snapshot = system.GetSnapshotCache();
             snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()),
-                new StorageItem(BigInteger.One));
+                new StorageItem(height));
             snapshot.Commit();
         }
 
@@ -189,6 +189,31 @@ namespace Neo.UnitTests.Ledger
             Assert.AreEqual(0u, NativeContract.Ledger.CurrentIndex(system.StoreView));
 
             // No peer is disconnected over it.
+            sender.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void Block_ScriptlessWitness_StaleActivationRecord_IsNotCalledInvalid()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            // The store still schedules HF_Iara for block 3. Header 1, only cached so far, is taken to
+            // have rescheduled it to block 2, so the validators produced block 2 without the script.
+            ActivateIara(system, height: 3);
+            TestProbe sender = CreateTestProbe();
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+            Header header1 = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 5, scriptless: false);
+            Header header2 = MakeHeader(2, header1.Hash, header1.Timestamp, s_currentKeys, 5, scriptless: true);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+            Block block2 = new() { Header = header2, Transactions = [] };
+
+            sender.Send(system.Blockchain, block2);
+
+            // The record read from a state older than the parent proves nothing: this honest block is
+            // "not verifiable yet", and no peer is disconnected over it.
+            Blockchain.RelayResult result = sender.ExpectMsg<Blockchain.RelayResult>(Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreSame(block2, result.Inventory);
+            Assert.AreEqual(VerifyResult.UnableToVerify, result.Result);
+            Assert.AreEqual(0u, NativeContract.Ledger.CurrentIndex(system.StoreView));
             sender.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
         }
 

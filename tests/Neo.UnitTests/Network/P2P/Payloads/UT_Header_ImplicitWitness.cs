@@ -543,6 +543,37 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void RequiresParentState_StaleActivationRecord_IsKeptUndecided()
+        {
+            Fixture f = s_fixture.Value;
+            // The committee may reschedule a hardfork that is scheduled but not active yet. The snapshot
+            // here is from before that block and still names a later height, while the parent block moved
+            // the rule forward to cover this header: read from this snapshot, the record is misleading.
+            Header parent = new()
+            {
+                PrevHash = f.Genesis.Hash,
+                MerkleRoot = UInt256.Zero,
+                Timestamp = f.Genesis.Header.Timestamp + 15_000,
+                Index = 1,
+                PrimaryIndex = 0,
+                NextConsensus = UInt160.Zero,
+                Witness = f.Genesis.Header.Witness
+            };
+            Header implicitHeader = MakeHeader(2, parent.Hash, parent.Timestamp, UInt160.Zero,
+                s_currentKeys, f.M, [], f.Settings.Network);
+            DataCache snapshot = ActivatedAt(f, 3);
+
+            // The state of the parent (block 1) is missing, so the record can not place the header
+            // before the rule: it has to wait rather than be called invalid.
+            Assert.IsTrue(implicitHeader.RequiresParentState(snapshot));
+            Assert.IsFalse(implicitHeader.Verify(f.Settings, snapshot));
+
+            // Once the parent is part of the state the same record is conclusive.
+            TestUtils.BlocksAdd(snapshot, parent.Hash, new TrimmedBlock { Header = parent, Hashes = [] });
+            Assert.IsFalse(implicitHeader.RequiresParentState(snapshot));
+        }
+
+        [TestMethod]
         public void Verify_ExplicitWitness_IsUnchangedByActivation()
         {
             Fixture f = s_fixture.Value;

@@ -228,8 +228,10 @@ namespace Neo.Network.P2P.Payloads
         /// <summary>
         /// Determines whether the witness of this header can only be verified against the state of its
         /// parent block. That is the case when the witness omits its verification script and the rule of
-        /// <see cref="Hardfork.HF_Iara"/> may apply at the height of this header: the script is then
-        /// derived from the validator set held by the NEO native contract.
+        /// <see cref="Hardfork.HF_Iara"/> may apply at the height of this header in that state: the
+        /// script is then derived from the validator set held by the NEO native contract. A snapshot
+        /// older than the parent block can not rule the rule out, so the header is reported as
+        /// depending on a state that is still missing.
         /// </summary>
         /// <param name="snapshot">A snapshot holding the <see cref="PolicyContract"/> storage to consult.</param>
         /// <returns><see langword="true"/> if the witness may depend on the state of the parent block; otherwise, <see langword="false"/>.</returns>
@@ -237,9 +239,12 @@ namespace Neo.Network.P2P.Payloads
         {
             if (!Witness.VerificationScript.IsEmpty) return false;
 
-            // HF_Iara is activated on chain, so its height is only known wherever the activation record is. A
-            // snapshot that predates that record cannot tell whether the rule covers this header; only an index
-            // below a known activation height is conclusively outside it.
+            // The rule can only be ruled out by the activation record, and a record is worth something only
+            // in a snapshot that holds the state of the parent block. An older snapshot may predate the
+            // block that scheduled HF_Iara, or the block that rescheduled it: read there, a height above
+            // this header proves nothing. Only the state of the parent decides; until then the header waits.
+            if (Index - 1 > NativeContract.Ledger.CurrentIndex(snapshot)) return true;
+
             return !NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out uint height) || Index >= height;
         }
 
