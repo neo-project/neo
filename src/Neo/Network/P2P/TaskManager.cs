@@ -41,6 +41,14 @@ namespace Neo.Network.P2P
         /// <param name="Payload">The inventories that need to restart.</param>
         public record RestartTasks(InvPayload Payload);
 
+        /// <summary>
+        /// Sent to <see cref="TaskManager"/> when <see cref="Ledger.Blockchain"/> could not verify the
+        /// header at <see cref="Index"/> because its witness is checked against the state of its
+        /// parent block, which is not persisted yet. Header sync pauses there until the blocks catch up.
+        /// </summary>
+        /// <param name="Index">The index of the header that has to wait for the state of its parent.</param>
+        internal record HeaderStall(uint Index);
+
         private record Timer;
 
         private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(30);
@@ -60,6 +68,11 @@ namespace Neo.Network.P2P
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
+        /// <summary>
+        /// The lowest header index that could not be verified for lacking the state of its parent,
+        /// or <see langword="null"/> when header sync is not waiting for the blocks to catch up.
+        /// </summary>
+        private uint? _headerStall;
 
         private bool HasHeaderTask => globalInvTasks.ContainsKey(HeaderTaskHash);
 
@@ -74,6 +87,12 @@ namespace Neo.Network.P2P
             _knownHashes = new HashSetCache<UInt256>(Math.Max(100, system.MemPool.Capacity));
             Context.System.EventStream.Subscribe(Self, typeof(Blockchain.PersistCompleted));
             Context.System.EventStream.Subscribe(Self, typeof(Blockchain.RelayResult));
+        }
+
+        private void OnHeaderStall(HeaderStall stall)
+        {
+            // Keep the lowest index: no header can be accepted before that one is verified.
+            _headerStall = _headerStall is uint existing ? Math.Min(existing, stall.Index) : stall.Index;
         }
 
         private void OnHeaders(Header[] _)
@@ -138,6 +157,7 @@ namespace Neo.Network.P2P
         private void OnPersistCompleted(Block block)
         {
             lastSeenPersistedIndex = block.Index;
+            if (_headerStall is uint stalled && HeaderStallIsResolved(stalled, block.Index)) _headerStall = null;
 
             foreach (var (actor, session) in sessions)
             {
@@ -184,6 +204,9 @@ namespace Neo.Network.P2P
                     if (rr.Inventory is Block invalidBlock && rr.Result == VerifyResult.Invalid)
                         OnInvalidBlock(invalidBlock);
                     break;
+                case HeaderStall stall:
+                    OnHeaderStall(stall);
+                    break;
                 case Timer _:
                     OnTimer();
                     break;
@@ -191,6 +214,32 @@ namespace Neo.Network.P2P
                     OnTerminated(terminated.ActorRef);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Determines whether the block that a stalled header depends on is persisted: the header at
+        /// <paramref name="stalled"/> can be verified once its parent, the block before it, is.
+        /// </summary>
+        /// <param name="stalled">The index of the stalled header.</param>
+        /// <param name="persistedIndex">The index of the last persisted block.</param>
+        /// <returns><see langword="true"/> if the parent of the stalled header is persisted; otherwise, <see langword="false"/>.</returns>
+        private static bool HeaderStallIsResolved(uint stalled, uint persistedIndex) => persistedIndex + 1 >= stalled;
+
+        /// <summary>
+        /// Gets the index of the header that header sync is still waiting for, clearing the stall
+        /// once the block it depends on has been persisted.
+        /// </summary>
+        /// <param name="persistedIndex">The index of the last persisted block.</param>
+        /// <returns>The stalled header index, or <see langword="null"/> when headers can be requested.</returns>
+        private uint? PendingHeaderStall(uint persistedIndex)
+        {
+            if (_headerStall is not uint stalled) return null;
+            if (HeaderStallIsResolved(stalled, persistedIndex))
+            {
+                _headerStall = null;
+                return null;
+            }
+            return stalled;
         }
 
         private void OnRegister(VersionPayload version)
@@ -412,10 +461,13 @@ namespace Neo.Network.P2P
 
             uint currentHeight = Math.Max(NativeContract.Ledger.CurrentIndex(snapshot), lastSeenPersistedIndex);
             uint headerHeight = system.HeaderCache.Last?.Index ?? currentHeight;
+            uint? headerStall = PendingHeaderStall(currentHeight);
             // When the number of AvailableTasks is no more than 0,
             // no pending tasks of InventoryType.Block, it should process pending the tasks of headers
             // If not HeaderTask pending to be processed it should ask for more Blocks
-            if ((!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) && headerHeight < session.LastBlockIndex && !system.HeaderCache.Full)
+            // A header that waits for the state of its parent can not be verified yet, so headers are
+            // not requested and the blocks are fetched to catch up with it instead.
+            if (headerStall is null && (!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) && headerHeight < session.LastBlockIndex && !system.HeaderCache.Full)
             {
                 session.InvTasks[HeaderTaskHash] = DateTime.UtcNow;
                 IncrementGlobalTask(HeaderTaskHash);
@@ -439,7 +491,8 @@ namespace Neo.Network.P2P
                 while (endHeight < uint.MaxValue)
                 {
                     var next = endHeight + 1;
-                    if (globalIndexTasks.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
+                    if (globalIndexTasks.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount
+                        || (headerStall is uint stalled && next > stalled))
                         break;
                     endHeight = next;
                 }

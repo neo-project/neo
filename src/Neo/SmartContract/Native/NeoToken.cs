@@ -649,6 +649,19 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Builds the canonical verification script of the validators that produce the next block,
+        /// read from the consensus state instead of being carried by the block witness.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="validatorsCount">The number of validators in the system.</param>
+        /// <returns>The m-of-n verification script of the current validator set.</returns>
+        public byte[] GetNextBlockVerificationScript(IReadOnlyStore snapshot, int validatorsCount)
+        {
+            ECPoint[] validators = GetNextBlockValidators(snapshot, validatorsCount);
+            return Contract.CreateMultiSigRedeemScript(validators.Length - (validators.Length - 1) / 3, validators);
+        }
+
+        /// <summary>
         /// Gets the validators of the next block.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>

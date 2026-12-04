@@ -96,9 +96,11 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
+        private const int MaxBlocksAwaitingState = 4;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
+        private readonly SortedSet<uint> _blocksAwaitingState = [];
         private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
         static Blockchain()
@@ -234,7 +236,22 @@ namespace Neo.Ledger
             if (block.Index == headerHeight + 1)
             {
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    return VerifyResult.Invalid;
+                {
+                    if (!block.Header.RequiresParentState(_system.Settings) || block.Index - 1 <= currentHeight)
+                        return VerifyResult.Invalid;
+
+                    // The header omits its verification script, so its witness is verified against
+                    // the state of the parent block. The parent is only a cached header here, so
+                    // that state is not available yet and this failure proves nothing. Keep the
+                    // block and retry it once the parent is persisted; reporting it as invalid would
+                    // disconnect the honest peers that relayed it. Honest peers all relay the same
+                    // block, so only a handful of copies is worth keeping.
+                    if (_blockCacheUnverified.TryGetValue(block.Index, out var parked) && parked.Blocks.Count >= MaxBlocksAwaitingState)
+                        return VerifyResult.UnableToVerify;
+                    AddUnverifiedBlockToCache(block);
+                    _blocksAwaitingState.Add(block.Index);
+                    return VerifyResult.UnableToVerify;
+                }
             }
             else
             {
@@ -273,6 +290,7 @@ namespace Neo.Ledger
                     if (blockToPersist.Index + 99 >= headerHeight)
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
+                RetryBlocksAwaitingState(blocksToPersistList[^1].Index);
                 if (_blockCacheUnverified.TryGetValue(currentHeight + 1, out var unverifiedBlocks))
                 {
                     foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
@@ -295,18 +313,45 @@ namespace Neo.Ledger
             if (!_system.HeaderCache.Full)
             {
                 var snapshot = _system.StoreView;
-                var headerHeight = _system.HeaderCache.Last?.Index ?? NativeContract.Ledger.CurrentIndex(snapshot);
+                var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+                var headerHeight = _system.HeaderCache.Last?.Index ?? currentHeight;
                 foreach (var header in headers)
                 {
                     if (!header.TryGetHash(out _)) continue;
                     if (header.Index > headerHeight + 1) break;
                     if (header.Index < headerHeight + 1) continue;
-                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache)) break;
+                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache))
+                    {
+                        // The header omits its verification script and its parent is only a cached
+                        // header, so the validator set it must be checked against is not in the
+                        // state yet. This is a lack of information, not a verdict: header sync
+                        // pauses here and the blocks catch up first.
+                        if (header.RequiresParentState(_system.Settings) && header.Index - 1 > currentHeight)
+                            _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index));
+                        break;
+                    }
                     if (!_system.HeaderCache.Add(header)) break;
                     ++headerHeight;
                 }
             }
             _system.TaskManager.Tell(headers, Sender);
+        }
+
+        /// <summary>
+        /// Re-submits the blocks that were set aside because the state of their parent block was
+        /// not persisted yet, as far as that parent is persisted now.
+        /// </summary>
+        /// <param name="persistedIndex">The index of the last block that was persisted.</param>
+        private void RetryBlocksAwaitingState(uint persistedIndex)
+        {
+            // A block at index i awaits the state of its parent, the block at i - 1.
+            foreach (uint awaiting in _blocksAwaitingState.Where(i => i - 1 <= persistedIndex).ToArray())
+            {
+                _blocksAwaitingState.Remove(awaiting);
+                if (!_blockCacheUnverified.Remove(awaiting, out var list)) continue;
+                foreach (Block block in list.Blocks)
+                    Self.Tell(block, ActorRefs.NoSender);
+            }
         }
 
         private VerifyResult OnNewExtensiblePayload(ExtensiblePayload payload)

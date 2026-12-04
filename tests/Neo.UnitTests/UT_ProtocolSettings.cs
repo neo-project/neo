@@ -129,6 +129,92 @@ namespace Neo.UnitTests
             File.Delete(file);
         }
 
+        [TestMethod]
+        public void StandbyValidators_FollowTheRecordTheyBelongTo()
+        {
+            // Read the property before deriving: a derived record must never inherit a list that
+            // was computed for the committee it just replaced.
+            ECPoint[] original = [.. TestProtocolSettings.Default.StandbyValidators];
+            ECPoint[] other = Enumerable.Range(41, 7).Select(i => new KeyPair(System.Security.Cryptography.SHA256.HashData([(byte)i])).PublicKey).ToArray();
+
+            ProtocolSettings derived = TestProtocolSettings.Default with { StandbyCommittee = other };
+
+            Assert.IsTrue(original.SequenceEqual(TestProtocolSettings.Default.StandbyValidators));
+            Assert.IsTrue(other.SequenceEqual(derived.StandbyValidators));
+            Assert.IsTrue(original.SequenceEqual(TestProtocolSettings.Default.StandbyValidators));
+
+            ProtocolSettings fewer = derived with { ValidatorsCount = 4 };
+            Assert.AreEqual(4, fewer.StandbyValidators.Count);
+            Assert.IsTrue(other.Take(4).SequenceEqual(fewer.StandbyValidators));
+        }
+
+        [TestMethod]
+        public void HardForkTestImplicitBlockWitness_IsOptIn()
+        {
+            // A configuration written before the hardfork existed must not activate it ...
+            foreach (string hf in new[] { "", "\"HF_Aspidochelone\": 0", "\"HF_Iara\": 4120000" })
+            {
+                ProtocolSettings settings = LoadHardForkSettings(CreateHFSettings(hf));
+
+                Assert.IsFalse(settings.Hardforks.ContainsKey(Hardfork.HF_ImplicitBlockWitness), hf);
+                Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_ImplicitBlockWitness, uint.MaxValue), hf);
+            }
+
+            // ... and one that does configure it activates it at exactly that height.
+            ProtocolSettings configured = LoadHardForkSettings(CreateHFSettings("\"HF_ImplicitBlockWitness\": 5000000"));
+            Assert.AreEqual(5_000_000u, configured.Hardforks[Hardfork.HF_ImplicitBlockWitness]);
+            Assert.IsFalse(configured.IsHardforkEnabled(Hardfork.HF_ImplicitBlockWitness, 4_999_999));
+            Assert.IsTrue(configured.IsHardforkEnabled(Hardfork.HF_ImplicitBlockWitness, 5_000_000));
+        }
+
+        [TestMethod]
+        public void HardForkTestImplicitBlockWitness_DoesNotDependOnSmartAccount()
+        {
+            // The two opt-in hardforks are independent: either may be configured without the other.
+            ProtocolSettings implicitOnly = LoadHardForkSettings(CreateHFSettings("\"HF_ImplicitBlockWitness\": 5000000"));
+            Assert.IsTrue(implicitOnly.Hardforks.ContainsKey(Hardfork.HF_ImplicitBlockWitness));
+            Assert.IsFalse(implicitOnly.Hardforks.ContainsKey(Hardfork.HF_SmartAccountV1));
+
+            ProtocolSettings smartAccountOnly = LoadHardForkSettings(CreateHFSettings("\"HF_SmartAccountV1\": 100"));
+            Assert.IsTrue(smartAccountOnly.Hardforks.ContainsKey(Hardfork.HF_SmartAccountV1));
+            Assert.IsFalse(smartAccountOnly.Hardforks.ContainsKey(Hardfork.HF_ImplicitBlockWitness));
+
+            ProtocolSettings both = LoadHardForkSettings(CreateHFSettings("\"HF_SmartAccountV1\": 100, \"HF_ImplicitBlockWitness\": 5000000"));
+            Assert.AreEqual(100u, both.Hardforks[Hardfork.HF_SmartAccountV1]);
+            Assert.AreEqual(5_000_000u, both.Hardforks[Hardfork.HF_ImplicitBlockWitness]);
+        }
+
+        [TestMethod]
+        public void HardForkTestImplicitBlockWitness_ActivatingBeforeAnOlderHardfork_IsRejected()
+        {
+            string json = CreateHFSettings("\"HF_ImplicitBlockWitness\": 4120000, \"HF_Iara\": 4120001");
+
+            Assert.ThrowsExactly<ArgumentException>(() => LoadHardForkSettings(json));
+        }
+
+        [TestMethod]
+        public void HardForkTestMandatoryHardforkSkipped_IsStillRejected()
+        {
+            // Only an opt-in hardfork may sit unconfigured between two configured ones.
+            string json = CreateHFSettings("\"HF_Aspidochelone\": 0, \"HF_Cockatrice\": 10");
+
+            Assert.ThrowsExactly<ArgumentException>(() => LoadHardForkSettings(json));
+        }
+
+        private static ProtocolSettings LoadHardForkSettings(string json)
+        {
+            var file = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(file, json);
+                return ProtocolSettings.Load(file);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
+
         internal static string CreateHFSettings(string hf)
         {
             return """

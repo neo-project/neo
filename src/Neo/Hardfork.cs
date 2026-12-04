@@ -22,6 +22,7 @@ namespace Neo
         HF_Gorgon,
         HF_Huyao,
         HF_Iara,
-        HF_SmartAccountV1
+        HF_SmartAccountV1,
+        HF_ImplicitBlockWitness
     }
 }

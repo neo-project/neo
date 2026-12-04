@@ -19,6 +19,7 @@ using Neo.SmartContract.Native;
 using Neo.Wallets;
 using System;
 using System.IO;
+using System.Collections.Generic;
 
 namespace Neo.Network.P2P.Payloads
 {
@@ -209,8 +210,7 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Index + 1 != Index) return false;
             if (prev.Hash != PrevHash) return false;
             if (prev.Header.Timestamp >= Timestamp) return false;
-            if (!this.VerifyWitnesses(settings, snapshot, 3_00000000L)) return false;
-            return true;
+            return this.VerifyWitness(settings, snapshot, prev.Header.NextConsensus, ResolveWitness(settings, snapshot, prev.Header.NextConsensus), 3_00000000L, out _);
         }
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
@@ -222,7 +222,55 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Hash != PrevHash) return false;
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;
-            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, ResolveWitness(settings, snapshot, prev.NextConsensus), 3_00000000L, out _);
+        }
+
+        /// <summary>
+        /// Determines whether the witness of this header can only be verified against the state of
+        /// its parent block. That is the case when the witness omits its verification script and
+        /// <see cref="Hardfork.HF_ImplicitBlockWitness"/> is active at the height of this header:
+        /// the script is then derived from the validator set held by the NEO native contract.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used during the check.</param>
+        /// <returns><see langword="true"/> if the witness depends on the state of the parent block; otherwise, <see langword="false"/>.</returns>
+        internal bool RequiresParentState(ProtocolSettings settings)
+        {
+            return Witness.VerificationScript.IsEmpty && settings.IsHardforkEnabled(Hardfork.HF_ImplicitBlockWitness, Index);
+        }
+
+        /// <summary>
+        /// Determines the witness used to verify this header. A witness that carries its own
+        /// verification script is used as is. A witness without one is only replaced once
+        /// <see cref="Hardfork.HF_ImplicitBlockWitness"/> is active: the script is then derived from
+        /// the validator set held by the NEO native contract, provided that set hashes to the
+        /// consensus address recorded by the previous header. Otherwise the original witness is
+        /// returned, so every form that was valid before the hardfork stays valid after it.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used during the resolution.</param>
+        /// <param name="snapshot">The snapshot holding the state of the previous block.</param>
+        /// <param name="consensus">The consensus address recorded by the previous header.</param>
+        /// <returns>The witness to verify with; the original one unless it was replaced.</returns>
+        private Witness ResolveWitness(ProtocolSettings settings, DataCache snapshot, UInt160 consensus)
+        {
+            if (!RequiresParentState(settings)) return Witness;
+
+            byte[] verificationScript;
+            try
+            {
+                verificationScript = NativeContract.NEO.GetNextBlockVerificationScript(snapshot, settings.ValidatorsCount);
+            }
+            catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidCastException or FormatException)
+            {
+                // The validator set in state cannot be turned into a verification script.
+                return Witness;
+            }
+
+            if (!verificationScript.ToScriptHash().Equals(consensus)) return Witness;
+            return new Witness
+            {
+                InvocationScript = Witness.InvocationScript,
+                VerificationScript = verificationScript
+            };
         }
 
         public Header Clone()

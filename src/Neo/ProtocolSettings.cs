@@ -117,7 +117,13 @@ namespace Neo
         /// <summary>
         /// The public keys of the standby validators.
         /// </summary>
-        public IReadOnlyList<ECPoint> StandbyValidators => field ??= StandbyCommittee.Take(ValidatorsCount).ToArray();
+        /// <remarks>
+        /// Deliberately not cached: the record <c>with</c> expression copies backing fields, so a
+        /// cached list would silently survive a change of <see cref="StandbyCommittee"/> or
+        /// <see cref="ValidatorsCount"/> and leave the genesis consensus address inconsistent with
+        /// the committee stored by the NEO native contract.
+        /// </remarks>
+        public IReadOnlyList<ECPoint> StandbyValidators => StandbyCommittee.Take(ValidatorsCount).ToArray();
 
         /// <summary>
         /// The default protocol settings for NEO MainNet.
@@ -248,9 +254,9 @@ namespace Neo
         {
             foreach (Hardfork hf in AllHardforks)
             {
-                // SmartAccount is an independently activated protocol profile. It must not
-                // become active merely because an older configuration omits its height.
-                if (hf is Hardfork.HF_SmartAccountV1)
+                // An opt-in hardfork is never active merely because an older configuration omits
+                // its height.
+                if (IsOptInHardfork(hf))
                     continue;
                 if (!hardForks.ContainsKey(hf))
                 {
@@ -265,6 +271,16 @@ namespace Neo
             return hardForks;
         }
 
+        /// <summary>
+        /// Determines whether the specified hardfork has to be configured explicitly to activate.
+        /// Such a hardfork stays inactive when its height is omitted, and it does not have to be
+        /// configured for a later hardfork to be: the others form one sequence that does.
+        /// </summary>
+        /// <param name="hardfork">The hardfork to check.</param>
+        /// <returns><see langword="true"/> if the hardfork is opt-in; otherwise, <see langword="false"/>.</returns>
+        private static bool IsOptInHardfork(Hardfork hardfork) => hardfork is Hardfork.HF_SmartAccountV1
+            or Hardfork.HF_ImplicitBlockWitness;
+
         private static void CheckingHardfork(ProtocolSettings settings)
         {
             var allHardforks = Enum.GetValues(typeof(Hardfork)).Cast<Hardfork>().ToList();
@@ -278,8 +294,14 @@ namespace Neo
                 int currentIndex = allHardforks.IndexOf(sortedHardforks[i]);
                 int nextIndex = allHardforks.IndexOf(sortedHardforks[i + 1]);
 
+                // Only an opt-in hardfork may sit unconfigured between two configured ones.
+                bool onlyOptInSkipped = allHardforks
+                    .Skip(currentIndex + 1)
+                    .Take(nextIndex - currentIndex - 1)
+                    .All(IsOptInHardfork);
+
                 // If they aren't consecutive, return false.
-                if (nextIndex - currentIndex > 1)
+                if (!onlyOptInSkipped)
                     throw new ArgumentException($"Hardfork configuration is not continuous. There is a gap between {sortedHardforks[i]} and {sortedHardforks[i + 1]}. All hardforks must be configured in sequential order without gaps.");
             }
             // Check that block numbers are not higher in earlier hardforks than in later ones
