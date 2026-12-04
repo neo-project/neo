@@ -2,7 +2,8 @@
 
 > 状态：草案（已拍板采纳方向，参数待定，见第 9 节）。
 > 第 1–9 节是协议；第 10 节是 C# 实现说明，交给核心开发。
-> 本地有一份 C# 参考实现与 19 个单元测试（未提交），用来验证协议，不是交付物。
+> 核心仓库 `feature/native-account-core` 分支上有一份 C# 参考实现与 19 个单元测试（提交 `bed0d867`），用来验证协议，不是交付物。
+> 本规范不写价格：登记、取消与生效后的见证验证，其费用由平台在实现时统一设定。
 
 ## 0. 一句话
 
@@ -211,7 +212,7 @@ kind=0 的账户不改这一条：交易通过验证合约的见证后，`CheckW
 | 交易签名服务/硬件钱包 | 允许对「验证脚本为空」的见证签名吗？不需要——生效后不再签名 |
 | RPC `invokescript`/`invokecontractfunction` | 走与节点相同的门控（它本来就调用 `VerifyWitness`）；无需额外改动 |
 | 索引器/浏览器 | 把 `getRekey` 与两个事件显示出来；对已换钥地址标注「见证由 X 决定」；余额/转账展示不变 |
-| 费用估算 | 生效后账户的见证执行 Gas 由目标决定，不是固定的单签/多签价格；按 `verify` 实际消耗估 |
+| 系统费估算 | 生效后账户的见证验证由目标决定，不再是固定的单签/多签；按目标 `verify` 的实际执行估，数值待平台定价后给出 |
 | neo-go / 其它客户端 | 同步实现三处门控与严格解码；缺少任一处即与 C# 节点分歧 |
 | SDK | 入口脚本构造（`executeUserOp(S, op)`）与现在智能账户的 SDK 相同；别名不需要新的脚本格式 |
 
@@ -262,7 +263,7 @@ kind=0 的账户不改这一条：交易通过验证合约的见证后，`CheckW
 
 ## 10. C# 实现说明（交给核心开发）
 
-### 10.1 参考实现的状态（`feature/native-account-core`，未提交）
+### 10.1 参考实现的状态（`feature/native-account-core`，提交 `bed0d867`）
 
 - `Hardfork.cs`：末尾加 `HF_AccountRekey`；`ProtocolSettings.IsOptInHardfork` 把它列为 opt-in。
 - `ContractManagement.Rekey.cs`（新）：常量、`RekeyKind`、`RekeyRecord`（严格 25 B 编解码）、`GetEffectiveRekey`（唯一的共识读入口：硬分叉未开 → null，未生效 → null）、`NextBlockIndex`、四个方法。
