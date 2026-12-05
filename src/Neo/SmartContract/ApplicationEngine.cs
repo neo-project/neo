@@ -84,6 +84,7 @@ namespace Neo.SmartContract
         // In the unit of datoshi, 1 datoshi = 1e-8 GAS
         internal readonly uint StoragePrice;
         private byte[] nonceData;
+        private byte[]? _blockBeacon;
         /// <summary>
         /// Charges VM instruction price prior to opcode execution. Applied before Huyao hardfork.
         /// </summary>
@@ -317,6 +318,18 @@ namespace Neo.SmartContract
                 nonce ^= persistingBlock.Nonce;
             }
             diagnostic?.Initialized(this);
+        }
+
+        /// <summary>
+        /// Supplies a 32-byte consensus beacon for <see cref="GetRandom"/>.
+        /// neo-node will set this from the aggregated DRB; unit tests inject a fixture.
+        /// The PRF path is used only after <see cref="Hardfork.HF_Huyao"/>.
+        /// </summary>
+        public void SetBlockBeacon(ReadOnlyMemory<byte> beacon)
+        {
+            if (beacon.Length != Cryptography.RandomBeacon.Size)
+                throw new ArgumentException($"Beacon must be {Cryptography.RandomBeacon.Size} bytes.", nameof(beacon));
+            _blockBeacon = beacon.ToArray();
         }
 
         #region JumpTable

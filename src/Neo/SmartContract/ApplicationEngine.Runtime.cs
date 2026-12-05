@@ -396,6 +396,9 @@ namespace Neo.SmartContract
         /// <summary>
         /// The implementation of System.Runtime.GetRandom.
         /// Gets the next random number.
+        /// After <see cref="Hardfork.HF_Huyao"/>, a 32-byte block beacon yields an unsigned
+        /// 32-byte integer (at most 2^255 − 1). Otherwise the historical Murmur128 (128-bit)
+        /// path is used, even if a beacon is present.
         /// </summary>
         /// <returns>The next random number.</returns>
         [InteropPrice(Hardfork.HF_Huyao, 15833)]
@@ -404,7 +407,16 @@ namespace Neo.SmartContract
             byte[] buffer;
             // In the unit of datoshi, 1 datoshi = 1e-8 GAS
             long price;
-            if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
+            if (_blockBeacon is { Length: Cryptography.RandomBeacon.Size }
+                && IsHardforkEnabled(Hardfork.HF_Huyao))
+            {
+                ReadOnlySpan<byte> txHash = ScriptContainer is Transaction tx
+                    ? tx.Hash.ToArray()
+                    : new byte[UInt256.Length];
+                buffer = Cryptography.RandomBeacon.Derive(_blockBeacon, ProtocolSettings.Network, txHash, randomTimes++);
+                price = 1 << 13;
+            }
+            else if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
                 price = 1 << 13;
@@ -417,6 +429,14 @@ namespace Neo.SmartContract
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFee(price * _execFeeFactor, false);
             return new BigInteger(buffer, isUnsigned: true);
+        }
+
+        /// <summary>
+        /// Returns a copy of the 32-byte block beacon, or empty when the engine has none (pre-RNP / tests).
+        /// </summary>
+        protected internal byte[] GetBlockBeacon()
+        {
+            return _blockBeacon is null ? [] : _blockBeacon.AsSpan().ToArray();
         }
 
         /// <summary>
