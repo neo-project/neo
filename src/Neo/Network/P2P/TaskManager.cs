@@ -49,6 +49,15 @@ namespace Neo.Network.P2P
         /// <param name="Index">The index of the header that has to wait for the state of its parent.</param>
         internal record HeaderStall(uint Index);
 
+        /// <summary>
+        /// Sent by <see cref="Ledger.Blockchain"/> when the blocks it kept for <see cref="Index"/> are
+        /// all invalid now that the state of their parent is there, and that height is the one the
+        /// chain needs next. Every session has it down as received, so it has to be forgotten before
+        /// anybody is asked for it again; otherwise the node waits for a block that never comes.
+        /// </summary>
+        /// <param name="Index">The index of the block to ask for again.</param>
+        internal record RetryHeight(uint Index);
+
         internal record Timer;
 
         private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(30);
@@ -207,6 +216,9 @@ namespace Neo.Network.P2P
                     break;
                 case HeaderStall stall:
                     OnHeaderStall(stall);
+                    break;
+                case RetryHeight retry:
+                    OnRetryHeight(retry);
                     break;
                 case Timer _:
                     OnTimer();
@@ -412,6 +424,20 @@ namespace Neo.Network.P2P
                 DecrementGlobalTask(index);
             }
             sessions.Remove(actor);
+        }
+
+        private void OnRetryHeight(RetryHeight retry)
+        {
+            foreach (var session in sessions.Values)
+            {
+                session.IndexTasks.RemoveWhere(p => p.Key == retry.Index, p => DecrementGlobalTask(p.Key));
+                session.ReceivedBlockHashes.Remove(retry.Index);
+            }
+
+            foreach (var (actor, session) in sessions)
+            {
+                RequestTasks(actor, session);
+            }
         }
 
         private void OnTimer()

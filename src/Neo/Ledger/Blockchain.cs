@@ -84,6 +84,11 @@ namespace Neo.Ledger
         public record RelayResult(IInventory Inventory, VerifyResult Result);
 
         internal record Initialize;
+        /// <summary>
+        /// A block that was parked for want of the state of its parent, taken up again.
+        /// <paramref name="Last"/> tells that it is the last one of the list it was parked in.
+        /// </summary>
+        private record RejudgeParkedBlock(Block Block, bool Last);
         private class UnverifiedBlocksList
         {
             public List<Block> Blocks { get; } = [];
@@ -203,11 +208,13 @@ namespace Neo.Ledger
             Sender.Tell(new object());
         }
 
-        private void OnInventory(IInventory inventory, bool relay = true)
+        private void OnInventory(IInventory inventory, bool relay = true) => OnInventory(inventory, relay, false, false);
+
+        private void OnInventory(IInventory inventory, bool relay, bool rejudging, bool lastOfParked)
         {
             var result = inventory switch
             {
-                Block block => OnNewBlock(block),
+                Block block => OnNewBlock(block, rejudging),
                 Transaction transaction => OnNewTransaction(transaction),
                 ExtensiblePayload payload => OnNewExtensiblePayload(payload),
                 _ => throw new NotSupportedException()
@@ -217,9 +224,22 @@ namespace Neo.Ledger
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
             SendRelayResult(inventory, result);
+
+            // Every block kept for one height has been taken up again and none of them is good, and
+            // that height is the one the chain needs next. The task manager has it down as received
+            // from every session, so nobody would ever ask for it again and the node would wait for a
+            // block that does not come: the height is asked for again. It is asked for after the
+            // verdict has been reported, so that the peers which sent the bad blocks are still known
+            // and are cut off for it, and only with the last of them, so that a run of bad blocks
+            // costs one round of requests and not one per block.
+            if (rejudging && lastOfParked && result == VerifyResult.Invalid && inventory is Block rejected
+                && rejected.Index == NativeContract.Ledger.CurrentIndex(_system.StoreView) + 1)
+            {
+                _system.TaskManager.Tell(new TaskManager.RetryHeight(rejected.Index));
+            }
         }
 
-        private VerifyResult OnNewBlock(Block block)
+        private VerifyResult OnNewBlock(Block block, bool rejudging = false)
         {
             if (!block.TryGetHash(out var blockHash)) return VerifyResult.Invalid;
 
@@ -230,6 +250,12 @@ namespace Neo.Ledger
                 return VerifyResult.AlreadyExists;
             if (block.Index - 1 > headerHeight)
             {
+                // Only the heights the node is going to ask for are kept: it fetches blocks by height
+                // in windows of InvPayload.MaxHashesCount, and a block that is further ahead than that
+                // is not needed before the chain gets there. Dropping it keeps a peer from piling up
+                // blocks for arbitrary heights while the headers are behind.
+                if (block.Index - currentHeight > InvPayload.MaxHashesCount)
+                    return VerifyResult.UnableToVerify;
                 AddUnverifiedBlockToCache(block);
                 return VerifyResult.UnableToVerify;
             }
@@ -237,18 +263,21 @@ namespace Neo.Ledger
             {
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
                 {
-                    if (!block.Header.RequiresParentState(snapshot) || block.Index - 1 <= currentHeight)
-                        return VerifyResult.Invalid;
-
-                    // The header omits its verification script, so its witness is verified against the state of the
-                    // parent block. The parent is only a cached header here, so that state is not available yet and
-                    // this failure proves nothing. Keep the block and take it up again once the parent is persisted;
-                    // reporting it as invalid would disconnect the honest peers that relayed it. Honest peers all
-                    // relay the same block, so only a handful of copies is worth keeping.
-                    if (_blockCacheUnverified.TryGetValue(block.Index, out var parked) && parked.Blocks.Count >= MaxBlocksAwaitingState)
+                    if (block.Header.RequiresParentState(snapshot) && block.Index - 1 > currentHeight)
+                    {
+                        // The header omits its verification script, so its witness is verified against the state of the
+                        // parent block. The parent is only a cached header here, so that state is not available yet and
+                        // this failure proves nothing. Keep the block and take it up again once the parent is persisted;
+                        // reporting it as invalid would disconnect the honest peers that relayed it. Honest peers all
+                        // relay the same block, so only a handful of copies is worth keeping.
+                        if (_blockCacheUnverified.TryGetValue(block.Index, out var parked) && parked.Blocks.Count >= MaxBlocksAwaitingState)
+                            return VerifyResult.UnableToVerify;
+                        AddUnverifiedBlockToCache(block);
                         return VerifyResult.UnableToVerify;
-                    AddUnverifiedBlockToCache(block);
-                    return VerifyResult.UnableToVerify;
+                    }
+
+                    // The verdict stands: the state of the parent is there, or the witness does not depend on it.
+                    return VerifyResult.Invalid;
                 }
             }
             else
@@ -291,8 +320,8 @@ namespace Neo.Ledger
                 var nextIndex = blocksToPersistList[^1].Index + 1;
                 if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
-                    foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
-                        Self.Tell(unverifiedBlock, ActorRefs.NoSender);
+                    for (int i = 0; i < unverifiedBlocks.Blocks.Count; i++)
+                        Self.Tell(new RejudgeParkedBlock(unverifiedBlocks.Blocks[i], i == unverifiedBlocks.Blocks.Count - 1), ActorRefs.NoSender);
                 }
             }
             else
@@ -381,6 +410,9 @@ namespace Neo.Ledger
                     break;
                 case Header[] headers:
                     OnNewHeaders(headers);
+                    break;
+                case RejudgeParkedBlock rejudge:
+                    OnInventory(rejudge.Block, false, true, rejudge.Last);
                     break;
                 case Block block:
                     OnInventory(block, false);

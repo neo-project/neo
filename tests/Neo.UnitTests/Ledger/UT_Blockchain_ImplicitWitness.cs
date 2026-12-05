@@ -25,6 +25,7 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -422,6 +423,175 @@ namespace Neo.UnitTests.Ledger
             Assert.AreEqual(0, system.HeaderCache.Count);
             Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
             Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
+        }
+
+        [TestMethod]
+        public void Sync_FromGenesis_AcrossTheActivationHeight_IsCarriedByTheBlocksAlone()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+
+            // The way it happens on chain: the committee schedules the hardfork in block 2, for
+            // block 4. A node that is still at genesis has no record of it in its state, so it can
+            // not tell whether a header without a script is meant to be valid.
+            const uint ScheduledIn = 2, Activation = 4, Length = 8;
+            void OnCommitting(NeoSystem _, Block block, DataCache snapshot, IReadOnlyList<Blockchain.ApplicationExecuted> __)
+            {
+                if (block.Index != ScheduledIn) return;
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()),
+                    new StorageItem(Activation));
+            }
+            Blockchain.Committing += OnCommitting;
+            try
+            {
+                Block[] blocks = new Block[Length + 1];
+                blocks[1] = new Block { Header = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 5, scriptless: false), Transactions = [] };
+                for (uint i = 2; i <= Length; i++)
+                {
+                    Header header = MakeHeader(i, blocks[i - 1].Hash, blocks[i - 1].Header.Timestamp, s_currentKeys, 5, scriptless: i >= Activation);
+                    blocks[i] = new Block { Header = header, Transactions = [] };
+                }
+
+                TestProbe peer = RegisterPeer(system, height: Length);
+                peer.FishForMessage<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+
+                // Header sync takes the three headers that carry their script and stops at the first
+                // one that does not: its parent state is not there yet.
+                peer.Send(system.Blockchain, blocks.Skip(1).Select(b => b.Header).ToArray());
+                AwaitAssert(
+                    () => Assert.AreEqual((int)(Activation - 1), system.HeaderCache.Count, $"last={system.HeaderCache.Last?.Index}"),
+                    Timeout, cancellationToken: CancellationToken.None);
+                Message request = peer.FishForMessage<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+                Assert.AreEqual(1u, ((GetBlockByIndexPayload)request.Payload!).IndexStart);
+                Assert.AreEqual((short)Length, ((GetBlockByIndexPayload)request.Payload!).Count);
+
+                // The blocks come in by height. Each one is verified against the state of its parent
+                // as soon as that is persisted, so the chain crosses the activation height without
+                // ever seeing the headers again.
+                for (uint i = 1; i <= Length; i++)
+                {
+                    peer.Send(system.TaskManager, blocks[i]);
+                    peer.Send(system.Blockchain, blocks[i]);
+                    peer.FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+                }
+                AwaitAssert(
+                    () => Assert.AreEqual(Length, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                    Timeout, cancellationToken: CancellationToken.None);
+                for (uint i = 1; i <= Length; i++)
+                    Assert.AreEqual(i >= Activation, NativeContract.Ledger.GetBlock(system.StoreView, i).Header.Witness.VerificationScript.IsEmpty, $"block {i}");
+
+                // Header sync is still paused: whatever else was asked for in the meantime, no header
+                // was, so the blocks had to carry the chain across the activation height on their own.
+                IReadOnlyList<Message> asked = peer.ReceiveWhile<Message>(_ => true, TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+                Assert.IsFalse(asked.Any(m => m.Command == MessageCommand.GetHeaders),
+                    $"headers were asked for: {string.Join(", ", asked.Select(m => m.Command))}");
+            }
+            finally
+            {
+                Blockchain.Committing -= OnCommitting;
+            }
+        }
+
+        [TestMethod]
+        public void Sync_HeightWhoseBlocksWereAllDroppedOrInvalid_IsAskedForAgain()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            (Header header1, Header header2) = MakeHeaders(system);
+            Block block1 = new() { Header = header1, Transactions = [] };
+            Block block2 = new() { Header = header2, Transactions = [] };
+
+            // One honest peer and four that send a block of their own for height 2. Every one of them
+            // is a session, so the task manager records height 2 as received from each of them.
+            TestProbe honest = RegisterPeer(system, height: 10);
+            TestProbe[] others = Enumerable.Range(0, 4).Select(_ => RegisterPeer(system, height: 10)).ToArray();
+            honest.Send(system.Blockchain, new[] { header1, header2 });
+            AwaitAssert(
+                () => Assert.AreEqual(1, system.HeaderCache.Count, $"last={system.HeaderCache.Last?.Index}"),
+                Timeout, cancellationToken: CancellationToken.None);
+            foreach (TestProbe probe in others.Append(honest))
+                probe.ReceiveWhile<Message>(_ => true, TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+
+            // The state only reached genesis: none of these can be judged yet, and the honest block
+            // arrives when all four places for this height are taken.
+            for (int i = 0; i < others.Length; i++)
+            {
+                Header forged = MakeHeader(2, header1.Hash, header1.Timestamp + (ulong)(i + 1) * 15_000, s_electedKeys, 4, scriptless: true);
+                Block block = new() { Header = forged, Transactions = [] };
+                others[i].Send(system.TaskManager, block);
+                others[i].Send(system.Blockchain, block);
+                others[i].FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+            }
+            honest.Send(system.TaskManager, block2);
+            honest.Send(system.Blockchain, block2);
+            honest.FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+
+            // The blocks catch up, and the four kept for height 2 are taken up again. Now the state
+            // of the parent is there, so they are conclusively invalid and their senders are cut off.
+            ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
+            honest.Send(system.TaskManager, block1);
+            honest.Send(system.Blockchain, block1);
+            // Everything the node tells this peer from here on, in one piece: the verdict for block 1
+            // and whatever it asks for next.
+            IReadOnlyList<object> said = honest.ReceiveWhile<object>(_ => true, TimeSpan.FromSeconds(1), cancellationToken: CancellationToken.None);
+            AwaitAssert(
+                () => Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+            foreach (TestProbe other in others)
+                other.FishForMessage<Connection.Close>(_ => true, Timeout, cancellationToken: CancellationToken.None);
+            Assert.IsTrue(said.OfType<Blockchain.RelayResult>().Any(r => r.Result == VerifyResult.Succeed), "block 1 is accepted");
+
+            // Height 2 is the one the chain needs next and no block for it was kept. The task manager
+            // has it down as received from every session, so it would never ask for it again and the
+            // node would sit at height 1 for good. It has to be asked for again, from the peers that
+            // are still there.
+            Message[] requests = said.OfType<Message>().Where(m => m.Command == MessageCommand.GetBlockByIndex).ToArray();
+            Assert.AreEqual(1, requests.Count(m => ((GetBlockByIndexPayload)m.Payload!).IndexStart == 2u),
+                "the height the chain is waiting for is asked for again, and once: instead "
+                + string.Join(", ", requests.Select(m => $"blocks from {((GetBlockByIndexPayload)m.Payload!).IndexStart}")));
+
+            // And the honest block that arrives for it is persisted.
+            honest.Send(system.TaskManager, block2);
+            honest.Send(system.Blockchain, block2);
+            honest.FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+            AwaitAssert(
+                () => Assert.AreEqual(2u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void Block_FurtherAheadThanTheWindow_IsNotKept()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+
+            // Three different blocks for one height from the same peer. Once a block is kept, the
+            // peer is cut off for a further block of another hash at that height; when nothing is
+            // kept, it is not. That tells whether something was kept without looking into the
+            // private cache.
+            IReadOnlyList<object> SendThreeBlocksFor(uint index)
+            {
+                TestProbe probe = CreateTestProbe();
+                for (int i = 0; i < 3; i++)
+                {
+                    Header header = MakeHeader(index, genesis.Hash, genesis.Header.Timestamp + (ulong)i * 15_000, s_currentKeys, 5, scriptless: false);
+                    probe.Send(system.Blockchain, new Block { Header = header, Transactions = [] });
+                }
+                return probe.ReceiveWhile<object>(_ => true, TimeSpan.FromSeconds(1), cancellationToken: CancellationToken.None);
+            }
+
+            // The last height the node asks for by itself: blocks are fetched in windows of
+            // InvPayload.MaxHashesCount from the height it is at.
+            IReadOnlyList<object> within = SendThreeBlocksFor(InvPayload.MaxHashesCount);
+            Assert.AreEqual(3, within.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.UnableToVerify));
+            Assert.IsTrue(within.OfType<Connection.Close>().Any(), "the first block is kept, so the third one has the peer cut off");
+
+            // One height further the node is never going to ask for that block before the chain gets
+            // there, so nothing is kept: a peer can not pile up blocks for arbitrary heights while
+            // the headers are behind, and no peer is cut off over a block that was not needed.
+            IReadOnlyList<object> beyond = SendThreeBlocksFor(InvPayload.MaxHashesCount + 1);
+            Assert.AreEqual(3, beyond.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.UnableToVerify));
+            Assert.AreEqual(0, beyond.OfType<Connection.Close>().Count(), "nothing is kept for a height outside the window");
         }
 
         [TestMethod]
