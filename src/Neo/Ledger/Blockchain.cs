@@ -92,7 +92,11 @@ namespace Neo.Ledger
         private class UnverifiedBlocksList
         {
             public List<Block> Blocks { get; } = [];
-            public HashSet<IActorRef> Nodes { get; } = [];
+            /// <summary>
+            /// The hash each peer has sent for this height. A peer that sends a second, different block
+            /// for one height is not relaying a chain; a peer that sends the same block twice is.
+            /// </summary>
+            public Dictionary<IActorRef, UInt256> Nodes { get; } = [];
         }
 
         public static event CommittingHandler? Committing;
@@ -147,6 +151,15 @@ namespace Neo.Ledger
             Sender.Tell(new ImportCompleted());
         }
 
+        /// <summary>
+        /// Keeps <paramref name="block"/> for the height it claims while the state that decides between
+        /// the blocks of that height is still missing, and cuts off a peer that has already sent
+        /// another block for it. Distinct blocks at one height can not all be honest, and nothing says
+        /// which one is right before the state of the parent is there, so a peer that sends two of them
+        /// is not relaying a chain. What a peer sent is recorded whether its block is kept or not: only
+        /// a few blocks are kept for a height, and running out of room for them is no licence to send more.
+        /// </summary>
+        /// <param name="block">The block to keep for the height it claims.</param>
         private void AddUnverifiedBlockToCache(Block block)
         {
             // Check if any block proposal for height `block.Index` exists
@@ -156,24 +169,25 @@ namespace Neo.Ledger
                 list = new UnverifiedBlocksList();
                 _blockCacheUnverified.Add(block.Index, list);
             }
-            else
-            {
-                // Check if any block with the hash being added already exists on possible candidates to be processed
-                foreach (var unverifiedBlock in list.Blocks)
-                {
-                    if (block.Hash == unverifiedBlock.Hash)
-                        return;
-                }
 
-                if (!list.Nodes.Add(Sender))
-                {
-                    // Same index with different hash
-                    Sender.Tell(new Connection.Close { Abort = true });
+            // Same index with different hash, from a peer that already sent one for this height. Sending
+            // the same block again, or a copy of one that is kept, is not a second block for the height.
+            if (list.Nodes.TryGetValue(Sender, out var sent) && sent != block.Hash)
+            {
+                Sender.Tell(new Connection.Close { Abort = true });
+                return;
+            }
+            list.Nodes[Sender] = block.Hash;
+
+            // Check if any block with the hash being added already exists on possible candidates to be processed
+            foreach (var unverifiedBlock in list.Blocks)
+            {
+                if (block.Hash == unverifiedBlock.Hash)
                     return;
-                }
             }
 
-            list.Blocks.Add(block);
+            // Honest peers all relay the same block, so only a handful of copies is worth keeping.
+            if (list.Blocks.Count < MaxBlocksAwaitingState) list.Blocks.Add(block);
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -261,6 +275,14 @@ namespace Neo.Ledger
             }
             if (block.Index == headerHeight + 1)
             {
+                // A block that breaks a rule which holds whatever the state of its parent is can never
+                // become valid. Keeping it for want of a state that could not mend it would take one of
+                // the few places kept for the height away from a block that can, and would put off the
+                // verdict on the peer that sent it until the state of the parent catches up.
+                var prevHeader = _system.HeaderCache.Last;
+                if (prevHeader is not null && block.Header.IsInvalidRegardlessOfParentState(_system.Settings, prevHeader))
+                    return VerifyResult.Invalid;
+
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
                 {
                     if (block.Header.RequiresParentState(snapshot) && block.Index - 1 > currentHeight)
@@ -268,10 +290,7 @@ namespace Neo.Ledger
                         // The header omits its verification script, so its witness is verified against the state of the
                         // parent block. The parent is only a cached header here, so that state is not available yet and
                         // this failure proves nothing. Keep the block and take it up again once the parent is persisted;
-                        // reporting it as invalid would disconnect the honest peers that relayed it. Honest peers all
-                        // relay the same block, so only a handful of copies is worth keeping.
-                        if (_blockCacheUnverified.TryGetValue(block.Index, out var parked) && parked.Blocks.Count >= MaxBlocksAwaitingState)
-                            return VerifyResult.UnableToVerify;
+                        // reporting it as invalid would disconnect the honest peers that relayed it.
                         AddUnverifiedBlockToCache(block);
                         return VerifyResult.UnableToVerify;
                     }
@@ -346,6 +365,14 @@ namespace Neo.Ledger
                     if (!header.TryGetHash(out _)) continue;
                     if (header.Index > headerHeight + 1) break;
                     if (header.Index < headerHeight + 1) continue;
+
+                    // A header that breaks a rule which holds whatever the state of its parent is can
+                    // never become valid, so there is nothing to wait for: it must not pause header sync,
+                    // or one such header from one peer would hold the headers of every other peer back.
+                    var prevHeader = _system.HeaderCache.Last;
+                    if (prevHeader is not null && header.IsInvalidRegardlessOfParentState(_system.Settings, prevHeader))
+                        break;
+
                     if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache))
                     {
                         // The header omits its verification script and its parent is only a cached header, so the

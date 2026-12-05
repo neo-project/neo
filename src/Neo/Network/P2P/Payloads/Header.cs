@@ -217,12 +217,26 @@ namespace Neo.Network.P2P.Payloads
         {
             Header? prev = headerCache.Last;
             if (prev is null) return Verify(settings, snapshot);
-            if (PrimaryIndex >= settings.ValidatorsCount)
-                return false;
-            if (prev.Hash != PrevHash) return false;
-            if (prev.Index + 1 != Index) return false;
-            if (prev.Timestamp >= Timestamp) return false;
+            if (IsInvalidRegardlessOfParentState(settings, prev)) return false;
             return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+        }
+
+        /// <summary>
+        /// Determines whether this header breaks a rule that holds whatever the state of its parent
+        /// block is. These are the checks <see cref="Verify(ProtocolSettings, DataCache, HeaderCache)"/>
+        /// makes before it looks at the witness: a header that fails one of them is invalid for good,
+        /// and no state that is still missing could ever make it valid.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> that hold the number of validators.</param>
+        /// <param name="prev">The header of the parent block.</param>
+        /// <returns><see langword="true"/> if the header is invalid whatever the state of its parent is; otherwise, <see langword="false"/>.</returns>
+        internal bool IsInvalidRegardlessOfParentState(ProtocolSettings settings, Header prev)
+        {
+            if (PrimaryIndex >= settings.ValidatorsCount) return true;
+            if (prev.Hash != PrevHash) return true;
+            if (prev.Index + 1 != Index) return true;
+            if (prev.Timestamp >= Timestamp) return true;
+            return false;
         }
 
         /// <summary>

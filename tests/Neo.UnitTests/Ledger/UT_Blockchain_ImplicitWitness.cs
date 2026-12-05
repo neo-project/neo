@@ -151,6 +151,19 @@ namespace Neo.UnitTests.Ledger
             snapshot.Commit();
         }
 
+        /// <summary>
+        /// Watches the verdicts the <see cref="Blockchain"/> publishes, whatever sender they were made
+        /// for. A block that is taken up again has no sender of its own, so its verdict is told to
+        /// nobody directly: it can only be told apart from a block that was never taken up again by
+        /// what the ledger publishes.
+        /// </summary>
+        private TestProbe WatchVerdicts(NeoSystem system)
+        {
+            TestProbe verdicts = CreateTestProbe();
+            system.ActorSystem.EventStream.Subscribe(verdicts.Ref, typeof(Blockchain.RelayResult));
+            return verdicts;
+        }
+
         [TestMethod]
         public void Block_InvalidScriptlessWitness_ParentPersisted_IsRejected()
         {
@@ -250,6 +263,7 @@ namespace Neo.UnitTests.Ledger
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
+            TestProbe verdicts = WatchVerdicts(system);
             TestProbe sender = CreateTestProbe();
             (Header header1, _) = MakeHeaders(system);
             Assert.IsTrue(system.HeaderCache.Add(header1));
@@ -265,11 +279,16 @@ namespace Neo.UnitTests.Ledger
             sender.Send(system.Blockchain, block1);
             sender.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
 
-            // Now the verdict is conclusive.
+            // Now the verdict is conclusive: the block kept for height 2 is taken up again on its own
+            // and refused. Nothing is said to the peer that sent it, a block taken up again having no
+            // sender of its own, so the verdict is read where the ledger publishes it.
             AwaitAssert(
                 () => Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
                 Timeout, cancellationToken: CancellationToken.None);
-            sender.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
+            Blockchain.RelayResult refused = verdicts.FishForMessage<Blockchain.RelayResult>(
+                r => r.Inventory is Block && r.Result == VerifyResult.Invalid,
+                Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block2.Hash, ((Block)refused.Inventory).Hash, "the block that was kept is the one refused");
         }
 
         [TestMethod]
@@ -277,6 +296,7 @@ namespace Neo.UnitTests.Ledger
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
+            TestProbe verdicts = WatchVerdicts(system);
             TestProbe sender = CreateTestProbe();
             (Header header1, Header header2) = MakeHeaders(system);
             Assert.IsTrue(system.HeaderCache.Add(header1));
@@ -284,11 +304,14 @@ namespace Neo.UnitTests.Ledger
             // Distinct blocks at the same height can not all be honest. Only a few copies are kept
             // for the retry, so a peer can not pile up arbitrary many of them while the state lags.
             // These four are one signature short, which can not be told before the state catches up.
+            var kept = new List<UInt256>();
             for (int i = 1; i <= 4; i++)
             {
                 Header distinct = MakeHeader(2, header1.Hash, header1.Timestamp + (ulong)i * 15_000, s_electedKeys, 4, scriptless: true);
+                Block block = new() { Header = distinct, Transactions = [] };
+                kept.Add(block.Hash);
                 TestProbe probe = CreateTestProbe();
-                probe.Send(system.Blockchain, new Block { Header = distinct, Transactions = [] });
+                probe.Send(system.Blockchain, block);
                 probe.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
             }
 
@@ -300,8 +323,17 @@ namespace Neo.UnitTests.Ledger
             sender.Send(system.Blockchain, new Block { Header = header1, Transactions = [] });
             sender.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
 
-            // It is not taken up again by itself; the ordinary block sync fetches it again.
-            sender.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
+            // The four that were kept are taken up again and refused; the honest one, which was not
+            // kept, is not among them and has to come from the ordinary block sync. Reading the verdicts
+            // where the ledger publishes them is what tells the two apart, a block taken up again
+            // having no sender of its own.
+            var refused = new List<UInt256>();
+            for (int i = 0; i < kept.Count; i++)
+                refused.Add(((Block)verdicts.FishForMessage<Blockchain.RelayResult>(
+                    r => r.Inventory is Block && r.Result == VerifyResult.Invalid,
+                    Timeout, cancellationToken: CancellationToken.None).Inventory).Hash);
+            Assert.AreSequenceEqual(kept.OrderBy(h => h), refused.OrderBy(h => h),
+                "every block that was kept is taken up again and refused, and only those");
             Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView));
         }
 
@@ -566,7 +598,7 @@ namespace Neo.UnitTests.Ledger
             Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
 
             // Three different blocks for one height from the same peer. Once a block is kept, the
-            // peer is cut off for a further block of another hash at that height; when nothing is
+            // peer is cut off for any further block of another hash at that height; when nothing is
             // kept, it is not. That tells whether something was kept without looking into the
             // private cache.
             IReadOnlyList<object> SendThreeBlocksFor(uint index)
@@ -584,7 +616,7 @@ namespace Neo.UnitTests.Ledger
             // InvPayload.MaxHashesCount from the height it is at.
             IReadOnlyList<object> within = SendThreeBlocksFor(InvPayload.MaxHashesCount);
             Assert.AreEqual(3, within.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.UnableToVerify));
-            Assert.IsTrue(within.OfType<Connection.Close>().Any(), "the first block is kept, so the third one has the peer cut off");
+            Assert.AreEqual(2, within.OfType<Connection.Close>().Count(), "the first block is kept, so the second and the third have the peer cut off");
 
             // One height further the node is never going to ask for that block before the chain gets
             // there, so nothing is kept: a peer can not pile up blocks for arbitrary heights while
@@ -592,6 +624,132 @@ namespace Neo.UnitTests.Ledger
             IReadOnlyList<object> beyond = SendThreeBlocksFor(InvPayload.MaxHashesCount + 1);
             Assert.AreEqual(3, beyond.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.UnableToVerify));
             Assert.AreEqual(0, beyond.OfType<Connection.Close>().Count(), "nothing is kept for a height outside the window");
+        }
+
+        [TestMethod]
+        public void Block_ScriptlessWitness_BreaksARuleThatNeedsNoParentState_IsRefusedAtOnce()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+            (Header header1, Header header2) = MakeHeaders(system);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+
+            // The state of block 1 is missing and these witnesses omit their script, which is reason
+            // enough to keep a block. But each of them breaks a rule that holds whatever the state of
+            // the parent is, so each is refused on the spot instead of taking one of the few places
+            // kept for height 2 away from a block that can still turn out to be right.
+            Header wrongParent = MakeHeader(2, genesis.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
+            Header notAValidator = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
+            notAValidator.PrimaryIndex = (byte)Settings.ValidatorsCount;
+            Header notAValidatorEither = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
+            notAValidatorEither.PrimaryIndex = (byte)(Settings.ValidatorsCount + 1);
+            Header backwards = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
+            backwards.Timestamp = header1.Timestamp;
+
+            foreach (Header header in new[] { wrongParent, notAValidator, notAValidatorEither, backwards })
+            {
+                TestProbe probe = CreateTestProbe();
+                probe.Send(system.Blockchain, new Block { Header = header, Transactions = [] });
+                Blockchain.RelayResult result = probe.ExpectMsg<Blockchain.RelayResult>(Timeout, cancellationToken: CancellationToken.None);
+                Assert.AreEqual(VerifyResult.Invalid, result.Result,
+                    $"header {header.Hash} breaks a rule that no state of its parent could mend");
+            }
+
+            // All four places for height 2 are still free, so the honest block is kept and taken up
+            // again once block 1 is persisted. Had the four above been kept, it would have had none.
+            TestProbe sender = CreateTestProbe();
+            sender.Send(system.Blockchain, new Block { Header = header2, Transactions = [] });
+            sender.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+
+            ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
+            sender.Send(system.Blockchain, new Block { Header = header1, Transactions = [] });
+            sender.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+            AwaitAssert(
+                () => Assert.AreEqual(2u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void Block_ScriptlessWitness_NoPlaceLeft_StillCutsOffAPeerThatSendsTwoBlocks()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            (Header header1, _) = MakeHeaders(system);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+
+            // Four peers take the four places kept for height 2.
+            for (int i = 1; i <= 4; i++)
+            {
+                Header distinct = MakeHeader(2, header1.Hash, header1.Timestamp + (ulong)i * 15_000, s_electedKeys, 4, scriptless: true);
+                TestProbe probe = CreateTestProbe();
+                probe.Send(system.Blockchain, new Block { Header = distinct, Transactions = [] });
+                probe.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+            }
+
+            // A fifth peer sends two different blocks for that height. Neither is kept, the places being
+            // taken, but the second one still has it cut off: running out of room is no licence to keep
+            // sending blocks of another hash for a height the node already has one from that peer for.
+            TestProbe fifth = CreateTestProbe();
+            for (int i = 1; i <= 2; i++)
+            {
+                Header distinct = MakeHeader(2, header1.Hash, header1.Timestamp + (ulong)(10 + i) * 15_000, s_electedKeys, 4, scriptless: true);
+                fifth.Send(system.Blockchain, new Block { Header = distinct, Transactions = [] });
+            }
+            IReadOnlyList<object> said = fifth.ReceiveWhile<object>(_ => true, TimeSpan.FromSeconds(1), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(2, said.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.UnableToVerify));
+            Assert.IsTrue(said.OfType<Connection.Close>().Any(),
+                "the second block of another hash from one peer has it cut off, places or no places");
+        }
+
+        [TestMethod]
+        public void Header_ScriptlessWitness_BreaksARuleThatNeedsNoParentState_DoesNotPauseHeaderSync()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+            (Header header1, _) = MakeHeaders(system);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+            TestProbe peer = RegisterPeer(system, height: 10);
+            peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+
+            // The header omits its script and the state of block 1 is missing, but it does not follow
+            // its parent: no state that is still missing could ever make it valid. Header sync must not
+            // pause for it, or one such header from one peer would hold the headers of every other peer
+            // back until the blocks catch up.
+            Header header2 = MakeHeader(2, genesis.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
+            peer.Send(system.Blockchain, new[] { header2 });
+
+            Assert.AreEqual(1, system.HeaderCache.Count);
+            Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
+        }
+
+        [TestMethod]
+        public void Sync_NoHeightIsAskedForBeyondTheWindowTheLedgerKeepsBlocksFor()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            (Header header1, Header header2) = MakeHeaders(system);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+            uint ledgerHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+
+            // A peer far ahead of the chain. Its headers wait for the state of block 1, so the blocks
+            // are asked for by height instead.
+            TestProbe peer = RegisterPeer(system, height: 100_000);
+            peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+            peer.Send(system.Blockchain, new[] { header2 });
+
+            var payload = (GetBlockByIndexPayload)peer.ExpectMsg<Message>(
+                m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None).Payload!;
+            uint last = payload.IndexStart + (uint)payload.Count - 1;
+            Assert.AreEqual(ledgerHeight + 1, payload.IndexStart);
+
+            // The ledger drops a block further ahead than InvPayload.MaxHashesCount above its own
+            // height. A height asked for past that would be dropped on arrival, so it would be asked
+            // for again and again and never tracked as received.
+            Assert.IsTrue(last - ledgerHeight <= InvPayload.MaxHashesCount,
+                $"heights {payload.IndexStart}..{last} reach past {ledgerHeight} + {InvPayload.MaxHashesCount}");
         }
 
         [TestMethod]
