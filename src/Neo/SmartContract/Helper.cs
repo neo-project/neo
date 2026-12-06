@@ -367,8 +367,11 @@ namespace Neo.SmartContract
             {
                 hashes = verifiable.GetScriptHashesForVerifying(snapshot);
             }
-            catch (InvalidOperationException)
+            catch (Exception)
             {
+                // The witness rule itself (VerifyWitness) treats any failure to read the state as
+                // "not equal" rather than throwing, and this is reachable from unauthenticated P2P
+                // input; a node must not fail over it. Catch here as broadly as it does.
                 return false;
             }
             if (verifiable.Witnesses == null) return false;

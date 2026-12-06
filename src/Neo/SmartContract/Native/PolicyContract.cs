@@ -888,7 +888,26 @@ namespace Neo.SmartContract.Native
                 return false;
             }
 
-            height = (uint)(BigInteger)item;
+            // The record is written by the committee on chain, but this is also reachable from
+            // unauthenticated P2P input (a scriptless header is checked against it), so a record
+            // that does not hold a height counts as absent instead of throwing.
+            BigInteger value;
+            try
+            {
+                value = (BigInteger)item;
+            }
+            catch
+            {
+                height = 0;
+                return false;
+            }
+            if (value < 0 || value > uint.MaxValue)
+            {
+                height = 0;
+                return false;
+            }
+
+            height = (uint)value;
             return true;
         }
 

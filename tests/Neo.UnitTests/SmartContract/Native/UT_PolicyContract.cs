@@ -2255,6 +2255,22 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void Check_TryGetHardforkHeight_NotAHeight()
+        {
+            // Only the committee can write the record, and it always holds a height. But the record is
+            // read as well while a scriptless header, which any peer may send, is checked: one that
+            // does not hold a height counts as absent there instead of throwing.
+            foreach (byte[] value in new[] { new byte[] { 0xff }, new byte[] { 0xff, 0xff, 0xff, 0xff, 0x01 } })
+            {
+                var snapshot = _snapshotCache.CloneCache();
+                snapshot.Add(IaraStorageKey(), new StorageItem(value));
+                Assert.IsFalse(NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out var height),
+                    value.ToHexString());
+                Assert.AreEqual(0u, height);
+            }
+        }
+
+        [TestMethod]
         public void Check_ActivateHardfork_WithoutPersistingBlock()
         {
             var snapshot = _snapshotCache.CloneCache();
