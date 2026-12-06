@@ -239,7 +239,6 @@ namespace Neo.SmartContract
                 OpCodePriceTable[(byte)entry.Key] = entry.Value;
             }
             StaticCoefficients = ParseStaticCoefficients(PricesV1);
-            StaticCoefficients[(byte)OpCode.CALLT] = ContractCallPrice;
         }
     }
 }
