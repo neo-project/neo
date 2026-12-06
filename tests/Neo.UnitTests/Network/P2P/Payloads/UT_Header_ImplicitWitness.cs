@@ -367,19 +367,42 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         public void Verify_ImplicitWitness_ActivationRecordUnknownToState_CanNotBeDecided()
         {
             Fixture f = s_fixture.Value;
-            // A node that syncs reaches the activation height with a state that still predates the
-            // transaction that scheduled HF_Iara. From that state the rule cannot even be told to
-            // apply: the header is "not yet decidable" for the same reason as above.
-            (DataCache snapshot, TrimmedBlock prev) = AddParentBlock(f, f.Snapshot.CloneCache(), 1, f.Genesis.Header.NextConsensus);
+            // A node that syncs by headers first reaches the activation height with a block state that
+            // still predates the transaction that scheduled HF_Iara, and the parent block of the header
+            // with it. From that state the rule can not even be told to apply: the header is "not yet
+            // decidable", and the caller has to wait for the state of the parent block.
+            TrimmedBlock prev = new()
+            {
+                Header = new Header
+                {
+                    PrevHash = f.Genesis.Hash,
+                    MerkleRoot = UInt256.Zero,
+                    Timestamp = f.Genesis.Header.Timestamp + 15_000,
+                    Index = 1,
+                    PrimaryIndex = 0,
+                    NextConsensus = f.Genesis.Header.NextConsensus,
+                    Witness = f.Genesis.Header.Witness
+                },
+                Hashes = []
+            };
             Header header = MakeHeader(2, prev.Hash, prev.Header.Timestamp, UInt160.Zero,
                 s_currentKeys, f.M, [], f.Settings.Network);
+            DataCache snapshot = f.Snapshot.CloneCache();
 
             Assert.IsTrue(header.RequiresParentState(snapshot));
             Assert.IsFalse(header.Verify(f.Settings, snapshot));
 
-            // The same header is decided once the activation record is part of the state.
-            Activate(snapshot, ActivationHeight);
-            Assert.IsTrue(header.Verify(f.Settings, snapshot));
+            // Once the parent block is part of the state, the header is decided by the record that
+            // state holds. Without one the rule is not active at the height of the header: nothing had
+            // scheduled HF_Iara by then, and a later block can only schedule it for a height above its own.
+            TestUtils.BlocksAdd(snapshot, prev.Hash, prev);
+            Assert.IsFalse(header.RequiresParentState(snapshot));
+            Assert.IsFalse(header.Verify(f.Settings, snapshot));
+
+            // With a record that starts at or below the header, the same signatures are valid.
+            DataCache activated = Activated(f);
+            TestUtils.BlocksAdd(activated, prev.Hash, prev);
+            Assert.IsTrue(header.Verify(f.Settings, activated));
         }
 
         [TestMethod]
@@ -529,17 +552,37 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void RequiresParentState_UnknownActivationRecord_IsKeptUndecided()
+        public void RequiresParentState_NoActivationRecord_IsDecidedByTheParentState()
         {
             Fixture f = s_fixture.Value;
-            // HF_Iara is activated on chain. A state without the activation record cannot place the
-            // header before the rule, so the header may depend on the parent state: it must not be
-            // called invalid over a verification that could not be carried out.
             Header implicitHeader = MakeHeader(f, f.M, implicitScript: true);
             Header explicitHeader = MakeHeader(f, f.M, implicitScript: false);
+            Assert.IsFalse(NativeContract.Policy.TryGetActivationHeightFromStorage(f.Snapshot, Hardfork.HF_Iara, out _));
 
-            Assert.IsTrue(implicitHeader.RequiresParentState(f.Snapshot));
+            // The snapshot holds the state of the parent block, genesis, and no activation record:
+            // nothing had scheduled HF_Iara by then, and a later block can only schedule it for a
+            // height above its own. The rule is not active at the height of the header. That is a
+            // verdict, not a lack of information: the scriptless witness is not valid there.
+            Assert.IsFalse(implicitHeader.RequiresParentState(f.Snapshot));
+            Assert.IsFalse(implicitHeader.Verify(f.Settings, f.Snapshot));
             Assert.IsFalse(explicitHeader.RequiresParentState(f.Snapshot));
+
+            // Only a snapshot older than the parent block can not tell: it may predate the block that
+            // scheduled HF_Iara. There the header is kept undecided.
+            Header parent = new()
+            {
+                PrevHash = f.Genesis.Hash,
+                MerkleRoot = UInt256.Zero,
+                Timestamp = f.Genesis.Header.Timestamp + 15_000,
+                Index = 1,
+                PrimaryIndex = 0,
+                NextConsensus = UInt160.Zero,
+                Witness = f.Genesis.Header.Witness
+            };
+            Header onMissingParent = MakeHeader(2, parent.Hash, parent.Timestamp, UInt160.Zero,
+                s_currentKeys, f.M, [], f.Settings.Network);
+
+            Assert.IsTrue(onMissingParent.RequiresParentState(f.Snapshot));
         }
 
         [TestMethod]

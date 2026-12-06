@@ -245,7 +245,8 @@ namespace Neo.Network.P2P.Payloads
         /// <see cref="Hardfork.HF_Iara"/> may apply at the height of this header in that state: the
         /// script is then derived from the validator set held by the NEO native contract. A snapshot
         /// older than the parent block can not rule the rule out, so the header is reported as
-        /// depending on a state that is still missing.
+        /// depending on a state that is still missing. The state of the parent rules it out when it
+        /// holds no activation record for the hardfork, or one that starts above this header.
         /// </summary>
         /// <param name="snapshot">A snapshot holding the <see cref="PolicyContract"/> storage to consult.</param>
         /// <returns><see langword="true"/> if the witness may depend on the state of the parent block; otherwise, <see langword="false"/>.</returns>
@@ -253,13 +254,15 @@ namespace Neo.Network.P2P.Payloads
         {
             if (!Witness.VerificationScript.IsEmpty) return false;
 
-            // The rule can only be ruled out by the activation record, and a record is worth something only
-            // in a snapshot that holds the state of the parent block. An older snapshot may predate the
-            // block that scheduled HF_Iara, or the block that rescheduled it: read there, a height above
-            // this header proves nothing. Only the state of the parent decides; until then the header waits.
+            // A snapshot older than the parent block may predate the block that scheduled HF_Iara, or
+            // the block that rescheduled it: read there, a height above this header proves nothing. Only
+            // the state of the parent decides; until then the header waits.
             if (Index - 1 > NativeContract.Ledger.CurrentIndex(snapshot)) return true;
 
-            return !NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out uint height) || Index >= height;
+            // In the state of the parent, a record is conclusive for this height. No record means that
+            // nothing had scheduled HF_Iara by then, and a later block can only schedule it for a height
+            // above its own: the rule is not active here. That is a verdict, not a lack of information.
+            return NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out uint height) && Index >= height;
         }
 
         public Header Clone()
