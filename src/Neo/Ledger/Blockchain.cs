@@ -222,13 +222,13 @@ namespace Neo.Ledger
             Sender.Tell(new object());
         }
 
-        private void OnInventory(IInventory inventory, bool relay = true) => OnInventory(inventory, relay, false, false);
+        private void OnInventory(IInventory inventory, bool relay = true) => OnInventory(inventory, relay, false);
 
-        private void OnInventory(IInventory inventory, bool relay, bool rejudging, bool lastOfParked)
+        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked)
         {
             var result = inventory switch
             {
-                Block block => OnNewBlock(block, rejudging),
+                Block block => OnNewBlock(block),
                 Transaction transaction => OnNewTransaction(transaction),
                 ExtensiblePayload payload => OnNewExtensiblePayload(payload),
                 _ => throw new NotSupportedException()
@@ -246,14 +246,14 @@ namespace Neo.Ledger
             // verdict has been reported, so that the peers which sent the bad blocks are still known
             // and are cut off for it, and only with the last of them, so that a run of bad blocks
             // costs one round of requests and not one per block.
-            if (rejudging && lastOfParked && result == VerifyResult.Invalid && inventory is Block rejected
+            if (lastOfParked && result == VerifyResult.Invalid && inventory is Block rejected
                 && rejected.Index == NativeContract.Ledger.CurrentIndex(_system.StoreView) + 1)
             {
                 _system.TaskManager.Tell(new TaskManager.RetryHeight(rejected.Index));
             }
         }
 
-        private VerifyResult OnNewBlock(Block block, bool rejudging = false)
+        private VerifyResult OnNewBlock(Block block)
         {
             if (!block.TryGetHash(out var blockHash)) return VerifyResult.Invalid;
 
@@ -379,7 +379,7 @@ namespace Neo.Ledger
                         // validator set it must be checked against is not in the state yet. This is a lack of
                         // information, not a verdict: header sync pauses here and the blocks catch up first.
                         if (header.RequiresParentState(snapshot) && header.Index - 1 > currentHeight)
-                            _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index));
+                            _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index), Sender);
                         break;
                     }
                     if (!_system.HeaderCache.Add(header)) break;
@@ -439,7 +439,7 @@ namespace Neo.Ledger
                     OnNewHeaders(headers);
                     break;
                 case RejudgeParkedBlock rejudge:
-                    OnInventory(rejudge.Block, false, true, rejudge.Last);
+                    OnInventory(rejudge.Block, false, rejudge.Last);
                     break;
                 case Block block:
                     OnInventory(block, false);
