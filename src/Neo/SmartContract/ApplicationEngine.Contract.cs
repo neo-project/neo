@@ -30,7 +30,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The price of System.Contract.Call and CALLT since Huyao hardfork, in the unit of 1e-11 GAS.
         /// </summary>
-        private const long ContractCallPrice = 2205000;
+        internal const long ContractCallPrice = 2205000;
 
         /// <summary>
         /// The price of a single read from disk since Huyao hardfork, in the unit of 1e-11 GAS.

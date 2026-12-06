@@ -53,6 +53,7 @@
     "CALL": 2451,
     "CALL_L": 2451,
     "CALLA": 2927,
+    "CALLT": 2205000,
     "ABORT": 0,
     "ABORTMSG": 0,
     "TRY": 1753,

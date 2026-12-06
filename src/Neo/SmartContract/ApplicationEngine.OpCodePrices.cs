@@ -243,7 +243,6 @@ namespace Neo.SmartContract
             // put the fixed charge roughly near the worst case. Operand-sensitive charging was
             // considered and does not currently justify the additional complexity.
             StaticCoefficients = ParseStaticCoefficients(PricesV1);
-            StaticCoefficients[(byte)OpCode.CALLT] = ContractCallPrice;
         }
     }
 }
