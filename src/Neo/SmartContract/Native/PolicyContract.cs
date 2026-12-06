@@ -888,19 +888,12 @@ namespace Neo.SmartContract.Native
                 return false;
             }
 
-            // The record is written by the committee on chain, but this is also reachable from
-            // unauthenticated P2P input (a scriptless header is checked against it), so a record
-            // that does not hold a height counts as absent instead of throwing.
-            BigInteger value;
-            try
-            {
-                value = (BigInteger)item;
-            }
-            catch
-            {
-                height = 0;
-                return false;
-            }
+            // A record always holds a height: the committee schedules a hardfork on chain, and the
+            // heights of the configuration-managed ones are copied into the store when the last of
+            // them activates. This is read on the way of a header that any peer may send, though, so
+            // a value out of range for a height counts as absent instead of throwing. Any stored
+            // value reads as a number; only its range can be wrong.
+            BigInteger value = item;
             if (value < 0 || value > uint.MaxValue)
             {
                 height = 0;
