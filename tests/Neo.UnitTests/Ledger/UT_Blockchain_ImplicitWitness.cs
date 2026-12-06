@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Akka.Actor;
+using Akka.IO;
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -27,6 +28,7 @@ using Neo.Wallets;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Threading;
@@ -58,6 +60,9 @@ namespace Neo.UnitTests.Ledger
         };
 
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>Nonces for the peers at the other end of a connection, one per peer.</summary>
+        private uint _peerNonce = 0x50454552;
 
         /// <summary>
         /// Schedules HF_Iara from height 1 in the store of <paramref name="system"/>, the way the
@@ -162,6 +167,88 @@ namespace Neo.UnitTests.Ledger
             TestProbe verdicts = CreateTestProbe();
             system.ActorSystem.EventStream.Subscribe(verdicts.Ref, typeof(Blockchain.RelayResult));
             return verdicts;
+        }
+
+        /// <summary>
+        /// A peer at the other end of a connection of its own, as the node has them for real: the
+        /// <see cref="RemoteNode"/> of the system is wired to a probe in place of the TCP connection, so
+        /// whatever the node says to that peer is read off its wire. The handshake is done and the peer
+        /// is left registered with the task manager.
+        /// </summary>
+        private (IActorRef Node, TestProbe Wire) ConnectPeer(NeoSystem system, uint height)
+        {
+            TestProbe wire = CreateTestProbe();
+            IActorRef node = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system), wire,
+                new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333), new IPEndPoint(IPAddress.Loopback, 20334), new ChannelsConfig()));
+            uint nonce = _peerNonce++;
+            if (nonce == LocalNode.Nonce) nonce = _peerNonce++;
+            node.Tell(AsReceived(Message.Create(MessageCommand.Version, new VersionPayload
+            {
+                UserAgent = "implicit-witness-test",
+                Nonce = nonce,
+                Network = Settings.Network,
+                Timestamp = 1,
+                Version = LocalNode.ProtocolVersion,
+                Capabilities =
+                [
+                    new FullNodeCapability(height),
+                    new ServerCapability(NodeCapabilityType.TcpServer, 20333)
+                ]
+            })));
+            // The node answers with its verack and holds its queue back until that is acked.
+            wire.ExpectMsg<Tcp.Write>(Timeout, cancellationToken: CancellationToken.None);
+            node.Tell(Connection.Ack.Instance);
+            node.Tell(AsReceived(Message.Create(MessageCommand.Verack)));
+            return (node, wire);
+        }
+
+        private static Tcp.Received AsReceived(Message message) => new((ByteString)message.ToArray(false));
+
+        private static Message ParseOutbound(Tcp.Write write)
+        {
+            Assert.IsTrue(Message.TryDeserialize(write.Data, out var message) > 0, "the frame on the wire holds a message");
+            Assert.IsNotNull(message);
+            return message;
+        }
+
+        /// <summary>
+        /// Reads the wire of a peer up to the next message of the command asked for, acking each
+        /// frame on the way so that the queue of the node goes on. What the node asks a peer for,
+        /// and when, is what the tests read off the wire.
+        /// </summary>
+        private static Message TakeOutbound(IActorRef node, TestProbe wire, MessageCommand command)
+        {
+            DateTime deadline = DateTime.UtcNow + Timeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                object next = wire.ReceiveOne(deadline - DateTime.UtcNow);
+                Assert.IsInstanceOfType<Tcp.Write>(next, $"the node put on the wire in place of a {command}");
+                var write = (Tcp.Write)next;
+                node.Tell(Connection.Ack.Instance);
+                Message message = ParseOutbound(write);
+                if (message.Command == command) return message;
+            }
+            Assert.Fail($"The node put no {command} on the wire");
+            return null!;
+        }
+
+        /// <summary>
+        /// Reads all the node put on the wire of a peer since it was read last, until it has been
+        /// quiet for a while, acking the frames on the way. Nothing is skipped over: whether the
+        /// node cut the peer off is read here as well, as a TCP abort.
+        /// </summary>
+        private static IReadOnlyList<object> HearWire(IActorRef node, TestProbe wire, TimeSpan? quiet = null)
+        {
+            var heard = new List<object>();
+            TimeSpan idle = quiet ?? TimeSpan.FromMilliseconds(300);
+            for (int i = 0; i < 64; i++)
+            {
+                object next = wire.ReceiveOne(idle);
+                if (next is null) break;
+                if (next is Tcp.Write) node.Tell(Connection.Ack.Instance);
+                heard.Add(next);
+            }
+            return heard;
         }
 
         [TestMethod]
@@ -827,6 +914,159 @@ namespace Neo.UnitTests.Ledger
             Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
             Assert.AreEqual(1, system.HeaderCache.Count);
             Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
+        }
+
+        [TestMethod]
+        public void Header_ScriptlessWitness_ActivationMovedByTheParent_IsNotTakenFromAnOlderState()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            TestProbe verdicts = WatchVerdicts(system);
+            // The store schedules HF_Iara for block 2. The block whose header is only cached so far,
+            // block 1, moves it to block 4, as the committee may while it is not in force yet. From
+            // the state of block 1 on, the validators of block 2 sign with their script as before.
+            const uint MovedTo = 4;
+            ActivateIara(system, height: 2);
+            void OnCommitting(NeoSystem _, Block block, DataCache snapshot, IReadOnlyList<Blockchain.ApplicationExecuted> __)
+            {
+                if (block.Index != 1) return;
+                snapshot.GetAndChange(
+                    StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()),
+                    () => new StorageItem())!.Set(MovedTo);
+            }
+            Blockchain.Committing += OnCommitting;
+            try
+            {
+                Block genesis = NativeContract.Ledger.GetBlock(system.StoreView, 0);
+                Header header1 = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 5, scriptless: false);
+                Header header2 = MakeHeader(2, header1.Hash, header1.Timestamp, s_currentKeys, 5, scriptless: true);
+                TestProbe peer = RegisterPeer(system, height: 10);
+                peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+
+                // First the header arrives while the state is still at genesis. Read there, the record
+                // says the hardfork is in force at this header, and the witness is good under it. But the
+                // block that is still missing may have moved the activation, and only its state can tell:
+                // the header waits for it. It is not taken into the header cache, which keeps what it is
+                // given for good.
+                peer.Send(system.Blockchain, new[] { header1, header2 });
+                AwaitAssert(
+                    () => Assert.AreEqual(1, system.HeaderCache.Count, $"last={system.HeaderCache.Last?.Index}"),
+                    Timeout, cancellationToken: CancellationToken.None);
+                Assert.IsNull(system.HeaderCache[2]);
+                Message request = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+                Assert.AreEqual(1u, ((GetBlockByIndexPayload)request.Payload!).IndexStart);
+
+                // The block order: the block itself arrives while the state is still at genesis, and is
+                // kept for the state of its parent, its witness not judged yet.
+                Block block2 = new() { Header = header2, Transactions = [] };
+                peer.Send(system.Blockchain, block2);
+                Assert.AreEqual(VerifyResult.UnableToVerify, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block, Timeout, cancellationToken: CancellationToken.None).Result);
+
+                // Block 1 is persisted and moves the activation. The block kept for height 2 is taken up
+                // again and judged from the state of its parent: the rule does not apply there, and the
+                // witness is not what the rule before it asks for. The same verdict as the header order.
+                Block block1 = new() { Header = header1, Transactions = [] };
+                peer.Send(system.TaskManager, block1);
+                peer.Send(system.Blockchain, block1);
+                peer.FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+                Assert.AreEqual(VerifyResult.Invalid, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block && r.Result == VerifyResult.Invalid, Timeout, cancellationToken: CancellationToken.None).Result);
+                AwaitAssert(
+                    () => Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                    Timeout, cancellationToken: CancellationToken.None);
+                Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(system.StoreView, Hardfork.HF_Iara, out uint moved));
+                Assert.AreEqual(MovedTo, moved);
+                peer.ReceiveWhile<object>(_ => true, TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
+
+                // The header order once more: the same header arrives now that the state of its parent is
+                // there. Headers are asked for on the periodic tick, and the session is not held back any
+                // more, nothing being missing now. The verdict is the one the waiting header was given: not
+                // taken. Both are read from the state of the parent, where block 1 moved the hardfork past
+                // this header, so the rule does not apply and the witness is not what the rule before it asks for.
+                system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
+                peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+                peer.Send(system.Blockchain, new[] { header2 });
+                Message again = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+                Assert.AreEqual(2u, ((GetBlockByIndexPayload)again.Payload!).IndexStart, "asked for the same header again: it was not taken");
+                // Block 1 left the header cache as it was persisted, so the cache holds nothing.
+                Assert.AreEqual(0, system.HeaderCache.Count);
+                Assert.IsNull(system.HeaderCache[2]);
+
+                // The header is good where the activation is at the height the store had it, which is
+                // all the state of genesis knew: it is the move that it is judged by.
+                using StoreCache stale = system.GetSnapshotCache();
+                StorageKey record = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
+                stale.Delete(record);
+                stale.Add(record, new StorageItem(2u));
+                Assert.IsTrue(header2.Verify(Settings, stale, system.HeaderCache));
+            }
+            finally
+            {
+                Blockchain.Committing -= OnCommitting;
+            }
+        }
+
+        [TestMethod]
+        public void Sync_HeightAskedForAgain_IsAnsweredOverTheConnection_AndOnlyTheBadCopyHasItsSenderCutOff()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            TestProbe verdicts = WatchVerdicts(system);
+            (Header header1, Header header2) = MakeHeaders(system);
+            Block block1 = new() { Header = header1, Transactions = [] };
+            Block block2 = new() { Header = header2, Transactions = [] };
+            // The same block as far as its hash goes, the hash leaving the witness out: one signature short.
+            Block bad = new() { Header = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 4, scriptless: true), Transactions = [] };
+            Assert.AreEqual(block2.Hash, bad.Hash);
+
+            // Two peers, each at the other end of a connection of its own. The honest one brings the
+            // headers; the other is asked for headers too, like any peer, and has nothing to say to that.
+            (IActorRef honest, TestProbe honestWire) = ConnectPeer(system, height: 10);
+            (IActorRef liar, TestProbe liarWire) = ConnectPeer(system, height: 10);
+            TakeOutbound(honest, honestWire, MessageCommand.GetHeaders);
+            TakeOutbound(liar, liarWire, MessageCommand.GetHeaders);
+
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Headers, HeadersPayload.Create(header1, header2))));
+            AwaitAssert(
+                () => Assert.AreEqual(1, system.HeaderCache.Count, $"last={system.HeaderCache.Last?.Index}"),
+                Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(1u, ((GetBlockByIndexPayload)TakeOutbound(honest, honestWire, MessageCommand.GetBlockByIndex).Payload!).IndexStart);
+
+            // The bad copy comes first and is kept for the height, the state of block 1 being missing.
+            // The honest one, of the same hash, is not: the place for that hash is taken.
+            liar.Tell(AsReceived(Message.Create(MessageCommand.Block, bad)));
+            Assert.AreEqual(VerifyResult.UnableToVerify, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block, Timeout, cancellationToken: CancellationToken.None).Result);
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block2)));
+            Assert.AreEqual(VerifyResult.UnableToVerify, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block, Timeout, cancellationToken: CancellationToken.None).Result);
+
+            // The blocks catch up: block 1 is persisted, with the elected set in the state. The copy
+            // kept for height 2 is taken up again and judged, and it is bad. The peer that sent it is
+            // cut off, and only that one: the honest peer sent the same hash, and is not taken for it.
+            ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block1)));
+            liarWire.FishForMessage<Tcp.Abort>(_ => true, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(VerifyResult.Invalid, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block && r.Result == VerifyResult.Invalid, Timeout, cancellationToken: CancellationToken.None).Result);
+            AwaitAssert(
+                () => Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+
+            // Height 2 is the one the chain needs next and nothing is kept for it any more, so it is
+            // asked for again, from the honest connection. That connection has the hash of the block
+            // down as known, from the copy it sent before, and would drop the answer: it takes one copy again.
+            IReadOnlyList<object> said = HearWire(honest, honestWire, TimeSpan.FromMilliseconds(500));
+            Assert.IsFalse(said.OfType<Tcp.Abort>().Any() || said.OfType<Tcp.Close>().Any(),
+                $"the honest peer is cut off over a bad copy of the same hash that another peer sent; on the wire: {string.Join(", ", said.Select(m => m.GetType().Name))}");
+            Message[] requests = said.OfType<Tcp.Write>().Select(ParseOutbound).Where(m => m.Command == MessageCommand.GetBlockByIndex).ToArray();
+            Assert.IsTrue(requests.Any(m => ((GetBlockByIndexPayload)m.Payload!).IndexStart == 2u),
+                $"height 2 is asked for again over the connection; asked: {string.Join(", ", requests.Select(m => ((GetBlockByIndexPayload)m.Payload!).IndexStart))}");
+
+            // The honest peer answers with the very block it sent before, and this time it is taken:
+            // the chain goes on, and the honest peer stays connected.
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block2)));
+            AwaitAssert(
+                () => Assert.AreEqual(2u, NativeContract.Ledger.CurrentIndex(system.StoreView)),
+                Timeout, cancellationToken: CancellationToken.None);
+            IReadOnlyList<object> rest = HearWire(honest, honestWire, TimeSpan.FromMilliseconds(500));
+            Assert.IsFalse(rest.OfType<Tcp.Abort>().Any() || rest.OfType<Tcp.Close>().Any(), "the honest peer stays connected");
+            Sys.Stop(honest);
         }
     }
 }

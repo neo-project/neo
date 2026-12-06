@@ -33,6 +33,14 @@ namespace Neo.Network.P2P
         internal record StartProtocol;
         internal record Relay(IInventory Inventory);
 
+        /// <summary>
+        /// Sent by <see cref="TaskManager"/> along with <see cref="TaskManager.RetryHeight"/>, when it asks
+        /// for the block at <see cref="Index"/> again after every copy it kept for that height proved bad.
+        /// This connection has the hash of the block down as received already and would drop the answer;
+        /// one more copy of it is taken.
+        /// </summary>
+        internal record AllowRepeat(uint Index);
+
         internal const int MaxQueuedMessages = 1024;
         internal const long MaxQueuedBytes = 256L * 1024 * 1024; // 256 MiB per connection, shared by both queues.
         private long _queuedBytes;
@@ -211,6 +219,9 @@ namespace Neo.Network.P2P
                     break;
                 case Relay relay:
                     OnRelay(relay.Inventory);
+                    break;
+                case AllowRepeat allow:
+                    _repeatAllowed = allow.Index;
                     break;
                 case StartProtocol _:
                     OnStartProtocol();

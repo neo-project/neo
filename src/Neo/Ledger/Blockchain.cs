@@ -86,12 +86,18 @@ namespace Neo.Ledger
         internal record Initialize;
         /// <summary>
         /// A block that was parked for want of the state of its parent, taken up again.
+        /// <paramref name="Source"/> is the peer that sent this copy, kept for the verdict on it.
         /// <paramref name="Last"/> tells that it is the last one of the list it was parked in.
         /// </summary>
-        private record RejudgeParkedBlock(Block Block, bool Last);
+        private record RejudgeParkedBlock(Block Block, IActorRef Source, bool Last);
         private class UnverifiedBlocksList
         {
-            public List<Block> Blocks { get; } = [];
+            /// <summary>
+            /// The blocks kept for the height, each with the peer that sent it. The hash of a block does not
+            /// cover its witness, so copies of one block with different witnesses share a hash and are told
+            /// apart only by who sent which.
+            /// </summary>
+            public List<(Block Block, IActorRef Source)> Blocks { get; } = [];
             /// <summary>
             /// The hash each peer has sent for this height. A peer that sends a second, different block
             /// for one height is not relaying a chain; a peer that sends the same block twice is.
@@ -180,14 +186,14 @@ namespace Neo.Ledger
             list.Nodes[Sender] = block.Hash;
 
             // Check if any block with the hash being added already exists on possible candidates to be processed
-            foreach (var unverifiedBlock in list.Blocks)
+            foreach (var (kept, _) in list.Blocks)
             {
-                if (block.Hash == unverifiedBlock.Hash)
+                if (block.Hash == kept.Hash)
                     return;
             }
 
             // Honest peers all relay the same block, so only a handful of copies is worth keeping.
-            if (list.Blocks.Count < MaxBlocksAwaitingState) list.Blocks.Add(block);
+            if (list.Blocks.Count < MaxBlocksAwaitingState) list.Blocks.Add((block, Sender));
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -224,7 +230,12 @@ namespace Neo.Ledger
 
         private void OnInventory(IInventory inventory, bool relay = true) => OnInventory(inventory, relay, false);
 
-        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked)
+        /// <summary>
+        /// Takes an inventory up. <paramref name="lastOfParked"/> tells that it is the last one of a list of
+        /// blocks that were parked for want of the state of their parent, and <paramref name="parkedSource"/>
+        /// is the peer that sent this copy in that case.
+        /// </summary>
+        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked, IActorRef? parkedSource = null)
         {
             var result = inventory switch
             {
@@ -237,15 +248,20 @@ namespace Neo.Ledger
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
-            SendRelayResult(inventory, result);
+            // The verdict on a copy that was parked is about that copy, not about the hash: every honest peer sent
+            // the same one, with a good witness. So it is not handed round to the sessions, which would cut the honest
+            // ones off along with the peer that sent this copy; that one is cut off here. It is published all the same.
+            SendRelayResult(inventory, result, tellTaskManager: parkedSource is null);
+            if (parkedSource is not null && result == VerifyResult.Invalid)
+                parkedSource.Tell(new Connection.Close { Abort = true });
 
             // Every block kept for one height has been taken up again and none of them is good, and
             // that height is the one the chain needs next. The task manager has it down as received
             // from every session, so nobody would ever ask for it again and the node would wait for a
             // block that does not come: the height is asked for again. It is asked for after the
-            // verdict has been reported, so that the peers which sent the bad blocks are still known
-            // and are cut off for it, and only with the last of them, so that a run of bad blocks
-            // costs one round of requests and not one per block.
+            // verdict on every copy, so that the peers that sent the bad ones are cut off first and
+            // are not asked, and only with the last of them, so that a run of bad blocks costs one
+            // round of requests and not one per block.
             if (lastOfParked && result == VerifyResult.Invalid && inventory is Block rejected
                 && rejected.Index == NativeContract.Ledger.CurrentIndex(_system.StoreView) + 1)
             {
@@ -340,7 +356,8 @@ namespace Neo.Ledger
                 if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
                     for (int i = 0; i < unverifiedBlocks.Blocks.Count; i++)
-                        Self.Tell(new RejudgeParkedBlock(unverifiedBlocks.Blocks[i], i == unverifiedBlocks.Blocks.Count - 1), ActorRefs.NoSender);
+                        Self.Tell(new RejudgeParkedBlock(unverifiedBlocks.Blocks[i].Block, unverifiedBlocks.Blocks[i].Source,
+                            i == unverifiedBlocks.Blocks.Count - 1), ActorRefs.NoSender);
                 }
             }
             else
@@ -442,7 +459,7 @@ namespace Neo.Ledger
                     OnNewHeaders(headers);
                     break;
                 case RejudgeParkedBlock rejudge:
-                    OnInventory(rejudge.Block, false, rejudge.Last);
+                    OnInventory(rejudge.Block, false, rejudge.Last, rejudge.Source);
                     break;
                 case Block block:
                     OnInventory(block, false);
@@ -633,7 +650,7 @@ namespace Neo.Ledger
             return Akka.Actor.Props.Create(() => new Blockchain(system)).WithMailbox("blockchain-mailbox");
         }
 
-        private void SendRelayResult(IInventory inventory, VerifyResult result)
+        private void SendRelayResult(IInventory inventory, VerifyResult result, bool tellTaskManager = true)
         {
             RelayResult rr = new(inventory, result);
             Sender.Tell(rr);
@@ -645,6 +662,8 @@ namespace Neo.Ledger
             }
 
             Context.System.EventStream.Publish(rr);
+            // The task manager cuts off the sessions that sent a block this reports as invalid.
+            if (tellTaskManager) _system.TaskManager.Tell(rr);
         }
 
         private static ImmutableHashSet<UInt160> UpdateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot)

@@ -406,19 +406,31 @@ namespace Neo.SmartContract
                     // consensus address recorded by the previous header. That address was fixed by the previous block, so
                     // the validator set may be read from any state that holds the same one; a state that holds another set,
                     // or none at all, leaves the form to the rule that applied before the hardfork.
+                    //
+                    // Whether the hardfork is in force is read at the height of the header, as far as the state of its
+                    // parent block goes. A state older than that may predate the block that scheduled the hardfork, or
+                    // the block that moved it to another height: read there, an activation proves nothing. The rule is
+                    // then applied only if it is in force at the height the state did reach, from where the blocks in
+                    // between can not take it back. Otherwise the witness is left to the rule that applied before the
+                    // hardfork, and a header that waits for the state of its parent is taken up again once it is there.
                     byte[]? consensusScript = null;
                     Header? header = verifiable as Header ?? (verifiable as Block)?.Header;
-                    if (header is not null && PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, header.Index))
+                    if (header is not null)
                     {
-                        try
+                        uint currentIndex = NativeContract.Ledger.CurrentIndex(snapshot);
+                        uint decidedAt = currentIndex + 1 < header.Index ? currentIndex : header.Index;
+                        if (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, decidedAt))
                         {
-                            byte[] derived = NativeContract.NEO.GetNextBlockVerificationScript(snapshot, settings.ValidatorsCount);
-                            if (hash.Equals(derived.ToScriptHash())) consensusScript = derived;
-                        }
-                        catch (Exception)
-                        {
-                            // The validator set cannot be read from the state. That counts as "not equal": this is
-                            // reachable from unauthenticated P2P input, so the node must not fail over it.
+                            try
+                            {
+                                byte[] derived = NativeContract.NEO.GetNextBlockVerificationScript(snapshot, settings.ValidatorsCount);
+                                if (hash.Equals(derived.ToScriptHash())) consensusScript = derived;
+                            }
+                            catch (Exception)
+                            {
+                                // The validator set cannot be read from the state. That counts as "not equal": this is
+                                // reachable from unauthenticated P2P input, so the node must not fail over it.
+                            }
                         }
                     }
 

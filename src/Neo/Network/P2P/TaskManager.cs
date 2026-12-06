@@ -55,7 +55,9 @@ namespace Neo.Network.P2P
         /// Sent by <see cref="Ledger.Blockchain"/> when the blocks it kept for <see cref="Index"/> are
         /// all invalid now that the state of their parent is there, and that height is the one the
         /// chain needs next. Every session has it down as received, so it has to be forgotten before
-        /// anybody is asked for it again; otherwise the node waits for a block that never comes.
+        /// anybody is asked for it again; otherwise the node waits for a block that never comes. The
+        /// connections have its hash down as known too, so they would drop the answer: each is told
+        /// to take one copy of that block again.
         /// </summary>
         /// <param name="Index">The index of the block to ask for again.</param>
         internal record RetryHeight(uint Index);
@@ -109,7 +111,8 @@ namespace Neo.Network.P2P
             // Exactly the same as mempool
             _knownHashes = new HashSetCache<UInt256>(Math.Max(100, system.MemPool.Capacity));
             Context.System.EventStream.Subscribe(Self, typeof(Blockchain.PersistCompleted));
-            Context.System.EventStream.Subscribe(Self, typeof(Blockchain.RelayResult));
+            // The verdicts of the ledger come from it directly: the ones on a block it kept for want of a
+            // state are not broadcast, as they are about one copy and not about the peers that sent the same hash.
         }
 
         private void OnHeaderStall(HeaderStall stall)
@@ -451,6 +454,9 @@ namespace Neo.Network.P2P
 
             foreach (var (actor, session) in sessions)
             {
+                // The connection has the hash of the block down as known and would drop the answer: it is
+                // told to take one copy again, before the request reaches it.
+                actor.Tell(new RemoteNode.AllowRepeat(retry.Index));
                 RequestTasks(actor, session);
             }
         }
