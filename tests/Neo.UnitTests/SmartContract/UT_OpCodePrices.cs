@@ -57,17 +57,26 @@ namespace Neo.UnitTests.SmartContract
         public void StaticCoefficientsComeFromPricesV1()
         {
             var prices = ((JObject)LoadPricesV1()["static"]!).Properties;
-            Assert.HasCount(129, prices);
+            Assert.HasCount(130, prices);
             for (int i = 0; i <= byte.MaxValue; i++)
             {
                 var name = ((OpCode)i).ToString();
-                if (i == (byte)OpCode.CALLT) continue;
                 var expected = prices.TryGetValue(name, out var value) ? value!.GetInt32() : 0;
                 Assert.AreEqual(expected, ApplicationEngine.StaticCoefficients[i], $"{name} static coefficient mismatch");
             }
             Assert.AreEqual(2798, ApplicationEngine.StaticCoefficients[(byte)OpCode.PUSHINT8]);
             Assert.AreEqual(1648443, ApplicationEngine.StaticCoefficients[(byte)OpCode.MODPOW]);
             Assert.AreEqual(2205000, ApplicationEngine.StaticCoefficients[(byte)OpCode.CALLT]);
+        }
+
+        [TestMethod]
+        public void CalltPriceMatchesContractCallPrice()
+        {
+            // CALLT and System.Contract.Call share ContractCallPrice, which the InteropPrice
+            // attribute needs as a constant, so the JSON entry must stay equal to it.
+            var prices = (JObject)LoadPricesV1()["static"]!;
+            Assert.AreEqual(ApplicationEngine.ContractCallPrice, prices[nameof(OpCode.CALLT)]!.GetInt32());
+            Assert.AreEqual(ApplicationEngine.ContractCallPrice, ApplicationEngine.StaticCoefficients[(byte)OpCode.CALLT]);
         }
 
         [TestMethod]
