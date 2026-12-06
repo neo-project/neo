@@ -367,8 +367,9 @@ namespace Neo.Ledger
                     if (header.Index < headerHeight + 1) continue;
 
                     // A header that breaks a rule which holds whatever the state of its parent is can
-                    // never become valid, so there is nothing to wait for: it must not pause header sync,
-                    // or one such header from one peer would hold the headers of every other peer back.
+                    // never become valid, so there is nothing to wait for: it is not reported as one
+                    // that waits for a state. It would only hold the session that sent it back, for
+                    // nothing, until the blocks catch up.
                     var prevHeader = _system.HeaderCache.Last;
                     if (prevHeader is not null && header.IsInvalidRegardlessOfParentState(_system.Settings, prevHeader))
                         break;
@@ -377,7 +378,9 @@ namespace Neo.Ledger
                     {
                         // The header omits its verification script and its parent is only a cached header, so the
                         // validator set it must be checked against is not in the state yet. This is a lack of
-                        // information, not a verdict: header sync pauses here and the blocks catch up first.
+                        // information, not a verdict. The task manager is told which session sent it, and that
+                        // session is asked for blocks instead until they catch up. Only that one: a header made
+                        // up by a peer can not be told from an honest one as long as the state is missing.
                         if (header.RequiresParentState(snapshot) && header.Index - 1 > currentHeight)
                             _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index), Sender);
                         break;

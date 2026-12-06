@@ -20,6 +20,8 @@ using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract.Native;
 using System;
+using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 
 namespace Neo.UnitTests.Network.P2P
@@ -27,16 +29,28 @@ namespace Neo.UnitTests.Network.P2P
     /// <summary>
     /// Covers <see cref="TaskManager.HeaderStall"/>: a header whose witness is only verified against
     /// the state of its parent block, which is not persisted yet, can not be taken. The session that
-    /// reported it is asked for blocks instead, and once more than one session has reported one, so is
-    /// every other session: a single peer can not hold the headers of every other peer back. Port of
-    /// UT_TaskManager_HeaderStall of the reference implementation (neo-native-core), adapted to the
-    /// per-session rule.
+    /// reported it is asked for blocks instead until the state is persisted, and only that session: a
+    /// report can not be checked, so it must never hold anybody else back. The file started as a port
+    /// of UT_TaskManager_HeaderStall of the reference implementation (neo-native-core) and was
+    /// extended since.
     /// </summary>
+    /// <remarks>
+    /// A peer is only used to observe what it is asked for while it holds no request of that kind.
+    /// At most three sessions can have a request for headers out at once, and the heights asked for
+    /// by height are not asked of a second session, so a peer that still holds one would be sent
+    /// nothing either way. Every height a peer is asked for is asked for in one request, so once it
+    /// has answered a request for headers there is nothing left to ask it for by height.
+    /// </remarks>
     [TestClass]
     public class UT_TaskManager_HeaderStall : TestKit
     {
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan Silence = TimeSpan.FromMilliseconds(300);
+
+        /// <summary>
+        /// How far ahead of the height it is registered for a peer says it is.
+        /// </summary>
+        private const uint Ahead = 10;
 
         public UT_TaskManager_HeaderStall()
             : base($"remote-node-mailbox {{ mailbox-type: \"{typeof(RemoteNodeMailbox).AssemblyQualifiedName}\" }}")
@@ -74,13 +88,13 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         /// <summary>
-        /// Registers a fresh peer whose last block index is ten blocks ahead of <paramref name="height"/>,
-        /// as coming from the probe, so that its session is keyed by the probe.
+        /// Registers a fresh peer whose last block index is <see cref="Ahead"/> blocks ahead of
+        /// <paramref name="height"/>, as coming from the probe, so that its session is keyed by the probe.
         /// </summary>
         private TestProbe RegisterPeer(TestActorRef<TaskManager> taskManager, uint height)
         {
             var peer = CreateTestProbe();
-            taskManager.Receive(new TaskManager.Register(MakeVersion(height + 10)), peer.Ref);
+            taskManager.Receive(new TaskManager.Register(MakeVersion(height + Ahead)), peer.Ref);
             return peer;
         }
 
@@ -91,12 +105,12 @@ namespace Neo.UnitTests.Network.P2P
         {
             return peer.ExpectMsg<Message>(
                 m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex,
-                Timeout, cancellationToken: CancellationToken.None);
+                Timeout, "a request for headers, or for blocks by height", cancellationToken: CancellationToken.None);
         }
 
         /// <summary>
-        /// Registers a fresh peer that is ten blocks ahead of <paramref name="height"/> and returns its
-        /// first request.
+        /// Registers a fresh peer that is <see cref="Ahead"/> blocks ahead of <paramref name="height"/> and
+        /// returns its first request.
         /// </summary>
         private Message RequestFromNewPeer(TestActorRef<TaskManager> taskManager, uint height)
         {
@@ -105,8 +119,8 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         /// <summary>
-        /// Registers a fresh peer that is ten blocks ahead of <paramref name="height"/>, takes its first
-        /// request and leaves it connected.
+        /// Registers a fresh peer that is <see cref="Ahead"/> blocks ahead of <paramref name="height"/>, takes
+        /// its first request and leaves it connected.
         /// </summary>
         private TestProbe RegisterQuietPeer(TestActorRef<TaskManager> taskManager, uint height)
         {
@@ -125,8 +139,8 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         /// <summary>
-        /// Registers a fresh peer that is ten blocks ahead of <paramref name="height"/> and has it report
-        /// a waiting header, so that it is not asked for headers any more.
+        /// Registers a fresh peer that is <see cref="Ahead"/> blocks ahead of <paramref name="height"/> and has
+        /// it report a waiting header, so that it is not asked for headers any more.
         /// </summary>
         private TestProbe RegisterStalledPeer(TestActorRef<TaskManager> taskManager, uint height, uint index)
         {
@@ -141,6 +155,27 @@ namespace Neo.UnitTests.Network.P2P
         private static void AnswerHeaderRequest(TestActorRef<TaskManager> taskManager, TestProbe peer)
         {
             taskManager.Receive(Array.Empty<Header>(), peer.Ref);
+        }
+
+        /// <summary>
+        /// The peer delivers the block at <paramref name="index"/>, which is persisted right after. A
+        /// session is taken up again on a block it delivered itself once that block is persisted, so
+        /// this is the occasion on which a hold that ended too early would show.
+        /// </summary>
+        private static void DeliverAndPersist(TestActorRef<TaskManager> taskManager, TestProbe peer, uint index)
+        {
+            taskManager.Receive(MakeBlock(index), peer.Ref);
+            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(index)));
+        }
+
+        /// <summary>
+        /// The stalls the task manager holds at the moment, by session.
+        /// </summary>
+        private static IDictionary<IActorRef, uint> GetHeaderStalls(TestActorRef<TaskManager> taskManager)
+        {
+            var field = typeof(TaskManager).GetField("_headerStalls", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(field, "TaskManager._headerStalls is not there any more; these tests read it to tell a kept stall from a dropped one");
+            return (IDictionary<IActorRef, uint>)field!.GetValue(taskManager.UnderlyingActor)!;
         }
 
         [TestMethod]
@@ -167,31 +202,34 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(MessageCommand.GetBlockByIndex, request.Command);
             var payload = (GetBlockByIndexPayload)request.Payload!;
             Assert.AreEqual(currentHeight + 1, payload.IndexStart);
-            Assert.AreEqual((short)10, payload.Count);
+            Assert.AreEqual((short)Ahead, payload.Count);
 
             Sys.Stop(taskManager);
         }
 
         [TestMethod]
-        public void HeaderStall_SecondSessionPausesHeaderSyncForEveryPeer()
+        public void HeaderStall_StalledSessions_HoldBackOnlyThemselves()
         {
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            var honest = RegisterQuietPeer(taskManager, currentHeight);
 
-            // Two sessions report a waiting header. The answer of any peer to a request for headers would
-            // be that same header from now on, so no headers are asked for any more.
-            RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
-            var second = RegisterPeer(taskManager, currentHeight);
-            Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(second).Command);
-            ReportHeaderStall(taskManager, second, currentHeight + 3);
+            // A peer can report a waiting header for one it made up: while the state of the parent is
+            // missing, that can not be told from an honest report. So a report is only ever held
+            // against the session that made it, whatever it says and however many sessions report.
+            var first = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
+            AnswerHeaderRequest(taskManager, first);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(first).Command);
+            var second = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 7);
+            AnswerHeaderRequest(taskManager, second);
 
-            // A peer that connects after that is asked for blocks right away, in the ordinary window.
-            Message request = RequestFromNewPeer(taskManager, currentHeight);
-            Assert.AreEqual(MessageCommand.GetBlockByIndex, request.Command);
-            var payload = (GetBlockByIndexPayload)request.Payload!;
-            Assert.AreEqual(currentHeight + 1, payload.IndexStart);
-            Assert.AreEqual((short)10, payload.Count);
+            // Nobody else is held back. A peer that connects after both reports is asked for headers...
+            Assert.AreEqual(MessageCommand.GetHeaders, RequestFromNewPeer(taskManager, currentHeight).Command);
+
+            // ...and so is a session that was there all along, as soon as it answers its request.
+            AnswerHeaderRequest(taskManager, honest);
+            Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(honest).Command);
 
             Sys.Stop(taskManager);
         }
@@ -202,42 +240,31 @@ namespace Neo.UnitTests.Network.P2P
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
 
-            // The lowest waiting header of a session decides when its stall ends, and with it the pause
-            // that a second session keeps up only as long as both are waiting.
-            var laterThenEarlier = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var p1 = RegisterQuietPeer(laterThenEarlier, currentHeight);
-            ReportHeaderStall(laterThenEarlier, p1, currentHeight + 5);
-            ReportHeaderStall(laterThenEarlier, p1, currentHeight + 3);
-            var p2 = RegisterStalledPeer(laterThenEarlier, currentHeight, currentHeight + 4);
-            laterThenEarlier.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
-            laterThenEarlier.Receive(new TaskManager.Timer());
-            Message resumed = RequestFromNewPeer(laterThenEarlier, currentHeight + 2);
+            // The lowest waiting header of a session decides when its hold ends, whichever was
+            // reported first. A lower one reported afterwards is the one waited for...
+            var higherThenLower = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            var p1 = RegisterQuietPeer(higherThenLower, currentHeight);
+            ReportHeaderStall(higherThenLower, p1, currentHeight + 5);
+            ReportHeaderStall(higherThenLower, p1, currentHeight + 3);
+            AnswerHeaderRequest(higherThenLower, p1);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(p1).Command);
+            higherThenLower.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
+            higherThenLower.Receive(new TaskManager.Timer());
+            Message resumed = ConsumeRequest(p1);
             Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
             Assert.AreEqual(currentHeight + 3, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
-            Sys.Stop(laterThenEarlier);
+            Sys.Stop(higherThenLower);
 
-            // The same the other way round: the earlier one is still the one that is waited for.
-            var earlierThenLater = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var p3 = RegisterQuietPeer(earlierThenLater, currentHeight);
-            ReportHeaderStall(earlierThenLater, p3, currentHeight + 4);
-            ReportHeaderStall(earlierThenLater, p3, currentHeight + 2);
-            var p4 = RegisterStalledPeer(earlierThenLater, currentHeight, currentHeight + 3);
-            earlierThenLater.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 1)));
-            earlierThenLater.Receive(new TaskManager.Timer());
-            Message released = RequestFromNewPeer(earlierThenLater, currentHeight + 1);
-            Assert.AreEqual(MessageCommand.GetHeaders, released.Command);
-            Assert.AreEqual(currentHeight + 2, ((GetBlockByIndexPayload)released.Payload!).IndexStart);
-            Sys.Stop(earlierThenLater);
-
-            // A higher one reported afterwards does not move the waiting point up.
+            // ...and a higher one reported afterwards does not move the waiting point up.
             var lowerThenHigher = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var p5 = RegisterQuietPeer(lowerThenHigher, currentHeight);
-            ReportHeaderStall(lowerThenHigher, p5, currentHeight + 3);
-            ReportHeaderStall(lowerThenHigher, p5, currentHeight + 5);
-            var p6 = RegisterStalledPeer(lowerThenHigher, currentHeight, currentHeight + 4);
+            var p2 = RegisterQuietPeer(lowerThenHigher, currentHeight);
+            ReportHeaderStall(lowerThenHigher, p2, currentHeight + 3);
+            ReportHeaderStall(lowerThenHigher, p2, currentHeight + 5);
+            AnswerHeaderRequest(lowerThenHigher, p2);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(p2).Command);
             lowerThenHigher.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
             lowerThenHigher.Receive(new TaskManager.Timer());
-            Message settled = RequestFromNewPeer(lowerThenHigher, currentHeight + 2);
+            Message settled = ConsumeRequest(p2);
             Assert.AreEqual(MessageCommand.GetHeaders, settled.Command);
             Assert.AreEqual(currentHeight + 3, ((GetBlockByIndexPayload)settled.Payload!).IndexStart);
             Sys.Stop(lowerThenHigher);
@@ -249,23 +276,26 @@ namespace Neo.UnitTests.Network.P2P
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var p1 = RegisterQuietPeer(taskManager, currentHeight);
-            ReportHeaderStall(taskManager, p1, currentHeight + 5);
-            ReportHeaderStall(taskManager, p1, currentHeight + 3);
-            RegisterStalledPeer(taskManager, currentHeight, currentHeight + 4);
+            var peer = RegisterQuietPeer(taskManager, currentHeight);
+            ReportHeaderStall(taskManager, peer, currentHeight + 5);
+            ReportHeaderStall(taskManager, peer, currentHeight + 3);
+            AnswerHeaderRequest(taskManager, peer);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(peer).Command);
 
-            // The next block settles neither of the two lowest ones: still no headers. A peer that
-            // connects now is asked for blocks right away; one that is further ahead is used for it,
-            // since the ordinary window is out to the first session already.
+            // The next block is not the one the lower header waits for: the tick leaves the hold in
+            // place. Nothing is left to ask the peer for by height, so it is asked for nothing.
             taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 1)));
             taskManager.Receive(new TaskManager.Timer());
-            var late = RegisterPeer(taskManager, currentHeight + 10);
-            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(late).Command);
+            peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
-            // It takes the block right before the lower one, and the tick after it, to end the wait.
-            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
+            // It takes the block right before that header, and the tick after it, to end the hold:
+            // the peer delivered that block and it is persisted, so its session is taken up again on
+            // it, and not for headers.
+            DeliverAndPersist(taskManager, peer, currentHeight + 2);
+            peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
+
             taskManager.Receive(new TaskManager.Timer());
-            Message resumed = ConsumeRequest(late);
+            Message resumed = ConsumeRequest(peer);
             Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
             Assert.AreEqual(currentHeight + 3, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
 
@@ -278,10 +308,9 @@ namespace Neo.UnitTests.Network.P2P
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
             var peer = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
 
-            // Stalled, the answer of the peer to its request for headers is followed by a request for blocks.
+            // Stalled, the answer of the peer to its request for headers is followed by one for blocks.
             AnswerHeaderRequest(taskManager, peer);
             Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(peer).Command);
 
@@ -290,12 +319,13 @@ namespace Neo.UnitTests.Network.P2P
             taskManager.Receive(new TaskManager.Timer());
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
-            // It is persisted now. Headers are not asked for at once: that is left to the tick, so
-            // that a stall reported again behind every block can not turn into a stream of requests.
-            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
+            // It is persisted now, and the peer delivered it, so the session is taken up again on
+            // that block. Headers are not asked for at once: that is left to the tick, so that a
+            // stall reported again behind every block can not turn into a stream of requests.
+            DeliverAndPersist(taskManager, peer, currentHeight + 2);
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
-            // The tick releases the stall: the waiting header can be verified now.
+            // The tick ends the hold: the waiting header can be verified now.
             taskManager.Receive(new TaskManager.Timer());
             Message resumed = ConsumeRequest(peer);
             Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
@@ -311,26 +341,31 @@ namespace Neo.UnitTests.Network.P2P
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
 
-            // A peer can report a waiting header right behind the block tip, and do so again after
-            // every block. Its answer to the request for headers ends with that header, so the node asks
-            // it for blocks instead.
+            // A peer can report a waiting header right behind the block tip. Its answer to the
+            // request for headers ends with that header, so the node asks it for blocks instead.
             var peer = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 2);
             AnswerHeaderRequest(taskManager, peer);
             Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(peer).Command);
 
-            // Persisting a block sends nothing to the peer: no headers are asked for.
-            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 1)));
+            // The blocks arrive one by one, each delivered by the peer, so its session is taken up
+            // again on every one of them: once for the block that ends the wait, and once more right
+            // behind the new tip. Neither gets it a request for headers. That is left to the tick, so
+            // that a stall reported again behind every block can not turn into a request for headers
+            // on every block.
+            DeliverAndPersist(taskManager, peer, currentHeight + 1);
+            peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
+            DeliverAndPersist(taskManager, peer, currentHeight + 2);
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
-            // The tick releases the stall: the waiting header can be verified now.
+            // The tick ends the hold: the waiting header can be verified now.
             taskManager.Receive(new TaskManager.Timer());
             Message resumed = ConsumeRequest(peer);
             Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
-            Assert.AreEqual(currentHeight + 2, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
+            Assert.AreEqual(currentHeight + 3, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
 
-            // The stall is spent: it does not come back.
+            // The peer is not held back any more: its answer is followed by the next request for
+            // headers, as for any session that is behind, and not by one for blocks.
             AnswerHeaderRequest(taskManager, peer);
-            taskManager.Receive(new TaskManager.Timer());
             Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(peer).Command);
 
             Sys.Stop(taskManager);
@@ -342,20 +377,28 @@ namespace Neo.UnitTests.Network.P2P
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var p1 = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 2);
-            RegisterStalledPeer(taskManager, currentHeight, currentHeight + 5);
+            var peer = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 2);
+            AnswerHeaderRequest(taskManager, peer);
+            Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(peer).Command);
 
             // The first one is settled, but not released until the next tick, when a higher one is
             // reported for the same session: the higher one is the one waited for now. Keeping the
-            // lower one would release the session on the next tick, and with it header sync for every
-            // peer, for a header that still can not be verified.
+            // lower one would end the hold on that tick, for a header that still can not be verified.
             taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 1)));
-            ReportHeaderStall(taskManager, p1, currentHeight + 5);
+            ReportHeaderStall(taskManager, peer, currentHeight + 5);
             taskManager.Receive(new TaskManager.Timer());
+            peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
-            // Both sessions still wait: header sync is paused for everybody. The peer is one that is
-            // further ahead, the ordinary window being out to the first session already.
-            Assert.AreEqual(MessageCommand.GetBlockByIndex, RequestFromNewPeer(taskManager, currentHeight + 10).Command);
+            // The hold ends with the block right before the higher one, not before.
+            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 3)));
+            taskManager.Receive(new TaskManager.Timer());
+            peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
+
+            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 4)));
+            taskManager.Receive(new TaskManager.Timer());
+            Message resumed = ConsumeRequest(peer);
+            Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
+            Assert.AreEqual(currentHeight + 5, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
 
             Sys.Stop(taskManager);
         }
@@ -370,10 +413,9 @@ namespace Neo.UnitTests.Network.P2P
             var p2 = RegisterQuietPeer(taskManager, currentHeight);
 
             // A header whose parent is persisted can be verified right away, so a stall reported for
-            // it carries no information: it holds back neither the session that reported it nor anybody else.
+            // it carries no information: it does not hold back the session that reported it.
             ReportHeaderStall(taskManager, p1, currentHeight + 1);
             ReportHeaderStall(taskManager, p2, currentHeight + 1);
-            Assert.AreEqual(MessageCommand.GetHeaders, RequestFromNewPeer(taskManager, currentHeight).Command);
             AnswerHeaderRequest(taskManager, p1);
             Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(p1).Command);
 
@@ -382,6 +424,12 @@ namespace Neo.UnitTests.Network.P2P
             ReportHeaderStall(taskManager, p2, currentHeight);
             AnswerHeaderRequest(taskManager, p2);
             Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(p2).Command);
+
+            // The same by what the task manager has seen persisted, before the store catches up.
+            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
+            ReportHeaderStall(taskManager, p1, currentHeight + 3);
+            AnswerHeaderRequest(taskManager, p1);
+            Assert.AreEqual(MessageCommand.GetHeaders, ConsumeRequest(p1).Command);
 
             Sys.Stop(taskManager);
         }
@@ -400,17 +448,16 @@ namespace Neo.UnitTests.Network.P2P
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
 
             // The report was taken all the same, and the peer stays an ordinary one: when it answers the
-            // request for headers it is asked for blocks, as a session with a waiting header is, and for
-            // nothing else.
+            // request for headers it is asked for blocks, as a session with a waiting header is.
             AnswerHeaderRequest(taskManager, peer);
             Assert.AreEqual(MessageCommand.GetBlockByIndex, ConsumeRequest(peer).Command);
 
-            // Nothing more is sent to it while its header waits, and it is asked for headers again once
-            // the header can be verified.
+            // Nothing more is sent to it while its header waits, not even when it delivers a block and
+            // that block is persisted, and it is asked for headers again once the header can be verified.
             taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 1)));
             taskManager.Receive(new TaskManager.Timer());
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
-            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight + 2)));
+            DeliverAndPersist(taskManager, peer, currentHeight + 2);
             peer.ExpectNoMsg(Silence, cancellationToken: CancellationToken.None);
             taskManager.Receive(new TaskManager.Timer());
             Message resumed = ConsumeRequest(peer);
@@ -421,25 +468,7 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
-        public void HeaderStall_SinglePeerReportingADifferentHeaderEachTime_NeverStalls()
-        {
-            using var neoSystem = TestBlockchain.GetSystem();
-            uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
-            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            var peer = RegisterQuietPeer(taskManager, currentHeight);
-
-            // One peer reporting a stream of waiting headers, each for a different height, is still
-            // only one session: nobody else is held back.
-            for (uint i = 2; i <= 10; i++)
-                ReportHeaderStall(taskManager, peer, currentHeight + i);
-
-            Assert.AreEqual(MessageCommand.GetHeaders, RequestFromNewPeer(taskManager, currentHeight).Command);
-
-            Sys.Stop(taskManager);
-        }
-
-        [TestMethod]
-        public void HeaderStall_FromAPeerWithoutASession_IsIgnored()
+        public void HeaderStall_IsKeptOnlyForConnectedSessions()
         {
             using var neoSystem = TestBlockchain.GetSystem();
             uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
@@ -447,31 +476,19 @@ namespace Neo.UnitTests.Network.P2P
             var stranger1 = CreateTestProbe();
             var stranger2 = CreateTestProbe();
 
-            // A stall is keyed by the session that reported it. A report with no session behind it
-            // belongs to nobody and is dropped, so that it holds no peer back.
+            // A stall is kept against a session, and a session alone: a report with no session behind
+            // it belongs to nobody and is not kept.
             taskManager.Receive(new TaskManager.HeaderStall(currentHeight + 3), stranger1.Ref);
             taskManager.Receive(new TaskManager.HeaderStall(currentHeight + 3), stranger2.Ref);
-            Assert.AreEqual(MessageCommand.GetHeaders, RequestFromNewPeer(taskManager, currentHeight).Command);
+            Assert.AreEqual(0, GetHeaderStalls(taskManager).Count);
 
-            Sys.Stop(taskManager);
-        }
-
-        [TestMethod]
-        public void HeaderStall_ResumesWhenTheSecondSessionIsGone()
-        {
-            using var neoSystem = TestBlockchain.GetSystem();
-            uint currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
-            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-            RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
-            var second = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
-            Assert.AreEqual(MessageCommand.GetBlockByIndex, RequestFromNewPeer(taskManager, currentHeight).Command);
-
-            // The second session goes away: only one session is left with a waiting header, so header
-            // sync goes on for everybody else, without waiting for the tick. TaskManager watches its
-            // sessions; this is the message it gets for the peer when it disconnects.
-            taskManager.Receive(new Terminated(second.Ref, existenceConfirmed: true, addressTerminated: false));
-            Message resumed = RequestFromNewPeer(taskManager, currentHeight);
-            Assert.AreEqual(MessageCommand.GetHeaders, resumed.Command);
+            // A session that reports one is held back for as long as it is connected: its stall is
+            // dropped with it. TaskManager watches its sessions; this is the message it gets for the
+            // peer when it disconnects.
+            var peer = RegisterStalledPeer(taskManager, currentHeight, currentHeight + 3);
+            Assert.IsTrue(GetHeaderStalls(taskManager).ContainsKey(peer.Ref));
+            taskManager.Receive(new Terminated(peer.Ref, existenceConfirmed: true, addressTerminated: false));
+            Assert.AreEqual(0, GetHeaderStalls(taskManager).Count);
 
             Sys.Stop(taskManager);
         }

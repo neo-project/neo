@@ -353,9 +353,10 @@ namespace Neo.UnitTests.Ledger
 
             // The header is not accepted: the validator set it must be checked against is not in the
             // state. The peer is not asked for the same headers again; the blocks are fetched by height,
-            // in the ordinary window, instead.
-            Assert.IsNull(system.HeaderCache[2]);
+            // in the ordinary window, instead. The request for blocks comes once the header was taken
+            // up, so the cache tells by then whether it was taken.
             Message request = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            Assert.IsNull(system.HeaderCache[2]);
             var payload = (GetBlockByIndexPayload)request.Payload!;
             Assert.AreEqual(1u, payload.IndexStart);
             Assert.AreEqual((short)10, payload.Count, "the request is not cut at the header that has to wait");
@@ -366,9 +367,12 @@ namespace Neo.UnitTests.Ledger
             TestProbe other = RegisterPeer(system, height: 10);
             other.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
 
-            // Block 1 is persisted: the header could be verified now, but headers are asked for again
-            // on the periodic tick, not on the spot.
-            system.TaskManager.Tell(new Blockchain.PersistCompleted(new Block { Header = header1, Transactions = [] }), ActorRefs.NoSender);
+            // Block 1 is persisted, and the peer delivered it, so its session is taken up again on that
+            // block. The header could be verified now, but headers are asked for again on the periodic
+            // tick, not on the spot.
+            Block block1 = new() { Header = header1, Transactions = [] };
+            system.TaskManager.Tell(block1, peer.Ref);
+            system.TaskManager.Tell(new Blockchain.PersistCompleted(block1), ActorRefs.NoSender);
             peer.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
 
             system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
@@ -377,7 +381,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Header_ScriptlessWitness_ParentStateMissing_PausesHeaderSyncOnceTwoPeersReportIt()
+        public void Header_ScriptlessWitness_ParentStateMissing_TwoPeersReportingIt_HoldBackNobodyElse()
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
@@ -388,25 +392,27 @@ namespace Neo.UnitTests.Ledger
             peer.Send(system.Blockchain, new[] { header2 });
             peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
 
-            // A second peer is asked for headers all the same, and its answer ends with the same
-            // waiting header. Two sessions waiting is what pauses header sync for everybody: the answer
-            // of any peer to a request for headers would be that header from now on.
+            // A second peer reports one as well, for a header of its own making: one signature short.
+            // While the state of the parent is missing that can not be told from the honest one, so the
+            // report is taken like any other, and it holds that peer back in the same way.
             TestProbe second = RegisterPeer(system, height: 20);
             second.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
-            second.Send(system.Blockchain, new[] { header2 });
+            Header forged = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 4, scriptless: true);
+            second.Send(system.Blockchain, new[] { forged });
             Assert.AreEqual(MessageCommand.GetBlockByIndex, second.ExpectMsg<Message>(
                 m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None).Command);
 
-            // A peer that connects after that is asked for blocks right away.
+            // Nobody else is held back, not by two reports: a peer that connects after them is asked
+            // for headers like always.
             TestProbe latePeer = RegisterPeer(system, height: 40);
-            Assert.AreEqual(MessageCommand.GetBlockByIndex, latePeer.ExpectMsg<Message>(
+            Assert.AreEqual(MessageCommand.GetHeaders, latePeer.ExpectMsg<Message>(
                 m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None).Command);
 
-            // Block 1 is persisted: the headers could be verified now, but headers are asked for
-            // again on the periodic tick, not on the spot.
+            // Block 1 is persisted: the first peer's header could be verified now, but headers are
+            // asked for again on the periodic tick, not on the spot.
             system.TaskManager.Tell(new Blockchain.PersistCompleted(new Block { Header = header1, Transactions = [] }), ActorRefs.NoSender);
             system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
-            Message resumed = latePeer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
+            Message resumed = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
             Assert.AreEqual(2u, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
         }
 
@@ -461,22 +467,33 @@ namespace Neo.UnitTests.Ledger
             ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
             peer.Send(system.TaskManager, blocks[1]);
             peer.Send(system.Blockchain, blocks[1]);
-            peer.ExpectMsg<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
+
+            // Everything the node tells this peer from here on, kept whole: a wait that skips what it
+            // is not waiting for would throw a request for headers away with the rest. Block 1 is
+            // accepted, and taking it up again on every block it delivered ends the wait for the next
+            // header with the first of them. Headers are nevertheless asked for on the periodic tick
+            // only, since asking after each block would pull the same headers over and over.
+            var said = new List<object>();
+            AwaitAssert(() =>
+            {
+                said.AddRange(peer.ReceiveWhile<object>(_ => true, TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None));
+                Assert.IsTrue(said.OfType<Blockchain.RelayResult>().Any(r => r.Result == VerifyResult.Succeed), "block 1 is accepted");
+            }, Timeout, cancellationToken: CancellationToken.None);
             AwaitAssert(
                 () => Assert.AreEqual((uint)Length, NativeContract.Ledger.CurrentIndex(system.StoreView)),
                 Timeout, cancellationToken: CancellationToken.None);
+            said.AddRange(peer.ReceiveWhile<object>(_ => true, TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None));
+            IReadOnlyList<Message> asked = said.OfType<Message>().ToList();
+            Assert.IsFalse(asked.Any(m => m.Command == MessageCommand.GetHeaders),
+                $"headers were asked for: {string.Join(", ", asked.Select(m => m.Command))}");
 
-            // Every block that landed resolved the wait for the next header and has the peer asked
-            // for its next task. Asking for headers after each of them would pull the same headers over
-            // and over: that is left to the periodic tick. Nothing else is left to ask this peer for.
-            peer.ExpectNoMsg(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
             system.TaskManager.Tell(new TaskManager.Timer(), ActorRefs.NoSender);
             Message resumed = peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
             Assert.AreEqual((uint)Length + 1, ((GetBlockByIndexPayload)resumed.Payload!).IndexStart);
         }
 
         [TestMethod]
-        public void Header_ScriptlessWitness_ParentPersisted_DoesNotPauseHeaderSync()
+        public void Header_ScriptlessWitness_ParentPersisted_DoesNotHoldBackThePeer()
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
@@ -484,12 +501,14 @@ namespace Neo.UnitTests.Ledger
             TestProbe peer = RegisterPeer(system, height: 10);
             peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
 
-            // The parent is persisted, so a rejection here is a real one and must not pause anything.
+            // The parent is persisted, so a rejection here is a real one: the peer is not held back
+            // for it. The request that follows comes once the header was taken up, so the cache tells
+            // by then whether it was taken.
             Header header1 = MakeHeader(1, genesis.Hash, genesis.Header.Timestamp, s_currentKeys, 4, scriptless: true);
             peer.Send(system.Blockchain, new[] { header1 });
 
-            Assert.AreEqual(0, system.HeaderCache.Count);
             Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(0, system.HeaderCache.Count);
             Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
         }
 
@@ -535,12 +554,12 @@ namespace Neo.UnitTests.Ledger
 
                 // The blocks come in by height. Each one is verified against the state of its parent
                 // as soon as that is persisted, so the chain crosses the activation height without
-                // ever seeing the headers again.
+                // ever seeing the headers again. Nothing is waited for on the way: a wait that skips
+                // what it is not waiting for would throw a request for headers away with the rest.
                 for (uint i = 1; i <= Length; i++)
                 {
                     peer.Send(system.TaskManager, blocks[i]);
                     peer.Send(system.Blockchain, blocks[i]);
-                    peer.FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.Succeed, Timeout, cancellationToken: CancellationToken.None);
                 }
                 AwaitAssert(
                     () => Assert.AreEqual(Length, NativeContract.Ledger.CurrentIndex(system.StoreView)),
@@ -548,9 +567,13 @@ namespace Neo.UnitTests.Ledger
                 for (uint i = 1; i <= Length; i++)
                     Assert.AreEqual(i >= Activation, NativeContract.Ledger.GetBlock(system.StoreView, i).Header.Witness.VerificationScript.IsEmpty, $"block {i}");
 
-                // The peer is still not asked for headers, whatever else it was asked for in the
-                // meantime: the blocks had to carry the chain across the activation height on their own.
-                IReadOnlyList<Message> asked = peer.ReceiveWhile<Message>(_ => true, TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+                // Everything the node told this peer since the blocks went out, in one piece: every
+                // block was accepted, and the peer was not asked for headers, whatever else it was
+                // asked for in the meantime. The blocks had to carry the chain across the activation
+                // height on their own.
+                IReadOnlyList<object> said = peer.ReceiveWhile<object>(_ => true, TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+                Assert.AreEqual((int)Length, said.OfType<Blockchain.RelayResult>().Count(r => r.Result == VerifyResult.Succeed), "every block is accepted");
+                IReadOnlyList<Message> asked = said.OfType<Message>().ToList();
                 Assert.IsFalse(asked.Any(m => m.Command == MessageCommand.GetHeaders),
                     $"headers were asked for: {string.Join(", ", asked.Select(m => m.Command))}");
             }
@@ -739,7 +762,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Header_ScriptlessWitness_BreaksARuleThatNeedsNoParentState_DoesNotPauseHeaderSync()
+        public void Header_ScriptlessWitness_BreaksARuleThatNeedsNoParentState_DoesNotHoldBackThePeer()
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
@@ -750,14 +773,13 @@ namespace Neo.UnitTests.Ledger
             peer.ExpectMsg<Message>(m => m.Command == MessageCommand.GetHeaders, Timeout, cancellationToken: CancellationToken.None);
 
             // The header omits its script and the state of block 1 is missing, but it does not follow
-            // its parent: no state that is still missing could ever make it valid. Header sync must not
-            // pause for it, or one such header from one peer would hold the headers of every other peer
-            // back until the blocks catch up.
+            // its parent: no state that is still missing could ever make it valid. It is not one to
+            // wait for: the peer is not held back for it, and is asked for headers again.
             Header header2 = MakeHeader(2, genesis.Hash, header1.Timestamp, s_electedKeys, 5, scriptless: true);
             peer.Send(system.Blockchain, new[] { header2 });
 
-            Assert.AreEqual(1, system.HeaderCache.Count);
             Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(1, system.HeaderCache.Count);
             Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
         }
 
@@ -789,7 +811,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Header_ExplicitWitness_Rejected_DoesNotPauseHeaderSync()
+        public void Header_ExplicitWitness_Rejected_DoesNotHoldBackThePeer()
         {
             using TestBlockchain.TestNeoSystem system = new(Settings);
             ActivateIara(system);
@@ -802,8 +824,8 @@ namespace Neo.UnitTests.Ledger
             Header header2 = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 4, scriptless: false);
             peer.Send(system.Blockchain, new[] { header2 });
 
-            Assert.AreEqual(1, system.HeaderCache.Count);
             Message request = peer.ExpectMsg<Message>(m => m.Command is MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(1, system.HeaderCache.Count);
             Assert.AreEqual(MessageCommand.GetHeaders, request.Command);
         }
     }

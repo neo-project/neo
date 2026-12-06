@@ -44,9 +44,9 @@ namespace Neo.Network.P2P
         /// Sent to <see cref="TaskManager"/> when <see cref="Ledger.Blockchain"/> could not verify the
         /// header at <see cref="Index"/> because its witness is checked against the state of its
         /// parent block, which is not persisted yet. Asking that session for headers again can not
-        /// help before the block is persisted, so it is asked for blocks instead; once more than one
-        /// session has reported a waiting header, none of them is. The blocks catch up meanwhile, and
-        /// one peer alone can not hold the headers of every other peer back.
+        /// help before the block is persisted, so it is asked for blocks instead until then. The
+        /// report is trusted only as far as that: a peer can send a header it made up, so it holds
+        /// its own session back and nobody else.
         /// </summary>
         /// <param name="Index">The index of the header that has to wait for the state of its parent.</param>
         internal record HeaderStall(uint Index);
@@ -83,27 +83,21 @@ namespace Neo.Network.P2P
         private uint lastSeenPersistedIndex = 0;
         /// <summary>
         /// The sessions that have reported a header waiting for the state of its parent, and the
-        /// lowest such index each of them reported. The stall is held per session, since it is what
-        /// that session's own answers can not get past, and only extended to every session once more
-        /// than one reports one.
+        /// lowest such index each of them reported.
         /// </summary>
         private readonly Dictionary<IActorRef, uint> _headerStalls = new();
 
         private bool HasHeaderTask => globalInvTasks.ContainsKey(HeaderTaskHash);
 
         /// <summary>
-        /// Whether header sync is paused for every session: more than one session has a header
-        /// waiting for the state of its parent, so the answer of any of them would be that header.
-        /// The blocks are still fetched by height in the ordinary window, so they make progress
-        /// without the headers.
+        /// Whether header sync is on hold for the given session: it has reported a header waiting
+        /// for the state of its parent, which its own answers can not get past. The hold is kept per
+        /// session on purpose. A report can not be checked, a header that waits for a state that is
+        /// missing being indistinguishable from one a peer made up, and holding every session back
+        /// over the reports of a few would let a handful of connections switch header sync off for
+        /// the node. The blocks are fetched by height all the same.
         /// </summary>
-        private bool HeaderSyncStalled => _headerStalls.Count >= 2;
-
-        /// <summary>
-        /// Whether header sync is paused for the given session: it has a header waiting for the state
-        /// of its parent, or more than one session has.
-        /// </summary>
-        private bool HeaderSyncStalledFor(IActorRef session) => HeaderSyncStalled || _headerStalls.ContainsKey(session);
+        private bool HeaderSyncStalledFor(IActorRef remoteNode) => _headerStalls.ContainsKey(remoteNode);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TaskManager"/> class.
@@ -267,8 +261,8 @@ namespace Neo.Network.P2P
         /// not on every persisted block: a peer can report a header that waits for the state of its
         /// parent right behind the block tip, again after each block. Headers asked for on every
         /// block would then be pulled over and over for nothing, while the blocks themselves do not
-        /// need them. Waiting for the tick costs header sync at most one interval; the blocks are
-        /// fetched by height all the same.
+        /// need them. The hold itself costs header sync less than one interval, the usual limits on
+        /// requests apart; the blocks are fetched by height all the same.
         /// </summary>
         private void ReleaseResolvedHeaderStalls()
         {
@@ -575,9 +569,8 @@ namespace Neo.Network.P2P
             // A header that waits for the state of its parent can not be verified yet, so the session
             // that reported it is not asked for headers and the blocks are fetched instead. They are
             // fetched in the ordinary window, past the waiting header too: they are kept until their
-            // parent is persisted. Headers are held back from the other sessions only once more than
-            // one session reports a waiting header: a single peer can not stop the headers of every
-            // other peer from being asked for.
+            // parent is persisted. Only that session is held back: the others keep being asked for
+            // headers, since their answers may well get further.
             if (!HeaderSyncStalledFor(remoteNode) &&
                 session.TaskCount < TaskSession.MaxTasks &&
                 !session.InvTasks.ContainsKey(HeaderTaskHash) &&
