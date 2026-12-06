@@ -9,7 +9,6 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Json;
 using Neo.VM;
 using System;
 using System.Collections.Generic;
@@ -239,13 +238,7 @@ namespace Neo.SmartContract
             {
                 OpCodePriceTable[(byte)entry.Key] = entry.Value;
             }
-            StaticCoefficients = new long[256];
-            foreach (var (name, value) in ((JObject)PricesV1["static"]!).Properties)
-            {
-                if (!Enum.TryParse(name, out OpCode opcode) || opcode.ToString() != name)
-                    throw new FormatException($"Unknown opcode {name} in static opcode prices.");
-                StaticCoefficients[(byte)opcode] = value!.GetInt32();
-            }
+            StaticCoefficients = ParseStaticCoefficients(PricesV1);
             StaticCoefficients[(byte)OpCode.CALLT] = ContractCallPrice;
         }
     }

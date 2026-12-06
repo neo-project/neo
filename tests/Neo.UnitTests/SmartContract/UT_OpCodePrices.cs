@@ -18,6 +18,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -102,6 +103,138 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(77 * 3 + 134 * 5 + 3218, engine.OpcodeV1(1, OpCode.CONVERT, stats));
             Assert.AreEqual(93 * 3 - 15 * 5 + 1515, engine.OpcodeV1(1, OpCode.CLEAR, stats));
             Assert.AreEqual(2 * 3153, engine.OpcodeV1(2, OpCode.ADD, stats));
+        }
+
+        // Prices for RefsDelta = 7, Length = 33, NClonedItems = 2, taken from the formulas before they moved to OpCodePricesV1.json.
+        private static readonly (OpCode OpCode, StackItemType Type, long Price)[] PinnedDynamicPrices =
+        [
+            (OpCode.ASSERT, StackItemType.Any, 2837),
+            (OpCode.THROW, StackItemType.Any, 2330),
+            (OpCode.ENDFINALLY, StackItemType.Any, 1788),
+            (OpCode.DROP, StackItemType.Any, 2179),
+            (OpCode.NIP, StackItemType.Any, 2179),
+            (OpCode.XDROP, StackItemType.Any, 2675),
+            (OpCode.CLEAR, StackItemType.Any, 1671),
+            (OpCode.ROT, StackItemType.Any, 2075),
+            (OpCode.ROLL, StackItemType.Any, 2075),
+            (OpCode.REVERSE3, StackItemType.Any, 2329),
+            (OpCode.REVERSE4, StackItemType.Any, 2329),
+            (OpCode.REVERSEN, StackItemType.Any, 2329),
+            (OpCode.INITSSLOT, StackItemType.Any, 7451),
+            (OpCode.INITSLOT, StackItemType.Any, 7451),
+            (OpCode.STSFLD0, StackItemType.Any, 2285),
+            (OpCode.STSFLD1, StackItemType.Any, 2285),
+            (OpCode.STSFLD2, StackItemType.Any, 2285),
+            (OpCode.STSFLD3, StackItemType.Any, 2285),
+            (OpCode.STSFLD4, StackItemType.Any, 2285),
+            (OpCode.STSFLD5, StackItemType.Any, 2285),
+            (OpCode.STSFLD6, StackItemType.Any, 2285),
+            (OpCode.STSFLD, StackItemType.Any, 2285),
+            (OpCode.STLOC0, StackItemType.Any, 2285),
+            (OpCode.STLOC1, StackItemType.Any, 2285),
+            (OpCode.STLOC2, StackItemType.Any, 2285),
+            (OpCode.STLOC3, StackItemType.Any, 2285),
+            (OpCode.STLOC4, StackItemType.Any, 2285),
+            (OpCode.STLOC5, StackItemType.Any, 2285),
+            (OpCode.STLOC6, StackItemType.Any, 2285),
+            (OpCode.STLOC, StackItemType.Any, 2285),
+            (OpCode.STARG0, StackItemType.Any, 2285),
+            (OpCode.STARG1, StackItemType.Any, 2285),
+            (OpCode.STARG2, StackItemType.Any, 2285),
+            (OpCode.STARG3, StackItemType.Any, 2285),
+            (OpCode.STARG4, StackItemType.Any, 2285),
+            (OpCode.STARG5, StackItemType.Any, 2285),
+            (OpCode.STARG6, StackItemType.Any, 2285),
+            (OpCode.STARG, StackItemType.Any, 2285),
+            (OpCode.NEWBUFFER, StackItemType.Any, 2705),
+            (OpCode.MEMCPY, StackItemType.Any, 3547),
+            (OpCode.CAT, StackItemType.Any, 2970),
+            (OpCode.SUBSTR, StackItemType.Any, 3139),
+            (OpCode.LEFT, StackItemType.Any, 3139),
+            (OpCode.RIGHT, StackItemType.Any, 3139),
+            (OpCode.PACKMAP, StackItemType.Any, 178314),
+            (OpCode.PACKSTRUCT, StackItemType.Any, 8358),
+            (OpCode.PACK, StackItemType.Any, 8358),
+            (OpCode.UNPACK, StackItemType.Any, 10986),
+            (OpCode.NEWARRAY, StackItemType.Any, 6876),
+            (OpCode.NEWARRAY, StackItemType.Integer, 7140),
+            (OpCode.NEWARRAY, StackItemType.ByteString, 7140),
+            (OpCode.NEWARRAY_T, StackItemType.Any, 6876),
+            (OpCode.NEWARRAY_T, StackItemType.Integer, 7140),
+            (OpCode.NEWSTRUCT, StackItemType.Any, 6876),
+            (OpCode.NEWSTRUCT, StackItemType.Integer, 7140),
+            (OpCode.SIZE, StackItemType.Any, 3393),
+            (OpCode.HASKEY, StackItemType.Any, 3268),
+            (OpCode.KEYS, StackItemType.Any, 8222),
+            (OpCode.VALUES, StackItemType.Any, 15992),
+            (OpCode.PICKITEM, StackItemType.Any, 3388),
+            (OpCode.APPEND, StackItemType.Any, 3778),
+            (OpCode.SETITEM, StackItemType.Any, 3360),
+            (OpCode.REVERSEITEMS, StackItemType.Any, 3356),
+            (OpCode.REVERSEITEMS, StackItemType.Buffer, 1987),
+            (OpCode.REMOVE, StackItemType.Any, 2974),
+            (OpCode.REMOVE, StackItemType.Map, 30746),
+            (OpCode.CLEARITEMS, StackItemType.Any, 2176),
+            (OpCode.POPITEM, StackItemType.Any, 3715),
+            (OpCode.ISNULL, StackItemType.Any, 1915),
+            (OpCode.ISTYPE, StackItemType.Any, 1833),
+            (OpCode.CONVERT, StackItemType.Any, 2156),
+            (OpCode.CONVERT, StackItemType.ByteString, 3648),
+            (OpCode.CONVERT, StackItemType.Array, 8179),
+            (OpCode.ASSERTMSG, StackItemType.Any, 2837),
+        ];
+
+        [TestMethod]
+        public void DynamicPricesMatchPinnedValues()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+            foreach (var (opcode, type, price) in PinnedDynamicPrices)
+            {
+                var stats = new RunStats();
+                stats.CollectType(type);
+                stats.CollectOpLength(33);
+                stats.CollectRefDelta(7);
+                stats.CollectClonedItems(2);
+                Assert.IsNotNull(engine.DynamicPriceTable[opcode], $"{opcode} has no dynamic price");
+                Assert.AreEqual(price, engine.OpcodeV1(1, opcode, stats), $"{opcode} ({type}) price mismatch");
+            }
+            var pinned = PinnedDynamicPrices.Select(p => p.OpCode).ToHashSet();
+            foreach (OpCode opcode in Enum.GetValues<OpCode>())
+            {
+                if (engine.DynamicPriceTable[opcode] is not null)
+                    Assert.Contains(opcode, pinned, $"{opcode} has a dynamic price but no pinned value");
+            }
+        }
+
+        private static JObject ParsePrices(string json) => ApplicationEngine.LoadPricesV1(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+
+        [TestMethod]
+        public void LoadPricesV1_RejectsInvalidData()
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => ApplicationEngine.LoadPricesV1(null));
+            Assert.ThrowsExactly<FormatException>(() => ParsePrices("{\"static\": {\"PUSH0\": 1, \"PUSH0\": 2}}"));
+            Assert.ThrowsExactly<FormatException>(() => ParsePrices("{\"static\": "));
+
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseStaticCoefficients(ParsePrices("{}")));
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseStaticCoefficients(ParsePrices("{\"static\": {\"PUSHX\": 1}}")));
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseStaticCoefficients(ParsePrices("{\"static\": {\"16\": 1}}")));
+            Assert.ThrowsExactly<InvalidCastException>(() => ApplicationEngine.ParseStaticCoefficients(ParsePrices("{\"static\": {\"PUSH0\": 1.5}}")));
+
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseDynamicWeights(ParsePrices("{}"), "Append"));
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseDynamicWeights(ParsePrices("{\"dynamic\": {}}"), "Append"));
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseDynamicWeights(ParsePrices("{\"dynamic\": {\"Append\": {\"refs\": 1, \"base\": 2}}}"), "Append"));
+            Assert.ThrowsExactly<FormatException>(() => ApplicationEngine.ParseDynamicWeights(ParsePrices("{\"dynamic\": {\"Append\": {\"refsDelta\": 1}}}"), "Append"));
+        }
+
+        [TestMethod]
+        public void LoadPricesV1_ParsesValidData()
+        {
+            var prices = ParsePrices("{\"static\": {\"PUSH0\": 7, \"ADD\": 9}, \"dynamic\": {\"Cat\": {\"length\": -2, \"base\": 5}}}");
+            var coefficients = ApplicationEngine.ParseStaticCoefficients(prices);
+            Assert.AreEqual(7, coefficients[(byte)OpCode.PUSH0]);
+            Assert.AreEqual(9, coefficients[(byte)OpCode.ADD]);
+            Assert.AreEqual(254, coefficients.Count(p => p == 0));
+            Assert.AreEqual(new OpCodePriceWeights(0, -2, 0, 5), ApplicationEngine.ParseDynamicWeights(prices, "Cat"));
         }
     }
 }
