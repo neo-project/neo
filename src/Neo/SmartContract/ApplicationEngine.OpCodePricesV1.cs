@@ -13,6 +13,7 @@ using Neo.Json;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.IO;
 
 namespace Neo.SmartContract
 {
@@ -27,7 +28,7 @@ namespace Neo.SmartContract
 
         // Opcode price coefficients used since Huyao hardfork: "static" maps opcode names to fixed
         // coefficients, "dynamic" holds the weights of the linear dynamic price formulas.
-        private static readonly JObject PricesV1 = LoadPricesV1();
+        private static readonly JObject PricesV1 = LoadPricesV1(typeof(ApplicationEngine).Assembly.GetManifestResourceStream(PricesV1ResourceName));
 
         // Dynamic fee weights
         private static readonly OpCodePriceWeights AppendW = DynamicWeights("Append");
@@ -155,28 +156,61 @@ namespace Neo.SmartContract
             return table;
         }
 
-        private static JObject LoadPricesV1()
+        /// <summary>
+        /// Parses opcode price coefficients in the format of the embedded OpCodePricesV1.json.
+        /// </summary>
+        /// <param name="stream">The JSON data, or <see langword="null"/> if the resource is missing.</param>
+        /// <returns>The parsed JSON object.</returns>
+        internal static JObject LoadPricesV1(Stream? stream)
         {
-            using var stream = typeof(ApplicationEngine).Assembly.GetManifestResourceStream(PricesV1ResourceName)
-                ?? throw new InvalidOperationException($"Missing embedded resource {PricesV1ResourceName}.");
-            var buffer = new byte[stream.Length];
-            stream.ReadExactly(buffer);
-            return (JObject)JToken.Parse(buffer)!;
+            if (stream is null)
+                throw new InvalidOperationException($"Missing embedded resource {PricesV1ResourceName}.");
+            using (stream)
+            {
+                var buffer = new byte[stream.Length];
+                stream.ReadExactly(buffer);
+                return (JObject)JToken.Parse(buffer)!;
+            }
         }
 
-        private static OpCodePriceWeights DynamicWeights(string name)
+        private static OpCodePriceWeights DynamicWeights(string name) => ParseDynamicWeights(PricesV1, name);
+
+        /// <summary>
+        /// Reads the weights of the dynamic price formula <paramref name="name"/> from the "dynamic" section.
+        /// </summary>
+        internal static OpCodePriceWeights ParseDynamicWeights(JObject prices, string name)
         {
-            var weights = (JObject)PricesV1["dynamic"]![name]!;
+            if (prices["dynamic"]?[name] is not JObject weights)
+                throw new FormatException($"Missing dynamic price weights {name}.");
             foreach (var key in weights.Properties.Keys)
             {
                 if (key is not ("refsDelta" or "length" or "nClonedItems" or "base"))
                     throw new FormatException($"Unknown term {key} in dynamic price weights {name}.");
             }
+            if (weights["base"] is not JToken baseWeight)
+                throw new FormatException($"Missing base in dynamic price weights {name}.");
             return new OpCodePriceWeights(
                 weights["refsDelta"]?.GetInt32() ?? 0,
                 weights["length"]?.GetInt32() ?? 0,
                 weights["nClonedItems"]?.GetInt32() ?? 0,
-                weights["base"]!.GetInt32());
+                baseWeight.GetInt32());
+        }
+
+        /// <summary>
+        /// Reads the fixed opcode coefficients from the "static" section; opcodes not listed get 0.
+        /// </summary>
+        internal static long[] ParseStaticCoefficients(JObject prices)
+        {
+            if (prices["static"] is not JObject coefficients)
+                throw new FormatException("Missing static opcode prices.");
+            var result = new long[256];
+            foreach (var (name, value) in coefficients.Properties)
+            {
+                if (!Enum.TryParse(name, out OpCode opcode) || opcode.ToString() != name)
+                    throw new FormatException($"Unknown opcode {name} in static opcode prices.");
+                result[(byte)opcode] = value!.GetInt32();
+            }
+            return result;
         }
 
         /// <summary>
