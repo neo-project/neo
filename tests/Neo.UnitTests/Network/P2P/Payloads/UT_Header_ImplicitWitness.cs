@@ -1,12 +1,12 @@
 // Copyright (C) 2015-2026 The Neo Project.
 //
 // UT_Header_ImplicitWitness.cs file belongs to the neo project and is free
-// software distributed under the MIT license, see the
-// accompanying LICENSE file in the main directory of the
+// software distributed under the MIT software license, see the
+// accompanying file LICENSE in the main directory of the
 // repository or http://www.opensource.org/licenses/mit-license.php
 // for more details.
 //
-// Redistributions in source and binary forms with or without
+// Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -469,17 +469,17 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             bool[] implicitVerdicts = [];
             bool[] explicitVerdicts = [];
             foreach (UInt160 nextConsensus in new[] { Contract.GetBFTAddress(cached), Contract.GetBFTAddress(elected) })
-            foreach (KeyPair[] signers in new[] { s_currentKeys, s_otherKeys })
-            {
-                (DataCache snapshot, TrimmedBlock prev) = AddBlock1(f, nextConsensus);
-                Header implicitHeader = MakeHeader(2, prev.Hash, prev.Header.Timestamp, UInt160.Zero,
-                    signers, f.M, [], f.Settings.Network);
-                Header explicitHeader = MakeHeader(2, prev.Hash, prev.Header.Timestamp, UInt160.Zero,
-                    signers, f.M, embeddedScript, f.Settings.Network);
+                foreach (KeyPair[] signers in new[] { s_currentKeys, s_otherKeys })
+                {
+                    (DataCache snapshot, TrimmedBlock prev) = AddBlock1(f, nextConsensus);
+                    Header implicitHeader = MakeHeader(2, prev.Hash, prev.Header.Timestamp, UInt160.Zero,
+                        signers, f.M, [], f.Settings.Network);
+                    Header explicitHeader = MakeHeader(2, prev.Hash, prev.Header.Timestamp, UInt160.Zero,
+                        signers, f.M, embeddedScript, f.Settings.Network);
 
-                implicitVerdicts = [.. implicitVerdicts, implicitHeader.Verify(f.Settings, snapshot)];
-                explicitVerdicts = [.. explicitVerdicts, explicitHeader.Verify(f.Settings, snapshot)];
-            }
+                    implicitVerdicts = [.. implicitVerdicts, implicitHeader.Verify(f.Settings, snapshot)];
+                    explicitVerdicts = [.. explicitVerdicts, explicitHeader.Verify(f.Settings, snapshot)];
+                }
 
             Assert.AreSequenceEqual(explicitVerdicts, implicitVerdicts);
             Assert.AreSequenceEqual(new[] { true, false, false, false }, implicitVerdicts);
