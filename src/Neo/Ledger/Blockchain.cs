@@ -232,10 +232,10 @@ namespace Neo.Ledger
 
         /// <summary>
         /// Takes an inventory up. <paramref name="lastOfParked"/> tells that it is the last one of a list of
-        /// blocks that were parked for want of the state of their parent, and <paramref name="parkedSource"/>
-        /// is the peer that sent this copy in that case.
+        /// blocks that were parked for want of the state of their parent, and <paramref name="source"/>
+        /// is the connection that sent this copy, whether it was parked or taken up directly.
         /// </summary>
-        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked, IActorRef? parkedSource = null)
+        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked, IActorRef? source = null)
         {
             var result = inventory switch
             {
@@ -248,12 +248,14 @@ namespace Neo.Ledger
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
-            // The verdict on a copy that was parked is about that copy, not about the hash: every honest peer sent
-            // the same one, with a good witness. So it is not handed round to the sessions, which would cut the honest
-            // ones off along with the peer that sent this copy; that one is cut off here. It is published all the same.
-            SendRelayResult(inventory, result, tellTaskManager: parkedSource is null);
-            if (parkedSource is not null && result == VerifyResult.Invalid)
-                parkedSource.Tell(new Connection.Close { Abort = true });
+            // The verdict on a block is about the copy this connection sent, not about the hash: the hash leaves
+            // the witness out, so every honest peer sent the same one with a good witness. So it is not handed round
+            // to the sessions, which would cut the honest ones off along with the peer that sent this copy; that one
+            // is cut off here. It is published all the same. A block with no connection behind it (one the node was
+            // handed locally) is still handed to the sessions, which know who relayed that hash.
+            SendRelayResult(inventory, result, tellTaskManager: source is null);
+            if (source is not null && result == VerifyResult.Invalid)
+                source.Tell(new Connection.Close { Abort = true });
 
             // Every block kept for one height has been taken up again and none of them is good, and
             // that height is the one the chain needs next. The task manager has it down as received
@@ -462,7 +464,9 @@ namespace Neo.Ledger
                     OnInventory(rejudge.Block, false, rejudge.Last, rejudge.Source);
                     break;
                 case Block block:
-                    OnInventory(block, false);
+                    // The connection that sent this block is carried through, so a witness that fails is held
+                    // against it alone and not against every peer that sent the same hash with a good witness.
+                    OnInventory(block, false, false, Sender.IsNobody() ? null : Sender);
                     break;
                 case Transaction tx:
                     OnTransaction(tx);

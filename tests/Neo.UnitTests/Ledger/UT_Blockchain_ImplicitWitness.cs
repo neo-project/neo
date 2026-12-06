@@ -30,6 +30,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Numerics;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
@@ -1066,6 +1067,95 @@ namespace Neo.UnitTests.Ledger
                 Timeout, cancellationToken: CancellationToken.None);
             IReadOnlyList<object> rest = HearWire(honest, honestWire, TimeSpan.FromMilliseconds(500));
             Assert.IsFalse(rest.OfType<Tcp.Abort>().Any() || rest.OfType<Tcp.Close>().Any(), "the honest peer stays connected");
+            Sys.Stop(honest);
+        }
+
+        /// <summary>
+        /// Reads the sessions the task manager keeps, one per connection, as the tests of the task
+        /// manager do. It is the barrier the retry test waits on: both connections have the hash of
+        /// the block down as received before the verdict on the bad copy is handled.
+        /// </summary>
+        private static Dictionary<IActorRef, TaskSession> SessionsOf(NeoSystem system)
+        {
+            // The task manager of the system is a plain actor reference; the sessions are read off the
+            // actor behind it, the way the tests of the task manager read its underlying actor.
+            object cell = system.TaskManager.GetType()
+                .GetField("_underlying_DoNotCallMeDirectly", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(system.TaskManager)!;
+            object actor = cell.GetType()
+                .GetProperty("Actor", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+                .GetValue(cell)!;
+            Assert.IsNotNull(actor, "the task manager actor is reachable");
+            FieldInfo field = typeof(TaskManager).GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            return (Dictionary<IActorRef, TaskSession>)field.GetValue(actor)!;
+        }
+
+        [TestMethod]
+        public void Retry_BothConnectionsAnswerTheSameHash_OnlyTheBadCopyHasItsSenderCutOff()
+        {
+            using TestBlockchain.TestNeoSystem system = new(Settings);
+            ActivateIara(system);
+            TestProbe verdicts = WatchVerdicts(system);
+            (Header header1, Header header2) = MakeHeaders(system);
+            Block block1 = new() { Header = header1, Transactions = [] };
+            Block block2 = new() { Header = header2, Transactions = [] };
+            // The same block as far as its hash goes, the hash leaving the witness out: one signature short.
+            Block bad = new() { Header = MakeHeader(2, header1.Hash, header1.Timestamp, s_electedKeys, 4, scriptless: true), Transactions = [] };
+            Assert.AreEqual(block2.Hash, bad.Hash);
+            Assert.IsTrue(system.HeaderCache.Add(header1));
+
+            // Two peers, each at the other end of a connection of its own. Four others take the four
+            // places kept for height 2 with blocks of their own, so the copies these two send are not
+            // kept: the place for that height is full. Both connections still have the hash down as
+            // received, and both are alive, the state of block 1 being missing.
+            (IActorRef honest, TestProbe honestWire) = ConnectPeer(system, height: 10);
+            (IActorRef liar, TestProbe liarWire) = ConnectPeer(system, height: 10);
+            TakeOutbound(honest, honestWire, MessageCommand.GetHeaders);
+            TakeOutbound(liar, liarWire, MessageCommand.GetHeaders);
+            TestProbe[] others = Enumerable.Range(0, 4).Select(_ => RegisterPeer(system, height: 10)).ToArray();
+            for (int i = 0; i < others.Length; i++)
+            {
+                Header forged = MakeHeader(2, header1.Hash, header1.Timestamp + (ulong)(i + 1) * 15_000, s_electedKeys, 4, scriptless: true);
+                Block block = new() { Header = forged, Transactions = [] };
+                others[i].Send(system.TaskManager, block);
+                others[i].Send(system.Blockchain, block);
+                others[i].FishForMessage<Blockchain.RelayResult>(r => r.Result == VerifyResult.UnableToVerify, Timeout, cancellationToken: CancellationToken.None);
+            }
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block2)));
+            liar.Tell(AsReceived(Message.Create(MessageCommand.Block, bad)));
+            // The barrier: both connections have the hash of height 2 down as received.
+            AwaitAssert(() =>
+            {
+                Dictionary<IActorRef, TaskSession> sessions = SessionsOf(system);
+                Assert.IsTrue(sessions.TryGetValue(honest, out TaskSession hs) && hs.ReceivedBlockHashes.TryGetValue(2, out UInt256 hh) && hh == block2.Hash, "honest recorded");
+                Assert.IsTrue(sessions.TryGetValue(liar, out TaskSession ls) && ls.ReceivedBlockHashes.TryGetValue(2, out UInt256 lh) && lh == bad.Hash, "liar recorded");
+            }, Timeout, cancellationToken: CancellationToken.None);
+
+            // The blocks catch up: block 1 is persisted, with the elected set in the state. The four
+            // kept for height 2 are taken up again and judged bad, their senders cut off, and the height
+            // is asked for again from the two connections that are left.
+            ReplaceCommittee(system, s_electedKeys.Select(k => k.PublicKey).ToArray());
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block1)));
+            AwaitAssert(() => Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(system.StoreView)), Timeout, cancellationToken: CancellationToken.None);
+            foreach (TestProbe other in others)
+                other.FishForMessage<Connection.Close>(_ => true, Timeout, cancellationToken: CancellationToken.None);
+            Message honestRequest = TakeOutbound(honest, honestWire, MessageCommand.GetBlockByIndex);
+            Assert.AreEqual(2u, ((GetBlockByIndexPayload)honestRequest.Payload!).IndexStart);
+            // The height is asked for from one connection; the other is told to take one copy of it
+            // again all the same, so it can answer with its own witness for the same hash.
+
+            // Both answer the retry, over their own connections, with the same hash and different
+            // witnesses. The bad copy is judged while the height is still the one the chain needs, and
+            // the honest copy is the one persisted. Only the connection that sent the bad copy is cut
+            // off; the honest one stays, although it has the same hash down as received.
+            liar.Tell(AsReceived(Message.Create(MessageCommand.Block, bad)));
+            honest.Tell(AsReceived(Message.Create(MessageCommand.Block, block2)));
+            liarWire.FishForMessage<Tcp.Abort>(_ => true, Timeout, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(VerifyResult.Invalid, verdicts.FishForMessage<Blockchain.RelayResult>(r => r.Inventory is Block && r.Result == VerifyResult.Invalid, Timeout, cancellationToken: CancellationToken.None).Result);
+            AwaitAssert(() => Assert.AreEqual(2u, NativeContract.Ledger.CurrentIndex(system.StoreView)), Timeout, cancellationToken: CancellationToken.None);
+            IReadOnlyList<object> said = HearWire(honest, honestWire, TimeSpan.FromMilliseconds(500));
+            Assert.IsFalse(said.OfType<Tcp.Abort>().Any() || said.OfType<Tcp.Close>().Any(),
+                $"the honest peer is cut off over the bad copy another connection sent; on the wire: {string.Join(", ", said.Select(m => m.GetType().Name))}");
             Sys.Stop(honest);
         }
     }
