@@ -76,9 +76,11 @@ namespace Neo.Network.P2P.Payloads
         public byte PrimaryIndex => Header.PrimaryIndex;
 
         /// <summary>
-        /// The multi-signature address of the consensus nodes that generates the next block.
+        /// The verification script of the consensus nodes that produce the next block: the script hash in
+        /// a header of version 0, the script itself in one of version 1, or empty when it is left to the
+        /// header before it. See <see cref="Header.NextConsensus"/>.
         /// </summary>
-        public UInt160 NextConsensus => Header.NextConsensus;
+        public byte[] NextConsensus => Header.NextConsensus;
 
         /// <summary>
         /// The witness of the block.

@@ -67,7 +67,7 @@ namespace Neo.UnitTests.SmartContract
                 Header = new Header
                 {
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = validatorKey.PublicKeyHash,
+                    NextConsensus = validatorKey.PublicKeyHash.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                     Index = (uint)_system.Settings.CommitteeMembersCount // Force epoch boundary trigger condition

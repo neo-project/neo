@@ -384,6 +384,27 @@ namespace Neo.SmartContract
 
         internal static bool VerifyWitness(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, UInt160 hash, Witness witness, long datoshi, out long fee)
         {
+            // A header of version 1 leaves its verification script to the headers of the chain before it.
+            byte[]? headerScript = witness is { VerificationScript.IsEmpty: true } && verifiable is Header header
+                ? header.GetVerificationScript(snapshot)
+                : null;
+            return verifiable.VerifyWitness(settings, snapshot, hash, headerScript, witness, datoshi, out fee);
+        }
+
+        /// <summary>
+        /// Verifies one witness of an <see cref="IVerifiable"/>.
+        /// </summary>
+        /// <param name="verifiable">The <see cref="IVerifiable"/> whose witness is verified.</param>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The script hash the witness has to verify against.</param>
+        /// <param name="headerScript">For a header, the verification script recorded for its witness by the headers of the chain before it, when they record it; otherwise <see langword="null"/>.</param>
+        /// <param name="witness">The witness to verify.</param>
+        /// <param name="datoshi">The maximum GAS that can be used, in the unit of datoshi.</param>
+        /// <param name="fee">The GAS consumed by the verification.</param>
+        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
+        internal static bool VerifyWitness(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, UInt160 hash, byte[]? headerScript, Witness witness, long datoshi, out long fee)
+        {
             fee = 0;
             if (witness is null) return false;
             Script invocationScript;
@@ -397,50 +418,16 @@ namespace Neo.SmartContract
             }
             using (ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, verifiable, snapshot.CloneCache(), null, settings, datoshi))
             {
-                if (witness.VerificationScript.Length == 0)
+                ReadOnlyMemory<byte> verificationScript = witness.VerificationScript;
+                bool scriptFromHeader = false;
+                if (verificationScript.IsEmpty)
                 {
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
-
-                    // A block or header witness that carries no verification script is verified, from HF_Iara, with the
-                    // m-of-n script of the validators held by the NEO native contract, provided that script hashes to the
-                    // consensus address recorded by the previous header. That address was fixed by the previous block, so
-                    // the validator set may be read from any state that holds the same one; a state that holds another set,
-                    // or none at all, leaves the form to the rule that applied before the hardfork.
-                    //
-                    // Whether the hardfork is in force is read at the height of the header, as far as the state of its
-                    // parent block goes. A state older than that may predate the block that scheduled the hardfork, or
-                    // the block that moved it to another height: read there, an activation proves nothing. The rule is
-                    // then applied only if it is in force at the height the state did reach, from where the blocks in
-                    // between can not take it back. Otherwise the witness is left to the rule that applied before the
-                    // hardfork, and a header that waits for the state of its parent is taken up again once it is there.
-                    byte[]? consensusScript = null;
-                    Header? header = verifiable as Header ?? (verifiable as Block)?.Header;
-                    if (header is not null)
+                    if (headerScript is not null)
                     {
-                        uint currentIndex = NativeContract.Ledger.CurrentIndex(snapshot);
-                        uint decidedAt = currentIndex + 1 < header.Index ? currentIndex : header.Index;
-                        if (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, decidedAt))
-                        {
-                            try
-                            {
-                                byte[] derived = NativeContract.NEO.GetNextBlockVerificationScript(snapshot, settings.ValidatorsCount);
-                                if (hash.Equals(derived.ToScriptHash())) consensusScript = derived;
-                            }
-                            catch (Exception)
-                            {
-                                // The validator set cannot be read from the state. That counts as "not equal": this is
-                                // reachable from unauthenticated P2P input, so the node must not fail over it.
-                            }
-                        }
-                    }
-
-                    if (consensusScript is not null)
-                    {
-                        engine.LoadScript(new Script(consensusScript, true), initialPosition: 0, configureState: p =>
-                        {
-                            p.CallFlags = CallFlags.ReadOnly;
-                            p.ScriptHash = hash;
-                        });
+                        // The script is the one recorded by the chain, so it is the one the hash stands for by construction.
+                        verificationScript = headerScript;
+                        scriptFromHeader = true;
                     }
                     else
                     {
@@ -451,20 +438,20 @@ namespace Neo.SmartContract
                         engine.LoadContract(cs, md, CallFlags.ReadOnly);
                     }
                 }
-                else
+                if (!verificationScript.IsEmpty)
                 {
                     if (NativeContract.IsNative(hash)) return false;
-                    if (hash != witness.ScriptHash) return false;
-                    Script verificationScript;
+                    if (!scriptFromHeader && hash != witness.ScriptHash) return false;
+                    Script script;
                     try
                     {
-                        verificationScript = new Script(witness.VerificationScript, true);
+                        script = new Script(verificationScript, true);
                     }
                     catch (Exception)
                     {
                         return false;
                     }
-                    engine.LoadScript(verificationScript, initialPosition: 0, configureState: p =>
+                    engine.LoadScript(script, initialPosition: 0, configureState: p =>
                     {
                         p.CallFlags = CallFlags.ReadOnly;
                         p.ScriptHash = hash;

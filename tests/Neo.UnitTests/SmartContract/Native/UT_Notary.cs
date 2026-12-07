@@ -61,7 +61,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -155,7 +155,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -217,7 +217,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -300,7 +300,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -361,7 +361,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -434,7 +434,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -499,7 +499,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -656,7 +656,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -702,7 +702,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = 10,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -809,7 +809,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -857,7 +857,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -936,7 +936,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = null!
                 },
                 Transactions = []
@@ -1025,7 +1025,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = blockIndex,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -1138,7 +1138,7 @@ namespace Neo.UnitTests.SmartContract.Native
                     {
                         Index = height,
                         MerkleRoot = UInt256.Zero,
-                        NextConsensus = UInt160.Zero,
+                        NextConsensus = UInt160.Zero.ToArray(),
                         PrevHash = UInt256.Zero,
                         Witness = Witness.Empty,
                     },
@@ -1166,7 +1166,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = height,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },

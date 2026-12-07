@@ -47,7 +47,7 @@ namespace Neo.UnitTests
                 Timestamp = new DateTime(2024, 06, 05, 0, 33, 1, 001, DateTimeKind.Utc).ToTimestampMS(),
                 Index = snapshot != null ? NativeContract.Ledger.CurrentIndex(snapshot) + 1 : 0,
                 Nonce = 0,
-                NextConsensus = UInt160.Zero,
+                NextConsensus = UInt160.Zero.ToArray(),
                 Witness = new Witness
                 {
                     InvocationScript = ReadOnlyMemory<byte>.Empty,
@@ -174,7 +174,7 @@ namespace Neo.UnitTests
                     MerkleRoot = UInt256.Zero,
                     Timestamp = 0,
                     Index = 0,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = Witness.Empty,
                 },
                 Transactions = []

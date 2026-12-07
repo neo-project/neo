@@ -60,7 +60,7 @@ namespace Neo.UnitTests.SmartContract
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     PrimaryIndex = 1,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                 },
                 Hashes = [tx.Hash]
             };

@@ -12,6 +12,7 @@
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
@@ -195,7 +196,7 @@ namespace Neo.UnitTests.Ledger
                 {
                     Index = 5, // allow tx1, tx2 and tx3 to fit into MaxValidUntilBlockIncrement.
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },

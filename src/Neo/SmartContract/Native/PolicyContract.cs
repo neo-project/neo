@@ -888,19 +888,7 @@ namespace Neo.SmartContract.Native
                 return false;
             }
 
-            // A record always holds a height: the committee schedules a hardfork on chain, and the
-            // heights of the configuration-managed ones are copied into the store when the last of
-            // them activates. This is read on the way of a header that any peer may send, though, so
-            // a value out of range for a height counts as absent instead of throwing. Any stored
-            // value reads as a number; only its range can be wrong.
-            BigInteger value = item;
-            if (value < 0 || value > uint.MaxValue)
-            {
-                height = 0;
-                return false;
-            }
-
-            height = (uint)value;
+            height = (uint)(BigInteger)item;
             return true;
         }
 

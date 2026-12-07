@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Network.P2P.Payloads;
+using Neo.Extensions;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
@@ -407,7 +408,7 @@ namespace Neo.UnitTests.SmartContract
                 Timestamp = 1_700_000_000_000,
                 PrevHash = UInt256.Zero,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = UInt160.Zero,
+                NextConsensus = UInt160.Zero.ToArray(),
                 Witness = Witness.Empty,
             },
             Transactions = [],

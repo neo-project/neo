@@ -134,7 +134,7 @@ namespace Neo.UnitTests.SmartContract
                     Timestamp = 1,
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = Witness.Empty
                 },
                 Hashes = [UInt256.Zero],
@@ -144,7 +144,7 @@ namespace Neo.UnitTests.SmartContract
             {
                 PrevHash = index1,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = UInt160.Zero,
+                NextConsensus = UInt160.Zero.ToArray(),
                 Witness = null!
             }, TestProtocolSettings.Default, snapshotCache1, 100));
 
@@ -157,7 +157,7 @@ namespace Neo.UnitTests.SmartContract
                     Timestamp = 2,
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = Witness.Empty
                 },
                 Hashes = [UInt256.Zero],
@@ -167,7 +167,7 @@ namespace Neo.UnitTests.SmartContract
             {
                 PrevHash = index2,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = UInt160.Zero,
+                NextConsensus = UInt160.Zero.ToArray(),
                 Witness = Witness.Empty
             };
 
@@ -184,7 +184,7 @@ namespace Neo.UnitTests.SmartContract
                     Timestamp = 3,
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = Witness.Empty
                 },
                 Hashes = [UInt256.Zero],
@@ -194,7 +194,7 @@ namespace Neo.UnitTests.SmartContract
             {
                 PrevHash = index3,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = UInt160.Zero,
+                NextConsensus = UInt160.Zero.ToArray(),
                 Witness = Witness.Empty
             };
             snapshotCache3.AddContract(UInt160.Zero, new ContractState()

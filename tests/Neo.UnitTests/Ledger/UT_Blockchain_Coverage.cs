@@ -12,6 +12,7 @@
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
@@ -105,7 +106,7 @@ namespace Neo.UnitTests.Ledger
                     Timestamp = timestamp,
                     Nonce = index,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = consensus.ScriptHash,
+                    NextConsensus = consensus.ScriptHash.ToArray(),
                     Witness = Witness.Empty
                 };
                 using var invocation = new ScriptBuilder();

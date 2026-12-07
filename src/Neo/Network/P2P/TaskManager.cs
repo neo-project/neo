@@ -40,29 +40,7 @@ namespace Neo.Network.P2P
         /// <param name="Payload">The inventories that need to restart.</param>
         public record RestartTasks(InvPayload Payload);
 
-        /// <summary>
-        /// Sent to <see cref="TaskManager"/> when <see cref="Ledger.Blockchain"/> could not verify the
-        /// header at <see cref="Index"/> because its witness is checked against the state of its
-        /// parent block, which is not persisted yet. Asking that session for headers again can not
-        /// help before the block is persisted, so it is asked for blocks instead until then. The
-        /// report is trusted only as far as that: a peer can send a header it made up, so it holds
-        /// its own session back and nobody else.
-        /// </summary>
-        /// <param name="Index">The index of the header that has to wait for the state of its parent.</param>
-        internal record HeaderStall(uint Index);
-
-        /// <summary>
-        /// Sent by <see cref="Ledger.Blockchain"/> when the blocks it kept for <see cref="Index"/> are
-        /// all invalid now that the state of their parent is there, and that height is the one the
-        /// chain needs next. Every session has it down as received, so it has to be forgotten before
-        /// anybody is asked for it again; otherwise the node waits for a block that never comes. The
-        /// connections have its hash down as known too, so they would drop the answer: each is told
-        /// to take one copy of that block again.
-        /// </summary>
-        /// <param name="Index">The index of the block to ask for again.</param>
-        internal record RetryHeight(uint Index);
-
-        internal record Timer;
+        private record Timer;
 
         private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan TaskTimeout = TimeSpan.FromMinutes(1);
@@ -83,23 +61,8 @@ namespace Neo.Network.P2P
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
-        /// <summary>
-        /// The sessions that have reported a header waiting for the state of its parent, and the
-        /// lowest such index each of them reported.
-        /// </summary>
-        private readonly Dictionary<IActorRef, uint> _headerStalls = new();
 
         private bool HasHeaderTask => globalInvTasks.ContainsKey(HeaderTaskHash);
-
-        /// <summary>
-        /// Whether header sync is on hold for the given session: it has reported a header waiting
-        /// for the state of its parent, which its own answers can not get past. The hold is kept per
-        /// session on purpose. A report can not be checked, a header that waits for a state that is
-        /// missing being indistinguishable from one a peer made up, and holding every session back
-        /// over the reports of a few would let a handful of connections switch header sync off for
-        /// the node. The blocks are fetched by height all the same.
-        /// </summary>
-        private bool HeaderSyncStalledFor(IActorRef remoteNode) => _headerStalls.ContainsKey(remoteNode);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="TaskManager"/> class.
@@ -111,23 +74,7 @@ namespace Neo.Network.P2P
             // Exactly the same as mempool
             _knownHashes = new HashSetCache<UInt256>(Math.Max(100, system.MemPool.Capacity));
             Context.System.EventStream.Subscribe(Self, typeof(Blockchain.PersistCompleted));
-            // The verdicts of the ledger come from it directly: the ones on a block it kept for want of a
-            // state are not broadcast, as they are about one copy and not about the peers that sent the same hash.
-        }
-
-        private void OnHeaderStall(HeaderStall stall)
-        {
-            if (!sessions.ContainsKey(Sender)) return;
-
-            // A header whose parent is persisted can be verified right away: there is nothing to wait for.
-            if (HeaderStallIsResolved(stall.Index, CurrentHeight())) return;
-
-            // Keep the lowest index this session is waiting for: no header can be accepted before it.
-            // One that is settled already, but only released on the next tick, gives way to it.
-            if (_headerStalls.TryGetValue(Sender, out var existing) && !HeaderStallIsResolved(existing, CurrentHeight()))
-                _headerStalls[Sender] = Math.Min(existing, stall.Index);
-            else
-                _headerStalls[Sender] = stall.Index;
+            Context.System.EventStream.Subscribe(Self, typeof(Blockchain.RelayResult));
         }
 
         private void OnHeaders(Header[] _)
@@ -226,55 +173,12 @@ namespace Neo.Network.P2P
                     if (rr.Inventory is Block invalidBlock && rr.Result == VerifyResult.Invalid)
                         OnInvalidBlock(invalidBlock);
                     break;
-                case HeaderStall stall:
-                    OnHeaderStall(stall);
-                    break;
-                case RetryHeight retry:
-                    OnRetryHeight(retry);
-                    break;
                 case Timer _:
                     OnTimer();
                     break;
                 case Terminated terminated:
                     OnTerminated(terminated.ActorRef);
                     break;
-            }
-        }
-
-        /// <summary>
-        /// Determines whether the block that a stalled header depends on is persisted: the header at
-        /// <paramref name="stalled"/> can be verified once its parent, the block before it, is.
-        /// </summary>
-        /// <param name="stalled">The index of the stalled header.</param>
-        /// <param name="persistedIndex">The index of the last persisted block.</param>
-        /// <returns><see langword="true"/> if the parent of the stalled header is persisted; otherwise, <see langword="false"/>.</returns>
-        private static bool HeaderStallIsResolved(uint stalled, uint persistedIndex) => persistedIndex + 1 >= stalled;
-
-        /// <summary>
-        /// Gets the index of the last persisted block, as far as this actor knows: the store can
-        /// still lag a little behind the blocks it was told about.
-        /// </summary>
-        private uint CurrentHeight()
-        {
-            return Math.Max(NativeContract.Ledger.CurrentIndex(system.StoreView), lastSeenPersistedIndex);
-        }
-
-        /// <summary>
-        /// Ends the stalls whose parent block is persisted. It is done here, on the periodic tick, and
-        /// not on every persisted block: a peer can report a header that waits for the state of its
-        /// parent right behind the block tip, again after each block. Headers asked for on every
-        /// block would then be pulled over and over for nothing, while the blocks themselves do not
-        /// need them. The hold itself costs header sync less than one interval, the usual limits on
-        /// requests apart; the blocks are fetched by height all the same.
-        /// </summary>
-        private void ReleaseResolvedHeaderStalls()
-        {
-            if (_headerStalls.Count == 0) return;
-            var persistedIndex = CurrentHeight();
-            foreach (var actor in _headerStalls.Keys.ToArray())
-            {
-                if (_headerStalls.TryGetValue(actor, out var stalled) && HeaderStallIsResolved(stalled, persistedIndex))
-                    _headerStalls.Remove(actor);
             }
         }
 
@@ -441,30 +345,10 @@ namespace Neo.Network.P2P
                 DecrementGlobalTask(index);
             }
             sessions.Remove(actor);
-            _headerStalls.Remove(actor);
-        }
-
-        private void OnRetryHeight(RetryHeight retry)
-        {
-            foreach (var session in sessions.Values)
-            {
-                session.IndexTasks.RemoveWhere(p => p.Key == retry.Index, p => DecrementGlobalTask(p.Key));
-                session.ReceivedBlockHashes.Remove(retry.Index);
-            }
-
-            foreach (var (actor, session) in sessions)
-            {
-                // The connection has the hash of the block down as known and would drop the answer: it is
-                // told to take one copy again, before the request reaches it.
-                actor.Tell(new RemoteNode.AllowRepeat(retry.Index));
-                RequestTasks(actor, session);
-            }
         }
 
         private void OnTimer()
         {
-            ReleaseResolvedHeaderStalls();
-
             foreach (var session in sessions.Values)
             {
                 var now = TimeProvider.Current.UtcNow;
@@ -572,13 +456,7 @@ namespace Neo.Network.P2P
             // When the number of AvailableTasks is no more than 0,
             // no pending tasks of InventoryType.Block, it should process pending the tasks of headers
             // If not HeaderTask pending to be processed it should ask for more Blocks
-            // A header that waits for the state of its parent can not be verified yet, so the session
-            // that reported it is not asked for headers and the blocks are fetched instead. They are
-            // fetched in the ordinary window, past the waiting header too: they are kept until their
-            // parent is persisted. Only that session is held back: the others keep being asked for
-            // headers, since their answers may well get further.
-            if (!HeaderSyncStalledFor(remoteNode) &&
-                session.TaskCount < TaskSession.MaxTasks &&
+            if (session.TaskCount < TaskSession.MaxTasks &&
                 !session.InvTasks.ContainsKey(HeaderTaskHash) &&
                 (!HasHeaderTask || globalInvTasks[HeaderTaskHash] < MaxConcurrentTasks) &&
                 headerHeight < session.LastBlockIndex &&

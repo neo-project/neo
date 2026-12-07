@@ -84,25 +84,10 @@ namespace Neo.Ledger
         public record RelayResult(IInventory Inventory, VerifyResult Result);
 
         internal record Initialize;
-        /// <summary>
-        /// A block that was parked for want of the state of its parent, taken up again.
-        /// <paramref name="Source"/> is the peer that sent this copy, kept for the verdict on it.
-        /// <paramref name="Last"/> tells that it is the last one of the list it was parked in.
-        /// </summary>
-        private record RejudgeParkedBlock(Block Block, IActorRef Source, bool Last);
         private class UnverifiedBlocksList
         {
-            /// <summary>
-            /// The blocks kept for the height, each with the peer that sent it. The hash of a block does not
-            /// cover its witness, so copies of one block with different witnesses share a hash and are told
-            /// apart only by who sent which.
-            /// </summary>
-            public List<(Block Block, IActorRef Source)> Blocks { get; } = [];
-            /// <summary>
-            /// The hash each peer has sent for this height. A peer that sends a second, different block
-            /// for one height is not relaying a chain; a peer that sends the same block twice is.
-            /// </summary>
-            public Dictionary<IActorRef, UInt256> Nodes { get; } = [];
+            public List<Block> Blocks { get; } = [];
+            public HashSet<IActorRef> Nodes { get; } = [];
         }
 
         public static event CommittingHandler? Committing;
@@ -110,9 +95,6 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
-        // Distinct blocks at one height can not all be honest; only a few are kept while waiting for the
-        // state that decides between them, so a peer can not pile up arbitrary many of them.
-        private const int MaxBlocksAwaitingState = 4;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
@@ -157,15 +139,6 @@ namespace Neo.Ledger
             Sender.Tell(new ImportCompleted());
         }
 
-        /// <summary>
-        /// Keeps <paramref name="block"/> for the height it claims while the state that decides between
-        /// the blocks of that height is still missing, and cuts off a peer that has already sent
-        /// another block for it. Distinct blocks at one height can not all be honest, and nothing says
-        /// which one is right before the state of the parent is there, so a peer that sends two of them
-        /// is not relaying a chain. What a peer sent is recorded whether its block is kept or not: only
-        /// a few blocks are kept for a height, and running out of room for them is no licence to send more.
-        /// </summary>
-        /// <param name="block">The block to keep for the height it claims.</param>
         private void AddUnverifiedBlockToCache(Block block)
         {
             // Check if any block proposal for height `block.Index` exists
@@ -175,25 +148,24 @@ namespace Neo.Ledger
                 list = new UnverifiedBlocksList();
                 _blockCacheUnverified.Add(block.Index, list);
             }
-
-            // Same index with different hash, from a peer that already sent one for this height. Sending
-            // the same block again, or a copy of one that is kept, is not a second block for the height.
-            if (list.Nodes.TryGetValue(Sender, out var sent) && sent != block.Hash)
+            else
             {
-                Sender.Tell(new Connection.Close { Abort = true });
-                return;
-            }
-            list.Nodes[Sender] = block.Hash;
+                // Check if any block with the hash being added already exists on possible candidates to be processed
+                foreach (var unverifiedBlock in list.Blocks)
+                {
+                    if (block.Hash == unverifiedBlock.Hash)
+                        return;
+                }
 
-            // Check if any block with the hash being added already exists on possible candidates to be processed
-            foreach (var (kept, _) in list.Blocks)
-            {
-                if (block.Hash == kept.Hash)
+                if (!list.Nodes.Add(Sender))
+                {
+                    // Same index with different hash
+                    Sender.Tell(new Connection.Close { Abort = true });
                     return;
+                }
             }
 
-            // Honest peers all relay the same block, so only a handful of copies is worth keeping.
-            if (list.Blocks.Count < MaxBlocksAwaitingState) list.Blocks.Add((block, Sender));
+            list.Blocks.Add(block);
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -228,14 +200,7 @@ namespace Neo.Ledger
             Sender.Tell(new object());
         }
 
-        private void OnInventory(IInventory inventory, bool relay = true) => OnInventory(inventory, relay, false);
-
-        /// <summary>
-        /// Takes an inventory up. <paramref name="lastOfParked"/> tells that it is the last one of a list of
-        /// blocks that were parked for want of the state of their parent, and <paramref name="source"/>
-        /// is the connection that sent this copy, whether it was parked or taken up directly.
-        /// </summary>
-        private void OnInventory(IInventory inventory, bool relay, bool lastOfParked, IActorRef? source = null)
+        private void OnInventory(IInventory inventory, bool relay = true)
         {
             var result = inventory switch
             {
@@ -248,27 +213,7 @@ namespace Neo.Ledger
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
-            // The verdict on a block is about the copy this connection sent, not about the hash: the hash leaves
-            // the witness out, so every honest peer sent the same one with a good witness. So it is not handed round
-            // to the sessions, which would cut the honest ones off along with the peer that sent this copy; that one
-            // is cut off here. It is published all the same. A block with no connection behind it (one the node was
-            // handed locally) is still handed to the sessions, which know who relayed that hash.
-            SendRelayResult(inventory, result, tellTaskManager: source is null);
-            if (source is not null && result == VerifyResult.Invalid)
-                source.Tell(new Connection.Close { Abort = true });
-
-            // Every block kept for one height has been taken up again and none of them is good, and
-            // that height is the one the chain needs next. The task manager has it down as received
-            // from every session, so nobody would ever ask for it again and the node would wait for a
-            // block that does not come: the height is asked for again. It is asked for after the
-            // verdict on every copy, so that the peers that sent the bad ones are cut off first and
-            // are not asked, and only with the last of them, so that a run of bad blocks costs one
-            // round of requests and not one per block.
-            if (lastOfParked && result == VerifyResult.Invalid && inventory is Block rejected
-                && rejected.Index == NativeContract.Ledger.CurrentIndex(_system.StoreView) + 1)
-            {
-                _system.TaskManager.Tell(new TaskManager.RetryHeight(rejected.Index));
-            }
+            SendRelayResult(inventory, result);
         }
 
         private VerifyResult OnNewBlock(Block block)
@@ -282,40 +227,13 @@ namespace Neo.Ledger
                 return VerifyResult.AlreadyExists;
             if (block.Index - 1 > headerHeight)
             {
-                // Only the heights the node is going to ask for are kept: it fetches blocks by height
-                // in windows of InvPayload.MaxHashesCount, and a block that is further ahead than that
-                // is not needed before the chain gets there. Dropping it keeps a peer from piling up
-                // blocks for arbitrary heights while the headers are behind.
-                if (block.Index - currentHeight > InvPayload.MaxHashesCount)
-                    return VerifyResult.UnableToVerify;
                 AddUnverifiedBlockToCache(block);
                 return VerifyResult.UnableToVerify;
             }
             if (block.Index == headerHeight + 1)
             {
-                // A block that breaks a rule which holds whatever the state of its parent is can never
-                // become valid. Keeping it for want of a state that could not mend it would take one of
-                // the few places kept for the height away from a block that can, and would put off the
-                // verdict on the peer that sent it until the state of the parent catches up.
-                var prevHeader = _system.HeaderCache.Last;
-                if (prevHeader is not null && block.Header.IsInvalidRegardlessOfParentState(_system.Settings, prevHeader))
-                    return VerifyResult.Invalid;
-
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                {
-                    if (block.Header.RequiresParentState(snapshot) && block.Index - 1 > currentHeight)
-                    {
-                        // The header omits its verification script, so its witness is verified against the state of the
-                        // parent block. The parent is only a cached header here, so that state is not available yet and
-                        // this failure proves nothing. Keep the block and take it up again once the parent is persisted;
-                        // reporting it as invalid would disconnect the honest peers that relayed it.
-                        AddUnverifiedBlockToCache(block);
-                        return VerifyResult.UnableToVerify;
-                    }
-
-                    // The verdict stands: the state of the parent is there, or the witness does not depend on it.
                     return VerifyResult.Invalid;
-                }
             }
             else
             {
@@ -357,9 +275,8 @@ namespace Neo.Ledger
                 var nextIndex = blocksToPersistList[^1].Index + 1;
                 if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
-                    for (int i = 0; i < unverifiedBlocks.Blocks.Count; i++)
-                        Self.Tell(new RejudgeParkedBlock(unverifiedBlocks.Blocks[i].Block, unverifiedBlocks.Blocks[i].Source,
-                            i == unverifiedBlocks.Blocks.Count - 1), ActorRefs.NoSender);
+                    foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
+                        Self.Tell(unverifiedBlock, ActorRefs.NoSender);
                 }
             }
             else
@@ -377,33 +294,13 @@ namespace Neo.Ledger
             if (!_system.HeaderCache.Full)
             {
                 var snapshot = _system.StoreView;
-                var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
-                var headerHeight = _system.HeaderCache.Last?.Index ?? currentHeight;
+                var headerHeight = _system.HeaderCache.Last?.Index ?? NativeContract.Ledger.CurrentIndex(snapshot);
                 foreach (var header in headers)
                 {
                     if (!header.TryGetHash(out _)) continue;
                     if (header.Index > headerHeight + 1) break;
                     if (header.Index < headerHeight + 1) continue;
-
-                    // A header that breaks a rule which holds whatever the state of its parent is can
-                    // never become valid, so there is nothing to wait for: it is not reported as one
-                    // that waits for a state. It would only hold the session that sent it back, for
-                    // nothing, until the blocks catch up.
-                    var prevHeader = _system.HeaderCache.Last;
-                    if (prevHeader is not null && header.IsInvalidRegardlessOfParentState(_system.Settings, prevHeader))
-                        break;
-
-                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    {
-                        // The header omits its verification script and its parent is only a cached header, so the
-                        // validator set it must be checked against is not in the state yet. This is a lack of
-                        // information, not a verdict. The task manager is told which session sent it, and that
-                        // session is asked for blocks instead until they catch up. Only that one: a header made
-                        // up by a peer can not be told from an honest one as long as the state is missing.
-                        if (header.RequiresParentState(snapshot) && header.Index - 1 > currentHeight)
-                            _system.TaskManager.Tell(new TaskManager.HeaderStall(header.Index), Sender);
-                        break;
-                    }
+                    if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache)) break;
                     if (!_system.HeaderCache.Add(header)) break;
                     ++headerHeight;
                 }
@@ -460,13 +357,8 @@ namespace Neo.Ledger
                 case Header[] headers:
                     OnNewHeaders(headers);
                     break;
-                case RejudgeParkedBlock rejudge:
-                    OnInventory(rejudge.Block, false, rejudge.Last, rejudge.Source);
-                    break;
                 case Block block:
-                    // The connection that sent this block is carried through, so a witness that fails is held
-                    // against it alone and not against every peer that sent the same hash with a good witness.
-                    OnInventory(block, false, false, Sender.IsNobody() ? null : Sender);
+                    OnInventory(block, false);
                     break;
                 case Transaction tx:
                     OnTransaction(tx);
@@ -654,7 +546,7 @@ namespace Neo.Ledger
             return Akka.Actor.Props.Create(() => new Blockchain(system)).WithMailbox("blockchain-mailbox");
         }
 
-        private void SendRelayResult(IInventory inventory, VerifyResult result, bool tellTaskManager = true)
+        private void SendRelayResult(IInventory inventory, VerifyResult result)
         {
             RelayResult rr = new(inventory, result);
             Sender.Tell(rr);
@@ -666,8 +558,6 @@ namespace Neo.Ledger
             }
 
             Context.System.EventStream.Publish(rr);
-            // The task manager cuts off the sessions that sent a block this reports as invalid.
-            if (tellTaskManager) _system.TaskManager.Tell(rr);
         }
 
         private static ImmutableHashSet<UInt160> UpdateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot)

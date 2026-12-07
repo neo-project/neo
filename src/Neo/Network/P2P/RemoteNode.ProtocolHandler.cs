@@ -40,13 +40,6 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
-        /// <summary>
-        /// The height of the one block a repeat of which this connection takes although its hash is known,
-        /// set by <see cref="AllowRepeat"/> and spent on the first copy that comes. The latest wins: a repeat
-        /// that is asked for and never answered is for a height the chain has moved past by the time the next
-        /// one is asked for.
-        /// </summary>
-        private uint? _repeatAllowed;
         private bool _verack = false;
         private BloomFilter? _bloomFilter;
 
@@ -336,14 +329,7 @@ namespace Neo.Network.P2P
 
         private void OnInventoryReceived(IInventory inventory)
         {
-            if (!_knownHashes.TryAdd(inventory.Hash))
-            {
-                // The height was asked for again after every copy kept for it proved bad (TaskManager.RetryHeight), and
-                // the copy this connection sent before was one that was not kept or not good: one more copy is taken.
-                // It goes through the same checks as any other block. Anything else that is known is dropped as before.
-                if (inventory is not Block repeated || repeated.Index != _repeatAllowed) return;
-                _repeatAllowed = null;
-            }
+            if (!_knownHashes.TryAdd(inventory.Hash)) return;
             _pendingKnownHashes.Remove(inventory.Hash);
             _system.TaskManager.Tell(inventory);
             switch (inventory)

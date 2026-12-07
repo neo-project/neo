@@ -70,7 +70,7 @@ namespace Neo.UnitTests.Network.P2P
                     MerkleRoot = MerkleTree.ComputeRoot([]),
                     Timestamp = timestamp,
                     Index = index,
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = new Witness()
                 },
                 Transactions = []
@@ -207,7 +207,7 @@ namespace Neo.UnitTests.Network.P2P
                     // Height far above the 500 block limit
                     Index = checked(currentHeight + InvPayload.MaxHashesCount + 10_000),
 
-                    NextConsensus = UInt160.Zero,
+                    NextConsensus = UInt160.Zero.ToArray(),
                     Witness = new Witness()
                 },
                 Transactions = transactions
