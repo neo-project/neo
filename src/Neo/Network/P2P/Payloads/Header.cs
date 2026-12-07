@@ -85,6 +85,17 @@ namespace Neo.Network.P2P.Payloads
         public required byte[] NextConsensus { get; set { field = value; _hash = null; } }
 
         /// <summary>
+        /// The root of the state that the block before this one leaves, which the consensus nodes record
+        /// in the header so that the hash of the block commits to it. A node that keeps the state tree
+        /// can tell the root the header records from the one it computes itself.
+        /// </summary>
+        /// <remarks>
+        /// A header of version 1 records the root. A header of version 0 has no such field, and the value
+        /// is <see langword="null"/>.
+        /// </remarks>
+        public UInt256? PrevStateRoot { get; set { field = value; _hash = null; } }
+
+        /// <summary>
         /// The witness of the block.
         /// </summary>
         public required Witness Witness;
@@ -113,6 +124,7 @@ namespace Neo.Network.P2P.Payloads
             sizeof(uint) +      // Index
             sizeof(byte) +      // PrimaryIndex
             (Version == 0 ? UInt160.Length : NextConsensus.GetVarSize()) +   // NextConsensus
+            (Version == 0 ? 0 : UInt256.Length) +   // PrevStateRoot
             (Witness is null ? 1 : 1 + Witness.Size); // Witness, cannot be null for valid header
 
         /// <summary>
@@ -166,6 +178,7 @@ namespace Neo.Network.P2P.Payloads
             NextConsensus = Version == 0
                 ? reader.ReadSerializable<UInt160>().ToArray()
                 : reader.ReadVarMemory(MaxNextConsensusSize).ToArray();
+            PrevStateRoot = Version == 0 ? null : reader.ReadSerializable<UInt256>();
         }
 
         public bool Equals(Header? other)
@@ -212,6 +225,8 @@ namespace Neo.Network.P2P.Payloads
                 writer.Write(new UInt160(NextConsensus));
             else
                 writer.WriteVarBytes(NextConsensus);
+            if (Version > 0)
+                writer.Write(PrevStateRoot ?? throw new InvalidOperationException($"A header of version {Version} has to record the state root of the block before it."));
         }
 
         /// <summary>
@@ -235,12 +250,16 @@ namespace Neo.Network.P2P.Payloads
             json["nextconsensus"] = nextConsensus?.ToAddress(settings.AddressVersion);
             if (Version > 0 && NextConsensus.Length > 0)
                 json["nextconsensusscript"] = NextConsensus.ToHexString();
+            if (Version > 0)
+                json["previousstateroot"] = PrevStateRoot?.ToString();
             json["witnesses"] = new JArray(Witness.ToJson());
             return json;
         }
 
         /// <summary>
-        /// Verifies the header against the state, which has to hold the block before it.
+        /// Verifies the header against the state, which has to hold the block before it. The state root a
+        /// header of version 1 records is not verified here: it takes the tree of the state, which the node
+        /// keeps apart from the chain, and is checked by the node when the block is persisted.
         /// </summary>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -405,6 +424,7 @@ namespace Neo.Network.P2P.Payloads
                 Index = Index,
                 PrimaryIndex = PrimaryIndex,
                 NextConsensus = NextConsensus,
+                PrevStateRoot = PrevStateRoot,
                 Witness = Witness.Clone(),
                 _hash = _hash
             };

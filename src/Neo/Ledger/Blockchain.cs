@@ -133,6 +133,8 @@ namespace Neo.Ledger
                     throw new InvalidOperationException();
                 if (verify && !block.Verify(_system.Settings, _system.StoreView))
                     throw new InvalidOperationException();
+                if (verify && !VerifyStateRoot(block))
+                    throw new InvalidOperationException();
                 Persist(block);
                 ++currentHeight;
             }
@@ -242,6 +244,7 @@ namespace Neo.Ledger
                     return VerifyResult.Invalid;
             }
             _blockCache.TryAdd(blockHash, block);
+            var result = VerifyResult.Succeed;
             if (block.Index == currentHeight + 1)
             {
                 var blockPersist = block;
@@ -263,6 +266,14 @@ namespace Neo.Ledger
                 foreach (var blockToPersist in blocksToPersistList)
                 {
                     _blockCacheUnverified.Remove(blockToPersist.Index);
+                    // The headers of the blocks ahead of the chain are verified without the state they need: the
+                    // state root is checked here, as the chain is at the block before.
+                    if (!VerifyStateRoot(blockToPersist))
+                    {
+                        _blockCache.Remove(blockToPersist.Hash);
+                        if (blockToPersist == block) result = VerifyResult.Invalid;
+                        break;
+                    }
                     Persist(blockToPersist);
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
@@ -286,7 +297,7 @@ namespace Neo.Ledger
                 if (block.Index == headerHeight + 1)
                     _system.HeaderCache.Add(block.Header);
             }
-            return VerifyResult.Succeed;
+            return result;
         }
 
         private void OnNewHeaders(Header[] headers)
@@ -484,6 +495,25 @@ namespace Neo.Ledger
             Context.System.EventStream.Publish(new PersistCompleted(block));
             if (_system.HeaderCache.TryRemoveFirst(out var header))
                 Debug.Assert(header.Index == block.Index);
+        }
+
+        /// <summary>
+        /// Verifies the state root the header of the block records for the block before it, as far as the node
+        /// can: a node that keeps the state tree tells the recorded root from the one it computes itself, while
+        /// a node without it has the word of the consensus nodes only, who sign the block with the root.
+        /// </summary>
+        /// <param name="block">The block to be persisted, the chain being at the block before it.</param>
+        /// <returns><see langword="true"/> if the root is the one the node computes, or the node computes none; otherwise, <see langword="false"/>.</returns>
+        private bool VerifyStateRoot(Block block)
+        {
+            if (block.Header.Version == 0) return true;
+            if (block.Header.PrevStateRoot is not { } recorded) return false;
+            if (_system.GetService<IStateRootProvider>()?.GetStateRoot(block.Index - 1) is not { } local) return true;
+            if (local == recorded) return true;
+
+            Logs.RuntimeLogger.Error("Block {Index} records the state root {Recorded} for the block before it, the node computed {Local}: its state does not match the chain",
+                block.Index, recorded, local);
+            return false;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

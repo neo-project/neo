@@ -21,6 +21,8 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using System;
+using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
@@ -30,6 +32,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
     {
         private static readonly byte[] s_script = [(byte)OpCode.PUSH1];
         private static readonly UInt160 s_scriptHash = s_script.ToScriptHash();
+        private static readonly UInt256 s_stateRoot = UInt256.Parse("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef");
 
         /// <summary>
         /// The size of the fields of a header that are the same for every version, up to and
@@ -49,6 +52,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             header.Timestamp = header.Timestamp + index;
             header.Version = 1;
             header.NextConsensus = nextConsensus;
+            header.PrevStateRoot = s_stateRoot;
             header.Witness = new Witness
             {
                 InvocationScript = ReadOnlyMemory<byte>.Empty,
@@ -94,8 +98,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var header = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, script);
 
             var serialized = header.ToArray();
-            // The fixed fields, the script with its length prefix, the witness count and the witness.
-            Assert.AreEqual(FixedFieldsSize + script.GetVarSize() + 1 + header.Witness.Size, serialized.Length);
+            // The fixed fields, the script with its length prefix, the state root, the witness count and the witness.
+            Assert.AreEqual(FixedFieldsSize + script.GetVarSize() + UInt256.Length + 1 + header.Witness.Size, serialized.Length);
             Assert.AreEqual(header.Size, serialized.Length);
             MemoryReader reader = new(serialized);
             var deserialized = TestUtils.MakeHeader(null, UInt256.Zero);
@@ -103,11 +107,17 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             Assert.AreEqual(1u, deserialized.Version);
             Assert.AreSequenceEqual(script, deserialized.NextConsensus);
+            Assert.AreEqual(s_stateRoot, deserialized.PrevStateRoot);
             Assert.AreEqual(header.Hash, deserialized.Hash);
 
             // The script is a part of the block hash: another script is another block.
             var other = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, s_script);
             Assert.AreNotEqual(header.Hash, other.Hash);
+
+            // So is the state root of the block before.
+            var otherRoot = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, script);
+            otherRoot.PrevStateRoot = UInt256.Zero;
+            Assert.AreNotEqual(header.Hash, otherRoot.Hash);
 
             // A header of version 0 keeps its format: the script hash takes 20 bytes without a length prefix.
             var version0 = TestUtils.MakeHeader(null, UInt256.Zero);
@@ -115,6 +125,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(0u, version0.Version);
             Assert.AreEqual(FixedFieldsSize + UInt160.Length + 1 + version0.Witness.Size, serialized0.Length);
             Assert.AreEqual(version0.Size, serialized0.Length);
+            Assert.IsNull(version0.PrevStateRoot);
             Assert.AreSequenceEqual(version0.NextConsensus, serialized0[^(UInt160.Length + 1 + version0.Witness.Size)..^(1 + version0.Witness.Size)]);
         }
 
@@ -124,14 +135,47 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var header = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, []);
 
             var serialized = header.ToArray();
-            Assert.AreEqual(FixedFieldsSize + 1 + 1 + header.Witness.Size, serialized.Length);
+            Assert.AreEqual(FixedFieldsSize + 1 + UInt256.Length + 1 + header.Witness.Size, serialized.Length);
             MemoryReader reader = new(serialized);
             var deserialized = TestUtils.MakeHeader(null, UInt256.Zero);
             deserialized.Deserialize(ref reader);
 
             Assert.AreEqual(1u, deserialized.Version);
             Assert.IsEmpty(deserialized.NextConsensus);
+            Assert.AreEqual(s_stateRoot, deserialized.PrevStateRoot);
             Assert.AreEqual(header.Hash, deserialized.Hash);
+        }
+
+        [TestMethod]
+        public void SerializeDeserialize_Version1_PrevStateRoot()
+        {
+            // The state root follows the next consensus: it is read from where the script ends.
+            byte[] script = [0x51, 0x21, .. new byte[32], (byte)OpCode.PUSH1, (byte)OpCode.RET];
+            var header = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, script);
+            byte[] serialized = header.ToArray();
+            int rootOffset = serialized.Length - 1 - header.Witness.Size - UInt256.Length;
+            Assert.AreSequenceEqual(s_stateRoot.ToArray(), serialized[rootOffset..(rootOffset + UInt256.Length)]);
+
+            // A header of version 1 can not be serialized without the root.
+            header.PrevStateRoot = null;
+            Assert.ThrowsExactly<InvalidOperationException>(() => header.ToArray());
+            Assert.AreEqual(header.Size, serialized.Length);
+        }
+
+        [TestMethod]
+        public void Deserialize_Version1WithoutStateRootIsMalformed()
+        {
+            // The bytes of a header of version 1 without the state root: the witness count is read as a part of the root.
+            var header = CreateHeader(null, UInt256.Zero, 1, s_script);
+            byte[] serialized = header.ToArray();
+            byte[] truncated = serialized[..(serialized.Length - 1 - header.Witness.Size - UInt256.Length)];
+            var deserialized = TestUtils.MakeHeader(null, UInt256.Zero);
+            void DeserializeWithoutRoot()
+            {
+                MemoryReader reader = new(truncated);
+                deserialized.Deserialize(ref reader);
+            }
+            Assert.ThrowsExactly<FormatException>(DeserializeWithoutRoot);
         }
 
         [TestMethod]
@@ -157,6 +201,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             JObject json = recorded.ToJson(settings);
             Assert.AreEqual(s_scriptHash.ToAddress(settings.AddressVersion), json["nextconsensus"].AsString());
             Assert.AreEqual(s_script.ToHexString(), json["nextconsensusscript"].AsString());
+            Assert.AreEqual(s_stateRoot.ToString(), json["previousstateroot"].AsString());
 
             // A header that leaves the script out tells nothing about the next consensus on its own.
             var omitted = CreateHeader(TestBlockchain.GetTestSnapshotCache().CloneCache(), UInt256.Zero, 1, []);
@@ -168,6 +213,27 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             json = version0.ToJson(settings);
             Assert.AreEqual(new UInt160(version0.NextConsensus).ToAddress(settings.AddressVersion), json["nextconsensus"].AsString());
             Assert.IsNull(json["nextconsensusscript"]);
+            Assert.IsNull(json["previousstateroot"]);
+        }
+
+        [TestMethod]
+        public void ToStackItem_Version1CarriesTheStateRoot()
+        {
+            var header = CreateHeader(null, UInt256.Zero, 1, s_script);
+            var items = ((Neo.VM.Types.Array)((IInteroperable)TrimmedBlock.Create(header, [UInt256.Zero, UInt256.Zero])).ToStackItem()).ToArray();
+
+            // The root of the state comes after the next consensus, before the number of transactions.
+            Assert.AreEqual(11, items.Length);
+            Assert.AreEqual(1u, items[1].GetInteger());
+            Assert.AreSequenceEqual(s_script, items[8].GetSpan().ToArray());
+            Assert.AreSequenceEqual(s_stateRoot.ToArray(), items[9].GetSpan().ToArray());
+            Assert.AreEqual(2, items[10].GetInteger());
+
+            // A block of version 0 has no state root: the array keeps its layout.
+            var version0 = TestUtils.MakeHeader(null, UInt256.Zero);
+            items = ((Neo.VM.Types.Array)((IInteroperable)TrimmedBlock.Create(version0, [])).ToStackItem()).ToArray();
+            Assert.AreEqual(10, items.Length);
+            Assert.AreEqual(0, items[9].GetInteger());
         }
 
         [TestMethod]

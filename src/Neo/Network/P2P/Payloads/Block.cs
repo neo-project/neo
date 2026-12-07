@@ -83,6 +83,12 @@ namespace Neo.Network.P2P.Payloads
         public byte[] NextConsensus => Header.NextConsensus;
 
         /// <summary>
+        /// The root of the state that the block before this one leaves, or <see langword="null"/> for a
+        /// block of version 0. See <see cref="Header.PrevStateRoot"/>.
+        /// </summary>
+        public UInt256? PrevStateRoot => Header.PrevStateRoot;
+
+        /// <summary>
         /// The witness of the block.
         /// </summary>
         public Witness Witness => Header.Witness;

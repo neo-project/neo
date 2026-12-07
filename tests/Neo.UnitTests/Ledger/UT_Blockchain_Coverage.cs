@@ -12,6 +12,7 @@
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
@@ -135,6 +136,90 @@ namespace Neo.UnitTests.Ledger
                 sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None).Result);
             Assert.IsTrue(SpinWait.SpinUntil(() => NativeContract.Ledger.CurrentIndex(system.StoreView) == 2,
                 TimeSpan.FromSeconds(5)), "The cached successor block was not persisted.");
+        }
+
+#nullable enable
+        private sealed class StateRootProvider : IStateRootProvider
+        {
+            public UInt256? Root { get; set; }
+            public UInt256? GetStateRoot(uint blockIndex) => blockIndex == 0 ? Root : null;
+        }
+#nullable disable
+
+        [TestMethod]
+        public void Relay_BlockOfVersion1_StateRootIsCheckedWhenTheNodeComputesOne()
+        {
+            var keyBytes = new byte[32];
+            keyBytes[0] = 0x42;
+            var key = new KeyPair(keyBytes);
+            var settings = TestProtocolSettings.SoleNode with
+            {
+                StandbyCommittee = [key.PublicKey],
+                SeedList = []
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            var sender = CreateTestProbe();
+            var consensus = Contract.CreateMultiSigContract(1, [key.PublicKey]);
+            var root = UInt256.Parse("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef");
+
+            sender.Send(system.Blockchain, new Blockchain.Import([], Verify: false));
+            sender.ExpectMsg<Blockchain.ImportCompleted>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+
+            // Iara is activated for the height of the block, the way the Policy contract records it.
+            using (var snapshot = system.GetSnapshotCache())
+            {
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()), new StorageItem(1u));
+                snapshot.Commit();
+            }
+
+            Block CreateBlock(uint index, UInt256 prevHash, ulong timestamp, UInt256 stateRoot)
+            {
+                var header = new Header
+                {
+                    Version = 1,
+                    Index = index,
+                    PrevHash = prevHash,
+                    Timestamp = timestamp,
+                    Nonce = index,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = consensus.Script,
+                    PrevStateRoot = stateRoot,
+                    Witness = Witness.Empty
+                };
+                using var invocation = new ScriptBuilder();
+                invocation.EmitPush(header.Sign(key, settings.Network));
+                header.Witness = new Witness
+                {
+                    InvocationScript = invocation.ToArray(),
+                    VerificationScript = consensus.Script
+                };
+                return new Block { Header = header, Transactions = [] };
+            }
+
+            var genesis = system.GenesisBlock;
+            var provider = new StateRootProvider { Root = root };
+            system.AddService(provider);
+
+            // The block records another root than the one the node computed for the block before it.
+            sender.Send(system.Blockchain, CreateBlock(1, genesis.Hash, genesis.Timestamp + 1000, UInt256.Zero));
+            Assert.AreEqual(VerifyResult.Invalid,
+                sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None).Result);
+            Assert.AreEqual(0u, NativeContract.Ledger.CurrentIndex(system.StoreView));
+
+            // The block records the root the node computed.
+            var first = CreateBlock(1, genesis.Hash, genesis.Timestamp + 2000, root);
+            sender.Send(system.Blockchain, first);
+            Assert.AreEqual(VerifyResult.Succeed,
+                sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None).Result);
+            Assert.IsTrue(SpinWait.SpinUntil(() => NativeContract.Ledger.CurrentIndex(system.StoreView) == 1, TimeSpan.FromSeconds(5)));
+
+            // The node has no root of the block before: the root is the one the consensus node signed.
+            provider.Root = null;
+            var second = CreateBlock(2, first.Hash, first.Timestamp + 1000, UInt256.Zero);
+            sender.Send(system.Blockchain, second);
+            Assert.AreEqual(VerifyResult.Succeed,
+                sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None).Result);
+            Assert.IsTrue(SpinWait.SpinUntil(() => NativeContract.Ledger.CurrentIndex(system.StoreView) == 2, TimeSpan.FromSeconds(5)));
         }
 
         [TestMethod]

@@ -15,6 +15,7 @@ using Neo.Network.P2P.Payloads;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Array = Neo.VM.Types.Array;
@@ -110,7 +111,7 @@ namespace Neo.SmartContract.Native
 
         StackItem IInteroperable.ToStackItem()
         {
-            return new Array(
+            List<StackItem> block =
             [
                 // Computed properties
                 Header.Hash.ToArray(),
@@ -123,11 +124,15 @@ namespace Neo.SmartContract.Native
                 Header.Nonce,
                 Header.Index,
                 Header.PrimaryIndex,
-                Header.NextConsensus.ToArray(),
+                Header.NextConsensus.ToArray()
+            ];
+            // A header of version 1 records the state root of the block before it as well.
+            if (Header.Version > 0)
+                block.Add((Header.PrevStateRoot ?? UInt256.Zero).ToArray());
 
-                // Block properties
-                Hashes.Length
-            ]);
+            // Block properties
+            block.Add(Hashes.Length);
+            return new Array(block);
         }
     }
 }
