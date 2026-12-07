@@ -18,7 +18,6 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.Wallets;
 using System;
-using System.Collections.Generic;
 using System.IO;
 
 namespace Neo.Network.P2P.Payloads
@@ -32,11 +31,6 @@ namespace Neo.Network.P2P.Payloads
         /// The highest version a header can have.
         /// </summary>
         public const uint MaxVersion = 1;
-
-        /// <summary>
-        /// The largest verification script a header can record as its next consensus.
-        /// </summary>
-        public const int MaxNextConsensusSize = 1024 * 1024;
 
         /// <summary>
         /// The version of the block.
@@ -74,15 +68,9 @@ namespace Neo.Network.P2P.Payloads
         public byte PrimaryIndex { get; set { field = value; _hash = null; } }
 
         /// <summary>
-        /// The verification script of the consensus nodes that produce the next block.
+        /// The multi-signature address of the consensus nodes that generates the next block.
         /// </summary>
-        /// <remarks>
-        /// A header of version 0 records the script hash of that script, 20 bytes. A header of version 1
-        /// records the script itself, which makes it a part of the block hash, and leaves it out when
-        /// the script is the one the header before it recorded: an empty value then stands for that script.
-        /// The first header of version 1 can not leave it out, as the header before it records a hash only.
-        /// </remarks>
-        public required byte[] NextConsensus { get; set { field = value; _hash = null; } }
+        public required UInt160 NextConsensus { get; set { field = value; _hash = null; } }
 
         /// <summary>
         /// The witness of the block.
@@ -112,22 +100,8 @@ namespace Neo.Network.P2P.Payloads
             sizeof(ulong) +     // Nonce
             sizeof(uint) +      // Index
             sizeof(byte) +      // PrimaryIndex
-            (Version == 0 ? UInt160.Length : NextConsensus.GetVarSize()) +   // NextConsensus
+            UInt160.Length +    // NextConsensus
             (Witness is null ? 1 : 1 + Witness.Size); // Witness, cannot be null for valid header
-
-        /// <summary>
-        /// The script hash recorded for the header that follows this one, or <see langword="null"/> when
-        /// this header leaves the script to the header before it.
-        /// </summary>
-        private UInt160? RecordedNextConsensusHash => Version == 0
-            ? NextConsensus is { Length: UInt160.Length } ? new UInt160(NextConsensus) : null
-            : NextConsensus is { Length: > 0 } ? NextConsensus.ToScriptHash() : null;
-
-        /// <summary>
-        /// Gets the script hash recorded for the header that follows this one.
-        /// </summary>
-        /// <returns>The script hash, or <see langword="null"/> when this header leaves the script to the header before it.</returns>
-        public UInt160? GetRecordedNextConsensusHash() => RecordedNextConsensusHash;
 
         Witness[] IVerifiable.Witnesses
         {
@@ -163,9 +137,7 @@ namespace Neo.Network.P2P.Payloads
             Nonce = reader.ReadUInt64();
             Index = reader.ReadUInt32();
             PrimaryIndex = reader.ReadByte();
-            NextConsensus = Version == 0
-                ? reader.ReadSerializable<UInt160>().ToArray()
-                : reader.ReadVarMemory(MaxNextConsensusSize).ToArray();
+            NextConsensus = reader.ReadSerializable<UInt160>();
         }
 
         public bool Equals(Header? other)
@@ -190,7 +162,7 @@ namespace Neo.Network.P2P.Payloads
             if (PrevHash == UInt256.Zero) return [Witness.ScriptHash];
             var prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)
                 ?? throw new InvalidOperationException($"Block {PrevHash} was not found");
-            return [GetNextConsensusHash(snapshot, prev)];
+            return [prev.Header.NextConsensus];
         }
 
         public void Serialize(BinaryWriter writer)
@@ -208,10 +180,7 @@ namespace Neo.Network.P2P.Payloads
             writer.Write(Nonce);
             writer.Write(Index);
             writer.Write(PrimaryIndex);
-            if (Version == 0)
-                writer.Write(new UInt160(NextConsensus));
-            else
-                writer.WriteVarBytes(NextConsensus);
+            writer.Write(NextConsensus);
         }
 
         /// <summary>
@@ -231,10 +200,7 @@ namespace Neo.Network.P2P.Payloads
             json["nonce"] = Nonce.ToString("X16");
             json["index"] = Index;
             json["primary"] = PrimaryIndex;
-            UInt160? nextConsensus = RecordedNextConsensusHash;
-            json["nextconsensus"] = nextConsensus?.ToAddress(settings.AddressVersion);
-            if (Version > 0 && NextConsensus.Length > 0)
-                json["nextconsensusscript"] = NextConsensus.ToHexString();
+            json["nextconsensus"] = NextConsensus.ToAddress(settings.AddressVersion);
             json["witnesses"] = new JArray(Witness.ToJson());
             return json;
         }
@@ -255,14 +221,12 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Hash != PrevHash) return false;
             if (prev.Header.Timestamp >= Timestamp) return false;
             if (!IsVersionValid(settings, snapshot, prev.Header)) return false;
-            if (!this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false)) return false;
-            return true;
+            return VerifyWitness(settings, snapshot, prev.Header, null);
         }
 
         /// <summary>
         /// Verifies the header against a cache of headers that holds the header of the block before it,
-        /// which is not persisted yet. Nothing else is needed from that block: the script that verifies
-        /// the witness of this header is recorded by the headers of the chain themselves.
+        /// which is not persisted yet.
         /// </summary>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -278,24 +242,112 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;
             if (!IsVersionValid(settings, snapshot, prev)) return false;
-            return VerifyWitness(settings, snapshot, headerCache);
+            return VerifyWitness(settings, snapshot, prev, headerCache);
         }
 
         /// <summary>
-        /// Verifies the witness of this header with the next consensus the cache records for the headers
-        /// in it: the script, when the headers record one, or the state otherwise. The header is in the
-        /// cache or follows its last header, so the value is the one the headers before it leave to it.
+        /// Verifies the witness of this header against the header of the block before it, which is held
+        /// by the cache of headers or persisted.
         /// </summary>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
-        /// <param name="headerCache">The cache holding this header or the header before it.</param>
+        /// <param name="headerCache">The cache holding the header of the block before this one, when it is not persisted.</param>
         /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
         internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
-            (UInt160? hash, byte[]? script) = headerCache.GetNextConsensus();
-            // The headers of the cache leave the script to one that is persisted already: the state tells.
-            if (hash is null) return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
-            return this.VerifyWitness(settings, snapshot, hash, script, Witness, 3_00000000L, out _);
+            Header? prev = headerCache[Index - 1];
+            if (prev is null || prev.Hash != PrevHash)
+                prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) return false;
+            return VerifyWitness(settings, snapshot, prev, headerCache);
+        }
+
+        /// <summary>
+        /// Verifies the witness of this header against the header of the block before it.
+        /// </summary>
+        /// <remarks>
+        /// A header of version 0 carries the verification script of its witness, as it always did. A
+        /// header of version 1 leaves it out when the consensus nodes of this block are the ones of the
+        /// block before it: the script is then the one the last header before it that carries one carries,
+        /// which the next consensus of the header before this one stands for. It carries the script when
+        /// they are not, so that the chain never has to look for a script that is not there.
+        /// </remarks>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="prev">The header of the block before this one.</param>
+        /// <param name="headerCache">The cache holding the headers before this one, when they are not persisted.</param>
+        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
+        private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache)
+        {
+            if (Version == 0 || PrevHash == UInt256.Zero)
+                return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
+
+            Header? prevPrev = headerCache?[Index - 2];
+            if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
+                prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
+
+            if (prevPrev is not null && prevPrev.NextConsensus == prev.NextConsensus)
+            {
+                // The consensus nodes of this block are the ones of the block before it: the witness leaves the script out.
+                if (!Witness.VerificationScript.IsEmpty) return false;
+                byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
+                if (script is null) return false;
+                // The witness is verified with the script the chain carries for it.
+                Witness witness = new()
+                {
+                    InvocationScript = Witness.InvocationScript,
+                    VerificationScript = script
+                };
+                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
+            }
+
+            // They are not, or there is nothing to compare them with: the witness has to carry the script.
+            if (Witness.VerificationScript.IsEmpty) return false;
+            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+        }
+
+        /// <summary>
+        /// The verification script a header of the chain carried, by the script hash it stands for.
+        /// </summary>
+        private static readonly object s_scriptLock = new();
+        private static (UInt160 Hash, byte[] Script)? s_script;
+
+        /// <summary>
+        /// Gets the verification script the headers of the chain carry for the header after the given
+        /// one: the script of the last header before it that carries one. A header leaves the script out
+        /// only when the consensus nodes are the ones of the block before it, so the script is the one
+        /// the next consensus of the given header stands for, or the chain is not consistent.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="headerCache">The cache holding the headers before the given one, when they are not persisted.</param>
+        /// <param name="header">The header of the block before the one to verify.</param>
+        /// <returns>The verification script, or <see langword="null"/> when the headers before it carry none for it.</returns>
+        private static byte[]? FindVerificationScript(DataCache snapshot, HeaderCache? headerCache, Header header)
+        {
+            lock (s_scriptLock)
+            {
+                if (s_script is { } cached && cached.Hash == header.NextConsensus) return cached.Script;
+            }
+            Header? current = header;
+            while (current is not null)
+            {
+                if (!current.Witness.VerificationScript.IsEmpty)
+                {
+                    byte[] script = current.Witness.VerificationScript.ToArray();
+                    if (script.ToScriptHash() != header.NextConsensus) return null;
+                    lock (s_scriptLock)
+                    {
+                        s_script = (header.NextConsensus, script);
+                    }
+                    return script;
+                }
+                if (current.PrevHash == UInt256.Zero) return null;
+                Header? parent = headerCache?[current.Index - 1];
+                current = parent is not null && parent.Hash == current.PrevHash
+                    ? parent
+                    : NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header;
+            }
+            return null;
         }
 
         /// <summary>
@@ -306,10 +358,9 @@ namespace Neo.Network.P2P.Payloads
         /// before that of version 0. The height is recorded in the state, which decides as soon as it
         /// holds the block before this header: a block can only activate the hardfork for a height above
         /// its own. Until then, the headers received so far are all there is: a header of version 1 is
-        /// never followed by one of version 0. Whatever the state knows, the first header of version 1
-        /// has to record its script, as the header before it records a script hash only. A header a peer
-        /// sends at the activation height in the other version is told apart by the signatures of the
-        /// validators, who sign one version of it only.
+        /// never followed by one of version 0. A header a peer sends at the activation height in the
+        /// other version is told apart by the signatures of the validators, who sign one version of it
+        /// only.
         /// </remarks>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -318,101 +369,9 @@ namespace Neo.Network.P2P.Payloads
         private bool IsVersionValid(ProtocolSettings settings, DataCache snapshot, Header prev)
         {
             if (Version < prev.Version) return false;
-            if (Version > 0 && prev.Version == 0 && NextConsensus.Length == 0) return false;
             if (Index > 0 && NativeContract.Ledger.CurrentIndex(snapshot) >= Index - 1)
                 return Version == (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index) ? 1u : 0u);
             return true;
-        }
-
-        /// <summary>
-        /// Gets the verification script that verifies the witness of this header, when the headers
-        /// before it record it. A header of version 0 records a script hash only, so the header that
-        /// follows one has no script to be verified with here: its witness has to carry the script.
-        /// </summary>
-        /// <param name="snapshot">The snapshot used to read data, which has to hold the block before this header.</param>
-        /// <returns>The verification script, or <see langword="null"/> when the headers before it record a script hash only.</returns>
-        internal byte[]? GetVerificationScript(DataCache snapshot)
-        {
-            if (PrevHash == UInt256.Zero) return null;
-            var prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash);
-            return prev is null ? null : GetNextConsensusScript(snapshot, prev);
-        }
-
-        /// <summary>
-        /// The next consensus of a header as read from the chain: the header it was read for, the script
-        /// hash, and the script when the chain records it.
-        /// </summary>
-        private sealed record NextConsensusRecord(UInt256 Header, UInt160 Hash, byte[]? Script);
-
-        private static readonly object s_nextConsensusLock = new();
-        private static NextConsensusRecord? s_nextConsensus;
-
-        /// <summary>
-        /// Gets the script hash that verifies the witness of the header that follows the given block,
-        /// as the headers of the chain record it. A block producer finds the consensus address of its
-        /// block this way, whatever the version of the headers before it.
-        /// </summary>
-        /// <param name="snapshot">The snapshot used to read data, which has to hold the blocks before the given one as far as needed.</param>
-        /// <param name="block">The block whose header records the script hash for the next header, or leaves it to the header before it.</param>
-        /// <returns>The script hash.</returns>
-        public static UInt160 GetNextConsensusHash(DataCache snapshot, TrimmedBlock block) => ResolveNextConsensus(snapshot, block).Hash;
-
-        /// <summary>
-        /// Gets the next consensus the headers of the chain record for the header that follows the given
-        /// block: the script hash, and the script when the chain records it.
-        /// </summary>
-        /// <param name="snapshot">The snapshot used to read data, which has to hold the blocks before the given one as far as needed.</param>
-        /// <param name="block">The block whose header records the script hash for the next header, or leaves it to the header before it.</param>
-        /// <returns>The script hash, and the script or <see langword="null"/> when the chain records a script hash only.</returns>
-        internal static (UInt160 Hash, byte[]? Script) GetNextConsensus(DataCache snapshot, TrimmedBlock block) => ResolveNextConsensus(snapshot, block);
-
-        /// <summary>
-        /// Gets the verification script that verifies the witness of the header that follows the given
-        /// block, when the headers of the chain record it. A block producer can leave the script out of
-        /// the witness of its block only when there is one.
-        /// </summary>
-        /// <param name="snapshot">The snapshot used to read data, which has to hold the blocks before the given one as far as needed.</param>
-        /// <param name="block">The block whose header records the script for the next header, or leaves it to the header before it.</param>
-        /// <returns>The verification script, or <see langword="null"/> when the chain records a script hash only.</returns>
-        public static byte[]? GetNextConsensusScript(DataCache snapshot, TrimmedBlock block) => ResolveNextConsensus(snapshot, block).Script;
-
-        /// <summary>
-        /// Reads the next consensus of a header, following the headers before it for as long as they
-        /// leave the script to the header before them.
-        /// </summary>
-        private static (UInt160 Hash, byte[]? Script) ResolveNextConsensus(DataCache snapshot, TrimmedBlock block)
-        {
-            NextConsensusRecord? result;
-            TrimmedBlock current = block;
-            while (true)
-            {
-                var header = current.Header;
-                UInt160? recorded = header.RecordedNextConsensusHash;
-                if (recorded is not null)
-                {
-                    result = new NextConsensusRecord(header.Hash, recorded, header.Version > 0 && header.NextConsensus.Length > 0 ? header.NextConsensus : null);
-                    break;
-                }
-
-                // The header leaves the script to the header before it.
-                lock (s_nextConsensusLock)
-                {
-                    if (s_nextConsensus?.Header == header.Hash)
-                    {
-                        result = s_nextConsensus;
-                        break;
-                    }
-                }
-                current = NativeContract.Ledger.GetTrimmedBlock(snapshot, header.PrevHash)
-                    ?? throw new InvalidOperationException($"Block {header.PrevHash} was not found");
-            }
-
-            // Only the result for the header asked for is kept: the header that follows it asks for that one first.
-            lock (s_nextConsensusLock)
-            {
-                s_nextConsensus = new NextConsensusRecord(block.Header.Hash, result.Hash, result.Script);
-            }
-            return (result.Hash, result.Script);
         }
 
         public Header Clone()

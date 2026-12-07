@@ -90,7 +90,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     {
                         PrevHash = UInt256.Zero,
                         MerkleRoot = tx.Hash,
-                        NextConsensus = UInt160.Zero.ToArray(),
+                        NextConsensus = UInt160.Zero,
                         Witness = Witness.Empty
                     },
                     Transactions = [tx]

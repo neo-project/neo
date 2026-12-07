@@ -77,7 +77,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(uut.MerkleRoot, header.MerkleRoot);
             Assert.AreEqual(uut.Timestamp, header.Timestamp);
             Assert.AreEqual(uut.Index, header.Index);
-            Assert.AreSequenceEqual(uut.NextConsensus, header.NextConsensus);
+            Assert.AreEqual(uut.NextConsensus, header.NextConsensus);
             Assert.AreSequenceEqual(uut.Witness.InvocationScript.ToArray(), header.Witness.InvocationScript.ToArray());
             Assert.AreSequenceEqual(uut.Witness.VerificationScript.ToArray(), header.Witness.VerificationScript.ToArray());
             Assert.IsEmpty(trim.Hashes);
@@ -153,11 +153,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             previous.Index = 1;
 
             var verificationScript = new byte[] { (byte)OpCode.PUSH1 };
-            previous.NextConsensus = new Witness { VerificationScript = verificationScript }.ScriptHash.ToArray();
+            previous.NextConsensus = new Witness { VerificationScript = verificationScript }.ScriptHash;
             TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
 
             using var cache = new HeaderCache();
-            Assert.IsTrue(cache.Add(previous, snapshot));
+            Assert.IsTrue(cache.Add(previous));
 
             Header CreateHeader(long gas)
             {

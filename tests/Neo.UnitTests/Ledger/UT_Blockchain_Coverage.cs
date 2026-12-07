@@ -107,7 +107,7 @@ namespace Neo.UnitTests.Ledger
                     Timestamp = timestamp,
                     Nonce = index,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = consensus.ScriptHash.ToArray(),
+                    NextConsensus = consensus.ScriptHash,
                     Witness = Witness.Empty
                 };
                 using var invocation = new ScriptBuilder();
@@ -161,7 +161,10 @@ namespace Neo.UnitTests.Ledger
                 snapshot.Commit();
             }
 
-            Header CreateHeader(uint index, UInt256 prevHash, ulong timestamp)
+            // The consensus nodes of every block here are the ones of the block before it, except for the
+            // first one, which has nothing to compare them with: its witness carries the script, and the
+            // witness of the headers after it leaves it out.
+            Header CreateHeader(uint index, UInt256 prevHash, ulong timestamp, bool carryScript)
             {
                 var header = new Header
                 {
@@ -171,29 +174,33 @@ namespace Neo.UnitTests.Ledger
                     Timestamp = timestamp,
                     Nonce = index,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = consensus.Script,
+                    NextConsensus = consensus.ScriptHash,
                     Witness = Witness.Empty
                 };
                 using var invocation = new ScriptBuilder();
                 invocation.EmitPush(header.Sign(key, settings.Network));
-                header.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = consensus.Script };
+                header.Witness = new Witness
+                {
+                    InvocationScript = invocation.ToArray(),
+                    VerificationScript = carryScript ? consensus.Script : ReadOnlyMemory<byte>.Empty
+                };
                 return header;
             }
 
             var genesis = system.GenesisBlock;
-            var first = new Block { Header = CreateHeader(1, genesis.Hash, genesis.Timestamp + 1000), Transactions = [] };
+            var first = new Block { Header = CreateHeader(1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true), Transactions = [] };
             sender.Send(system.Blockchain, first);
             Assert.AreEqual(VerifyResult.Succeed,
                 sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None).Result);
             Assert.IsTrue(SpinWait.SpinUntil(() => NativeContract.Ledger.CurrentIndex(system.StoreView) == 1, TimeSpan.FromSeconds(5)));
 
             // The header of the next block is received and verified on its own.
-            var header = CreateHeader(2, first.Hash, first.Timestamp + 1000);
+            var header = CreateHeader(2, first.Hash, first.Timestamp + 1000, carryScript: false);
             sender.Send(system.Blockchain, new[] { header });
             Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
 
-            // The block has the hash of that header and a witness that verifies nothing: the hash does not
-            // cover the witness, so it is verified here.
+            // The block has the hash of that header and a witness that carries a script it has to leave
+            // out: the hash does not cover the witness, so it is verified here.
             var unsigned = new Block
             {
                 Header = new Header

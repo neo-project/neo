@@ -384,27 +384,6 @@ namespace Neo.SmartContract
 
         internal static bool VerifyWitness(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, UInt160 hash, Witness witness, long datoshi, out long fee)
         {
-            // A header of version 1 leaves its verification script to the headers of the chain before it.
-            byte[]? headerScript = witness is { VerificationScript.IsEmpty: true } && verifiable is Header header
-                ? header.GetVerificationScript(snapshot)
-                : null;
-            return verifiable.VerifyWitness(settings, snapshot, hash, headerScript, witness, datoshi, out fee);
-        }
-
-        /// <summary>
-        /// Verifies one witness of an <see cref="IVerifiable"/>.
-        /// </summary>
-        /// <param name="verifiable">The <see cref="IVerifiable"/> whose witness is verified.</param>
-        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
-        /// <param name="snapshot">The snapshot used to read data.</param>
-        /// <param name="hash">The script hash the witness has to verify against.</param>
-        /// <param name="headerScript">For a header, the verification script recorded for its witness by the headers of the chain before it, when they record it; otherwise <see langword="null"/>.</param>
-        /// <param name="witness">The witness to verify.</param>
-        /// <param name="datoshi">The maximum GAS that can be used, in the unit of datoshi.</param>
-        /// <param name="fee">The GAS consumed by the verification.</param>
-        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
-        internal static bool VerifyWitness(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, UInt160 hash, byte[]? headerScript, Witness witness, long datoshi, out long fee)
-        {
             fee = 0;
             if (witness is null) return false;
             Script invocationScript;
@@ -418,40 +397,29 @@ namespace Neo.SmartContract
             }
             using (ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, verifiable, snapshot.CloneCache(), null, settings, datoshi))
             {
-                ReadOnlyMemory<byte> verificationScript = witness.VerificationScript;
-                bool scriptFromHeader = false;
-                if (verificationScript.IsEmpty)
+                if (witness.VerificationScript.Length == 0)
                 {
                     if (snapshot is null) throw new ArgumentNullException(nameof(snapshot), "Snapshot cannot be null when verification script is empty.");
-                    if (headerScript is not null)
-                    {
-                        // The script is the one recorded by the chain, so it is the one the hash stands for by construction.
-                        verificationScript = headerScript;
-                        scriptFromHeader = true;
-                    }
-                    else
-                    {
-                        ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
-                        if (cs is null) return false;
-                        ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
-                        if (md?.ReturnType != ContractParameterType.Boolean) return false;
-                        engine.LoadContract(cs, md, CallFlags.ReadOnly);
-                    }
+                    ContractState? cs = NativeContract.ContractManagement.GetContract(snapshot, hash);
+                    if (cs is null) return false;
+                    ContractMethodDescriptor? md = cs.Manifest.Abi.GetMethod(ContractBasicMethod.Verify, ContractBasicMethod.VerifyPCount);
+                    if (md?.ReturnType != ContractParameterType.Boolean) return false;
+                    engine.LoadContract(cs, md, CallFlags.ReadOnly);
                 }
-                if (!verificationScript.IsEmpty)
+                else
                 {
                     if (NativeContract.IsNative(hash)) return false;
-                    if (!scriptFromHeader && hash != witness.ScriptHash) return false;
-                    Script script;
+                    if (hash != witness.ScriptHash) return false;
+                    Script verificationScript;
                     try
                     {
-                        script = new Script(verificationScript, true);
+                        verificationScript = new Script(witness.VerificationScript, true);
                     }
                     catch (Exception)
                     {
                         return false;
                     }
-                    engine.LoadScript(script, initialPosition: 0, configureState: p =>
+                    engine.LoadScript(verificationScript, initialPosition: 0, configureState: p =>
                     {
                         p.CallFlags = CallFlags.ReadOnly;
                         p.ScriptHash = hash;

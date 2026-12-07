@@ -460,7 +460,7 @@ namespace Neo.UnitTests.Ledger
                     PrevHash = UInt256.Zero,
                     MerkleRoot = UInt256.Zero,
                     Index = 1000,
-                    NextConsensus = UInt160.Zero.ToArray(),
+                    NextConsensus = UInt160.Zero,
                     Witness = null!
                 },
                 Transactions = []

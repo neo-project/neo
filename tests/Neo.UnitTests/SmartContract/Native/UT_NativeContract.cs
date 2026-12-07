@@ -260,7 +260,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = 1,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero.ToArray(),
+                    NextConsensus = UInt160.Zero,
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },
@@ -371,7 +371,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 {
                     Index = 1,
                     MerkleRoot = UInt256.Zero,
-                    NextConsensus = UInt160.Zero.ToArray(),
+                    NextConsensus = UInt160.Zero,
                     PrevHash = UInt256.Zero,
                     Witness = Witness.Empty,
                 },

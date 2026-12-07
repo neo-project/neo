@@ -170,7 +170,7 @@ namespace Neo
                 Nonce = 2083236893, // nonce from the Bitcoin genesis block.
                 Index = 0,
                 PrimaryIndex = 0,
-                NextConsensus = Contract.GetBFTAddress(settings.StandbyValidators).ToArray(),
+                NextConsensus = Contract.GetBFTAddress(settings.StandbyValidators),
                 Witness = new Witness
                 {
                     InvocationScript = ReadOnlyMemory<byte>.Empty,

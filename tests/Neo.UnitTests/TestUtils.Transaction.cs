@@ -248,7 +248,7 @@ namespace Neo.UnitTests
                     PrevHash = NativeContract.Ledger.CurrentHash(snapshot),
                     MerkleRoot = new UInt256(Crypto.Hash256(tx.Hash.ToArray())),
                     Timestamp = TimeProvider.Current.UtcNow.ToTimestampMS(),
-                    NextConsensus = UInt160.Zero.ToArray(),
+                    NextConsensus = UInt160.Zero,
                     Witness = Witness.Empty,
                 },
                 Transactions = [tx]

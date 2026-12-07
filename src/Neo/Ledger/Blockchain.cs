@@ -242,12 +242,11 @@ namespace Neo.Ledger
                     return VerifyResult.Invalid;
                 // The hash of a block leaves its witness out. The header was verified with the witness it
                 // came with, so the block is taken as it is with that very witness; with another one, the
-                // witness of the block is verified with the next consensus the headers record.
+                // witness of the block is verified here.
                 if (!SameWitness(header, block) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return VerifyResult.Invalid;
             }
             _blockCache.TryAdd(blockHash, block);
-            var result = VerifyResult.Succeed;
             if (block.Index == currentHeight + 1)
             {
                 var blockPersist = block;
@@ -290,9 +289,9 @@ namespace Neo.Ledger
                 if (block.Index + 99 >= headerHeight)
                     _system.LocalNode.Tell(new LocalNode.RelayDirectly(block));
                 if (block.Index == headerHeight + 1)
-                    _system.HeaderCache.Add(block.Header, snapshot);
+                    _system.HeaderCache.Add(block.Header);
             }
-            return result;
+            return VerifyResult.Succeed;
         }
 
         private static bool SameWitness(Header header, Block block)
@@ -313,7 +312,7 @@ namespace Neo.Ledger
                     if (header.Index > headerHeight + 1) break;
                     if (header.Index < headerHeight + 1) continue;
                     if (!header.Verify(_system.Settings, snapshot, _system.HeaderCache)) break;
-                    if (!_system.HeaderCache.Add(header, snapshot)) break;
+                    if (!_system.HeaderCache.Add(header)) break;
                     ++headerHeight;
                 }
             }

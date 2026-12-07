@@ -97,7 +97,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Timestamp = timestamp,
                 PrevHash = UInt256.Zero,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = UInt160.Zero.ToArray(),
+                NextConsensus = UInt160.Zero,
                 Witness = Witness.Empty
             },
             Transactions = []

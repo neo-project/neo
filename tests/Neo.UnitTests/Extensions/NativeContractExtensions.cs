@@ -88,7 +88,7 @@ namespace Neo.UnitTests.Extensions
                     MerkleRoot = UInt256.Zero,
                     Timestamp = 0,
                     Witness = Witness.Empty,
-                    NextConsensus = UInt160.Zero.ToArray(),
+                    NextConsensus = UInt160.Zero,
                     Nonce = 0,
                     PrevHash = UInt256.Zero,
                 },
