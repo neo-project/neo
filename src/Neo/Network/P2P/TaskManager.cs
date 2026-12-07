@@ -85,8 +85,21 @@ namespace Neo.Network.P2P
             RequestTasks(Sender, session);
         }
 
-        private void OnInvalidBlock(Block invalidBlock)
+        /// <summary>
+        /// Disconnects the nodes that sent an invalid block. The hash of a block leaves its witness out, so
+        /// a block that is invalid by its witness only is told from the others with the same hash by the
+        /// node that sent it: that node alone is disconnected then.
+        /// </summary>
+        private void OnInvalidBlock(Block invalidBlock, IActorRef? source)
         {
+            if (source is not null)
+            {
+                if (sessions.TryGetValue(source, out var session)
+                    && session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var sourceHash)
+                    && sourceHash == invalidBlock.Hash)
+                    source.Tell(new Connection.Close { Abort = true });
+                return;
+            }
             foreach (var (actor, session) in sessions)
             {
                 if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash))
@@ -171,7 +184,7 @@ namespace Neo.Network.P2P
                     break;
                 case Blockchain.RelayResult rr:
                     if (rr.Inventory is Block invalidBlock && rr.Result == VerifyResult.Invalid)
-                        OnInvalidBlock(invalidBlock);
+                        OnInvalidBlock(invalidBlock, rr.Source);
                     break;
                 case Timer _:
                     OnTimer();

@@ -593,6 +593,36 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void InvalidWitness_AbortsOnlyThePeerThatSuppliedThatCopy()
+        {
+            using var neoSystem = TestBlockchain.GetSystem();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
+
+            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            // Two nodes sent a block with the same hash; only the witness of the copy the first one sent is invalid.
+            var sender = RegisterPeer(taskManager, currentHeight);
+            var other = RegisterPeer(taskManager, currentHeight);
+            var senderSession = GetSessions(taskManager)[sender.Ref];
+            var otherSession = GetSessions(taskManager)[other.Ref];
+
+            var block = CreateBlock(currentHeight + 1);
+            taskManager.Receive(block, sender.Ref);
+            taskManager.Receive(block, other.Ref);
+
+            Assert.IsTrue(senderSession.ReceivedBlockHashes.ContainsKey(block.Index));
+            Assert.IsTrue(otherSession.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, sender.Ref), other.Ref);
+
+            sender.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            // The other node gets what the task management sends it, and no close.
+            while (other.ReceiveOne(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None) is { } message)
+                Assert.IsNotInstanceOfType<Connection.Close>(message);
+
+            Sys.Stop(taskManager);
+        }
+
+        [TestMethod]
         public void PersistCompleted_WithMatchingHash_RemovesTrackedBlock()
         {
             using var neoSystem = TestBlockchain.GetSystem();

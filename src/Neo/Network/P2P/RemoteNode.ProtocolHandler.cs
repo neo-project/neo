@@ -351,7 +351,8 @@ namespace Neo.Network.P2P
                         break;
                     }
                     UpdateLastBlockIndex(block.Index);
-                    _system.Blockchain.Tell(block);
+                    // The node that sent the block is told with it, so that the result of a block invalid by its witness alone is applied to this node.
+                    _system.Blockchain.Tell(block, Self);
                     break;
                 default:
                     _system.Blockchain.Tell(inventory);

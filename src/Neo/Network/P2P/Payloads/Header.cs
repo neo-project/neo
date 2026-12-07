@@ -307,6 +307,26 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
+        /// Whether the witness of this header is in the form the chain requires for it, with the block
+        /// before it persisted: the signatures of the witness are not verified here. A header ahead of
+        /// the state is verified with the witness it comes with, in either form, and the block is
+        /// persisted only when its witness is in the form the chain requires by then.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data, which holds the block before this one.</param>
+        /// <returns><see langword="true"/> if the witness is in the form the chain requires; otherwise, <see langword="false"/>.</returns>
+        internal bool IsWitnessFormValid(ProtocolSettings settings, DataCache snapshot)
+        {
+            Header? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) return false;
+            Header? prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
+            bool leavesTheScriptOut = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index)
+                && prevPrev is not null && prevPrev.NextConsensus == prev.NextConsensus;
+            if (leavesTheScriptOut != Witness.VerificationScript.IsEmpty) return false;
+            return !leavesTheScriptOut || FindVerificationScript(snapshot, null, prev) is not null;
+        }
+
+        /// <summary>
         /// The verification script a header of the chain carried, by the script hash it stands for.
         /// </summary>
         private static readonly object s_scriptLock = new();
