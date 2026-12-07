@@ -85,17 +85,6 @@ namespace Neo.Network.P2P.Payloads
         public required byte[] NextConsensus { get; set { field = value; _hash = null; } }
 
         /// <summary>
-        /// The root of the state that the block before this one leaves, which the consensus nodes record
-        /// in the header so that the hash of the block commits to it. A node that keeps the state tree
-        /// can tell the root the header records from the one it computes itself.
-        /// </summary>
-        /// <remarks>
-        /// A header of version 1 records the root. A header of version 0 has no such field, and the value
-        /// is <see langword="null"/>.
-        /// </remarks>
-        public UInt256? PrevStateRoot { get; set { field = value; _hash = null; } }
-
-        /// <summary>
         /// The witness of the block.
         /// </summary>
         public required Witness Witness;
@@ -124,7 +113,6 @@ namespace Neo.Network.P2P.Payloads
             sizeof(uint) +      // Index
             sizeof(byte) +      // PrimaryIndex
             (Version == 0 ? UInt160.Length : NextConsensus.GetVarSize()) +   // NextConsensus
-            (Version == 0 ? 0 : UInt256.Length) +   // PrevStateRoot
             (Witness is null ? 1 : 1 + Witness.Size); // Witness, cannot be null for valid header
 
         /// <summary>
@@ -178,7 +166,6 @@ namespace Neo.Network.P2P.Payloads
             NextConsensus = Version == 0
                 ? reader.ReadSerializable<UInt160>().ToArray()
                 : reader.ReadVarMemory(MaxNextConsensusSize).ToArray();
-            PrevStateRoot = Version == 0 ? null : reader.ReadSerializable<UInt256>();
         }
 
         public bool Equals(Header? other)
@@ -225,8 +212,6 @@ namespace Neo.Network.P2P.Payloads
                 writer.Write(new UInt160(NextConsensus));
             else
                 writer.WriteVarBytes(NextConsensus);
-            if (Version > 0)
-                writer.Write(PrevStateRoot ?? throw new InvalidOperationException($"A header of version {Version} has to record the state root of the block before it."));
         }
 
         /// <summary>
@@ -250,16 +235,12 @@ namespace Neo.Network.P2P.Payloads
             json["nextconsensus"] = nextConsensus?.ToAddress(settings.AddressVersion);
             if (Version > 0 && NextConsensus.Length > 0)
                 json["nextconsensusscript"] = NextConsensus.ToHexString();
-            if (Version > 0)
-                json["previousstateroot"] = PrevStateRoot?.ToString();
             json["witnesses"] = new JArray(Witness.ToJson());
             return json;
         }
 
         /// <summary>
-        /// Verifies the header against the state, which has to hold the block before it. The state root a
-        /// header of version 1 records is not verified here: it takes the tree of the state, which the node
-        /// keeps apart from the chain, and is checked by the node when the block is persisted.
+        /// Verifies the header against the state, which has to hold the block before it.
         /// </summary>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -297,11 +278,24 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;
             if (!IsVersionValid(settings, snapshot, prev)) return false;
+            return VerifyWitness(settings, snapshot, headerCache);
+        }
+
+        /// <summary>
+        /// Verifies the witness of this header with the next consensus the cache records for the headers
+        /// in it: the script, when the headers record one, or the state otherwise. The header is in the
+        /// cache or follows its last header, so the value is the one the headers before it leave to it.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="headerCache">The cache holding this header or the header before it.</param>
+        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
+        internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
+        {
             (UInt160? hash, byte[]? script) = headerCache.GetNextConsensus();
             // The headers of the cache leave the script to one that is persisted already: the state tells.
             if (hash is null) return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
-            if (!this.VerifyWitness(settings, snapshot, hash, script, Witness, 3_00000000L, out _)) return false;
-            return true;
+            return this.VerifyWitness(settings, snapshot, hash, script, Witness, 3_00000000L, out _);
         }
 
         /// <summary>
@@ -364,6 +358,15 @@ namespace Neo.Network.P2P.Payloads
         public static UInt160 GetNextConsensusHash(DataCache snapshot, TrimmedBlock block) => ResolveNextConsensus(snapshot, block).Hash;
 
         /// <summary>
+        /// Gets the next consensus the headers of the chain record for the header that follows the given
+        /// block: the script hash, and the script when the chain records it.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data, which has to hold the blocks before the given one as far as needed.</param>
+        /// <param name="block">The block whose header records the script hash for the next header, or leaves it to the header before it.</param>
+        /// <returns>The script hash, and the script or <see langword="null"/> when the chain records a script hash only.</returns>
+        internal static (UInt160 Hash, byte[]? Script) GetNextConsensus(DataCache snapshot, TrimmedBlock block) => ResolveNextConsensus(snapshot, block);
+
+        /// <summary>
         /// Gets the verification script that verifies the witness of the header that follows the given
         /// block, when the headers of the chain record it. A block producer can leave the script out of
         /// the witness of its block only when there is one.
@@ -424,7 +427,6 @@ namespace Neo.Network.P2P.Payloads
                 Index = Index,
                 PrimaryIndex = PrimaryIndex,
                 NextConsensus = NextConsensus,
-                PrevStateRoot = PrevStateRoot,
                 Witness = Witness.Clone(),
                 _hash = _hash
             };

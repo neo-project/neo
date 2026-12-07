@@ -126,9 +126,6 @@ namespace Neo.SmartContract.Native
                 Header.PrimaryIndex,
                 Header.NextConsensus.ToArray()
             ];
-            // A header of version 1 records the state root of the block before it as well.
-            if (Header.Version > 0)
-                block.Add((Header.PrevStateRoot ?? UInt256.Zero).ToArray());
 
             // Block properties
             block.Add(Hashes.Length);

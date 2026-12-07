@@ -21,6 +21,7 @@ namespace Neo.UnitTests.Ledger
         [TestMethod]
         public void TestHeaderCache()
         {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
             var cache = new HeaderCache();
             var header = new Header
             {
@@ -30,7 +31,7 @@ namespace Neo.UnitTests.Ledger
                 NextConsensus = null!,
                 Witness = null!
             };
-            cache.Add(header);
+            cache.Add(header, snapshot);
 
             var got = cache[1];
             Assert.IsNotNull(got);
@@ -74,6 +75,7 @@ namespace Neo.UnitTests.Ledger
         [TestMethod]
         public void TestHeaderCache_Limit()
         {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
             var cache = new HeaderCache();
             uint capacity = 10000;
 
@@ -87,7 +89,7 @@ namespace Neo.UnitTests.Ledger
                     Index = i,
                     NextConsensus = null!,
                     Witness = null!
-                });
+                }, snapshot);
             }
 
             Assert.AreEqual((int)capacity, cache.Count);
@@ -97,12 +99,12 @@ namespace Neo.UnitTests.Ledger
             // Try adding one more
             cache.Add(new Header
             {
-                PrevHash = null!,
+                PrevHash = UInt256.Zero,
                 MerkleRoot = null!,
                 Index = capacity,
                 NextConsensus = null!,
                 Witness = null!
-            });
+            }, snapshot);
 
             // Verify count did not increase and last item remains the same
             Assert.AreEqual((int)capacity, cache.Count);

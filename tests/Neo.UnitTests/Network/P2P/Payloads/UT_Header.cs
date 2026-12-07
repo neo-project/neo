@@ -157,7 +157,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
 
             using var cache = new HeaderCache();
-            Assert.IsTrue(cache.Add(previous));
+            Assert.IsTrue(cache.Add(previous, snapshot));
 
             Header CreateHeader(long gas)
             {
