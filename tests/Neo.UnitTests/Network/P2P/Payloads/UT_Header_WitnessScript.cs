@@ -10,8 +10,6 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.Extensions;
-using Neo.IO;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -32,15 +30,14 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         private static readonly UInt160 s_otherScriptHash = s_otherScript.ToScriptHash();
 
         /// <summary>
-        /// Creates a header of version 1, whose witness carries the given verification script or leaves it
-        /// out when there is none.
+        /// Creates a header whose witness carries the given verification script or leaves it out when
+        /// there is none.
         /// </summary>
         private static Header CreateHeader(DataCache snapshot, UInt256 prevHash, uint index, UInt160 nextConsensus, byte[] witnessScript = null)
         {
             var header = TestUtils.MakeHeader(snapshot, prevHash);
             header.Index = index;
             header.Timestamp = header.Timestamp + index;
-            header.Version = 1;
             header.NextConsensus = nextConsensus;
             header.Witness = new Witness
             {
@@ -88,37 +85,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             snapshot.Add(
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(height));
-        }
-
-        [TestMethod]
-        public void SerializeDeserialize_Version1()
-        {
-            var header = CreateHeader(null, UInt256.Zero, 1, s_scriptHash, s_script);
-
-            var serialized = header.ToArray();
-            Assert.AreEqual(header.Size, serialized.Length);
-            MemoryReader reader = new(serialized);
-            var deserialized = TestUtils.MakeHeader(null, UInt256.Zero);
-            deserialized.Deserialize(ref reader);
-
-            Assert.AreEqual(1u, deserialized.Version);
-            Assert.AreEqual(s_scriptHash, deserialized.NextConsensus);
-            Assert.AreEqual(header.Hash, deserialized.Hash);
-        }
-
-        [TestMethod]
-        public void Deserialize_RejectsUnknownVersion()
-        {
-            byte[] bytes = TestUtils.MakeHeader(null, UInt256.Zero).ToArray();
-            bytes[0] = 2;
-
-            void DeserializeUnknownVersion()
-            {
-                MemoryReader reader = new(bytes);
-                var header = TestUtils.MakeHeader(null, UInt256.Zero);
-                header.Deserialize(ref reader);
-            }
-            Assert.ThrowsExactly<FormatException>(DeserializeUnknownVersion);
         }
 
         [TestMethod]
@@ -210,37 +176,21 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_VersionFollowsTheActivationHeight()
+        public void Verify_BeforeActivation_CarriesTheScript()
         {
             var settings = TestProtocolSettings.Default;
-            var recorded = CreateHeader(null, UInt256.Zero, 2, s_scriptHash, s_script);
-            var version0 = CreateVersion0Header(UInt256.Zero, 2, s_scriptHash);
-
-            // Not activated: the header has to be of version 0.
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            ActivateIara(snapshot, 4);
             var parent = AddVersion0Block(snapshot);
-            recorded.PrevHash = parent.Hash;
-            version0.PrevHash = parent.Hash;
-            Assert.IsFalse(recorded.Verify(settings, snapshot));
-            Assert.IsTrue(version0.Verify(settings, snapshot));
+            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
+            AddBlock(snapshot, first);
 
-            // Activated at the height of the header: it has to be of version 1.
-            snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            parent = AddVersion0Block(snapshot);
-            ActivateIara(snapshot, 2);
-            recorded.PrevHash = parent.Hash;
-            version0.PrevHash = parent.Hash;
-            Assert.IsTrue(recorded.Verify(settings, snapshot));
-            Assert.IsFalse(version0.Verify(settings, snapshot));
-
-            // Activated one height later: the header is still of version 0.
-            snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            parent = AddVersion0Block(snapshot);
-            ActivateIara(snapshot, 3);
-            recorded.PrevHash = parent.Hash;
-            version0.PrevHash = parent.Hash;
-            Assert.IsFalse(recorded.Verify(settings, snapshot));
-            Assert.IsTrue(version0.Verify(settings, snapshot));
+            // Before the activation a header carries the script, though the consensus nodes are the ones
+            // of the block before it.
+            var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
+            Assert.IsFalse(second.Verify(settings, snapshot));
+            second.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
+            Assert.IsTrue(second.Verify(settings, snapshot));
         }
 
         [TestMethod]
@@ -264,10 +214,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             var third = CreateHeader(snapshot, second.Hash, 4, s_scriptHash);
             Assert.IsTrue(third.Verify(settings, snapshot, cache));
-
-            // A witness that carries the script is not the one the header of the block before it leaves to it.
-            third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
-            Assert.IsFalse(third.Verify(settings, snapshot, cache));
         }
 
         [TestMethod]
@@ -296,27 +242,25 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_HeaderCacheVersions()
+        public void Verify_HeaderCacheAheadOfTheState_TakesEitherWitness()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
             ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
             var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            AddBlock(snapshot, first);
-            var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
-            AddBlock(snapshot, second);
-
             using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(first));
+            var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
+            Assert.IsTrue(second.Verify(settings, snapshot, cache));
             Assert.IsTrue(cache.Add(second));
 
-            // A header of version 0 can not follow one of version 1.
-            var version0 = CreateVersion0Header(second.Hash, 4, s_scriptHash);
-            Assert.IsFalse(version0.Verify(settings, snapshot, cache));
-
-            // The headers received so far are all there is to tell the version of a header far ahead.
-            var farAhead = CreateHeader(snapshot, second.Hash, 4, s_scriptHash);
-            Assert.IsTrue(farAhead.Verify(settings, snapshot, cache));
+            // The state does not hold the block before this header: whether Iara is active at its height
+            // is not known yet, and the witness is taken in either form.
+            var third = CreateHeader(snapshot, second.Hash, 4, s_scriptHash);
+            Assert.IsTrue(third.Verify(settings, snapshot, cache));
+            third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
+            Assert.IsTrue(third.Verify(settings, snapshot, cache));
         }
     }
 }

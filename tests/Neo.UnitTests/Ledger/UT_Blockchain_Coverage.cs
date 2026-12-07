@@ -168,7 +168,6 @@ namespace Neo.UnitTests.Ledger
             {
                 var header = new Header
                 {
-                    Version = 1,
                     Index = index,
                     PrevHash = prevHash,
                     Timestamp = timestamp,

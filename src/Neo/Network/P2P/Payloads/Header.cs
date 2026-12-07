@@ -28,11 +28,6 @@ namespace Neo.Network.P2P.Payloads
     public sealed class Header : IEquatable<Header>, IVerifiable
     {
         /// <summary>
-        /// The highest version a header can have.
-        /// </summary>
-        public const uint MaxVersion = 1;
-
-        /// <summary>
         /// The version of the block.
         /// </summary>
         public uint Version { get; set { field = value; _hash = null; } }
@@ -130,7 +125,7 @@ namespace Neo.Network.P2P.Payloads
         {
             _hash = null;
             Version = reader.ReadUInt32();
-            if (Version > MaxVersion) throw new FormatException($"`version`({Version}) in Header must be between 0 and {MaxVersion}");
+            if (Version > 0) throw new FormatException($"`version`({Version}) in Header must be 0");
             PrevHash = reader.ReadSerializable<UInt256>();
             MerkleRoot = reader.ReadSerializable<UInt256>();
             Timestamp = reader.ReadUInt64();
@@ -220,7 +215,6 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Index + 1 != Index) return false;
             if (prev.Hash != PrevHash) return false;
             if (prev.Header.Timestamp >= Timestamp) return false;
-            if (!IsVersionValid(settings, snapshot, prev.Header)) return false;
             return VerifyWitness(settings, snapshot, prev.Header, null);
         }
 
@@ -241,7 +235,6 @@ namespace Neo.Network.P2P.Payloads
             if (prev.Hash != PrevHash) return false;
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;
-            if (!IsVersionValid(settings, snapshot, prev)) return false;
             return VerifyWitness(settings, snapshot, prev, headerCache);
         }
 
@@ -266,11 +259,14 @@ namespace Neo.Network.P2P.Payloads
         /// Verifies the witness of this header against the header of the block before it.
         /// </summary>
         /// <remarks>
-        /// A header of version 0 carries the verification script of its witness, as it always did. A
-        /// header of version 1 leaves it out when the consensus nodes of this block are the ones of the
-        /// block before it: the script is then the one the last header before it that carries one carries,
-        /// which the next consensus of the header before this one stands for. It carries the script when
-        /// they are not, so that the chain never has to look for a script that is not there.
+        /// Before <see cref="Hardfork.HF_Iara"/> is activated, a header carries the verification script of
+        /// its witness, as it always did. From then on, a header leaves it out when the consensus nodes of
+        /// this block are the ones of the block before it: the script is then the one the last header
+        /// before it that carries one carries, which the next consensus of the header before this one
+        /// stands for. It carries the script when they are not, so that the chain never has to look for
+        /// a script that is not there. The activation height is in the state, which holds the block
+        /// before this one by the time a block is relayed. A header ahead of the state is taken with the
+        /// witness it comes with, in either form: the signatures bind the witness to the block.
         /// </remarks>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -279,7 +275,10 @@ namespace Neo.Network.P2P.Payloads
         /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache)
         {
-            if (Version == 0 || PrevHash == UInt256.Zero)
+            bool? iara = null;
+            if (Index > 0 && NativeContract.Ledger.CurrentIndex(snapshot) >= Index - 1)
+                iara = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
+            if (iara == false)
                 return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
 
             Header? prevPrev = headerCache?[Index - 2];
@@ -289,7 +288,8 @@ namespace Neo.Network.P2P.Payloads
             if (prevPrev is not null && prevPrev.NextConsensus == prev.NextConsensus)
             {
                 // The consensus nodes of this block are the ones of the block before it: the witness leaves the script out.
-                if (!Witness.VerificationScript.IsEmpty) return false;
+                if (!Witness.VerificationScript.IsEmpty)
+                    return iara != true && this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
                 byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
                 if (script is null) return false;
                 // The witness is verified with the script the chain carries for it.
@@ -301,7 +301,7 @@ namespace Neo.Network.P2P.Payloads
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
             }
 
-            // They are not, or there is nothing to compare them with: the witness has to carry the script.
+            // They are not, or there is nothing to compare them with: the witness carries the script.
             if (Witness.VerificationScript.IsEmpty) return false;
             return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
         }
@@ -348,30 +348,6 @@ namespace Neo.Network.P2P.Payloads
                     : NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header;
             }
             return null;
-        }
-
-        /// <summary>
-        /// Determines whether the version of this header is the one the protocol requires at its height.
-        /// </summary>
-        /// <remarks>
-        /// From the height <see cref="Hardfork.HF_Iara"/> is activated on, a header is of version 1, and
-        /// before that of version 0. The height is recorded in the state, which decides as soon as it
-        /// holds the block before this header: a block can only activate the hardfork for a height above
-        /// its own. Until then, the headers received so far are all there is: a header of version 1 is
-        /// never followed by one of version 0. A header a peer sends at the activation height in the
-        /// other version is told apart by the signatures of the validators, who sign one version of it
-        /// only.
-        /// </remarks>
-        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
-        /// <param name="snapshot">The snapshot used to read data.</param>
-        /// <param name="prev">The header of the block before this one.</param>
-        /// <returns><see langword="true"/> if the version of this header is valid; otherwise, <see langword="false"/>.</returns>
-        private bool IsVersionValid(ProtocolSettings settings, DataCache snapshot, Header prev)
-        {
-            if (Version < prev.Version) return false;
-            if (Index > 0 && NativeContract.Ledger.CurrentIndex(snapshot) >= Index - 1)
-                return Version == (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index) ? 1u : 0u);
-            return true;
         }
 
         public Header Clone()
