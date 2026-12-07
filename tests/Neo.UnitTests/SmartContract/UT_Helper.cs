@@ -118,6 +118,144 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestIsMultiSigContract_SignedPushIntBounds()
+        {
+            var encodedPubKey = _key.PublicKey.EncodePoint(true);
+
+            static byte[] BuildRawMultiSigScript(ReadOnlySpan<byte> mBytes, ReadOnlySpan<byte> pubKey, int keyCount, ReadOnlySpan<byte> nBytes)
+            {
+                using var sb = new ScriptBuilder();
+                sb.Emit((OpCode)mBytes[0], mBytes[1..]);
+                for (int i = 0; i < keyCount; i++)
+                    sb.EmitPush(pubKey);
+                sb.Emit((OpCode)nBytes[0], nBytes[1..]);
+                sb.EmitSysCall(ApplicationEngine.System_Crypto_CheckMultisig);
+                return sb.ToArray();
+            }
+
+            static void AssertValidMultiSig(byte[] script, int expectedM, int expectedN, OpCode expectedMOp, OpCode expectedNOp)
+            {
+                Assert.IsTrue(IsMultiSigContract(script));
+                Assert.IsTrue(IsStandardContract(script));
+                Assert.IsTrue(IsMultiSigContract(script, out int m, out int n));
+                Assert.AreEqual(expectedM, m);
+                Assert.AreEqual(expectedN, n);
+                Assert.IsTrue(IsMultiSigContract(script, out int mPts, out ECPoint[] points));
+                Assert.AreEqual(expectedM, mPts);
+                Assert.HasCount(expectedN, points);
+                Assert.IsTrue(IsMultiSigContract(script, out MultiSigContractParameters parameters));
+                Assert.AreEqual(expectedM, parameters.M);
+                Assert.AreEqual(expectedN, parameters.N);
+                Assert.AreEqual(expectedMOp, parameters.MOpcode);
+                Assert.AreEqual(expectedNOp, parameters.NOpcode);
+            }
+
+            static void AssertInvalidMultiSig(byte[] script)
+            {
+                Assert.IsFalse(IsMultiSigContract(script));
+                Assert.IsFalse(IsStandardContract(script));
+                Assert.IsFalse(IsMultiSigContract(script, out int mPts, out ECPoint[] points));
+                Assert.AreEqual(0, mPts);
+                Assert.IsNull(points);
+                Assert.IsFalse(IsMultiSigContract(script, out int m, out int n));
+                Assert.AreEqual(0, m);
+                Assert.AreEqual(0, n);
+                Assert.IsFalse(IsMultiSigContract(script, out MultiSigContractParameters parameters));
+                Assert.AreEqual(default, parameters);
+            }
+
+            // Valid positive boundaries across PUSHINT8 (127) and PUSHINT16 (128, 1024).
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
+                1, 127, OpCode.PUSH1, OpCode.PUSHINT8);
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x7F], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
+                127, 127, OpCode.PUSHINT8, OpCode.PUSHINT8);
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
+                1, 128, OpCode.PUSH1, OpCode.PUSHINT16);
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x80, 0x00], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
+                128, 128, OpCode.PUSHINT16, OpCode.PUSHINT16);
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
+                1, 1024, OpCode.PUSH1, OpCode.PUSHINT16);
+            AssertValidMultiSig(
+                BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x00, 0x04], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
+                1024, 1024, OpCode.PUSHINT16, OpCode.PUSHINT16);
+
+            // Isolated m invalid cases (while n is valid): kills any regression in m's PUSHINT8 / PUSHINT16 / >1024 decoding.
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x80], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0xFF], encodedPubKey, 255, [(byte)OpCode.PUSHINT16, 0xFF, 0x00]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x00], encodedPubKey, 1, [(byte)OpCode.PUSH1]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0xFF, 0xFF], encodedPubKey, 1, [(byte)OpCode.PUSH1]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x00, 0x80], encodedPubKey, 1, [(byte)OpCode.PUSH1]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x01, 0x04], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]));
+
+            // Isolated n invalid cases (while m is valid PUSH1): kills any regression in n's PUSHINT8 / PUSHINT16 / >1024 bounds.
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT8, 0x80]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 255, [(byte)OpCode.PUSHINT8, 0xFF]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1, [(byte)OpCode.PUSHINT8, 0x00]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1, [(byte)OpCode.PUSHINT16, 0xFF, 0xFF]));
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1, [(byte)OpCode.PUSHINT16, 0x00, 0x80]));
+            // 1,025 VALID pubkeys kills any mutation weakening or deleting the n >= 1024 loop cap.
+            AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1025, [(byte)OpCode.PUSHINT16, 0x01, 0x04]));
+
+            // Truncated PUSHINT8 / PUSHINT16 operands for n must return false cleanly (no IndexOutOfRangeException).
+            using (var truncatedInt8 = new ScriptBuilder())
+            {
+                truncatedInt8.Emit(OpCode.PUSH1);
+                truncatedInt8.EmitPush(encodedPubKey);
+                truncatedInt8.EmitPush(encodedPubKey);
+                truncatedInt8.Emit(OpCode.PUSHINT8);
+                AssertInvalidMultiSig(truncatedInt8.ToArray());
+            }
+            using (var truncatedInt16 = new ScriptBuilder())
+            {
+                truncatedInt16.Emit(OpCode.PUSH1);
+                truncatedInt16.EmitPush(encodedPubKey);
+                truncatedInt16.EmitPush(encodedPubKey);
+                truncatedInt16.Emit(OpCode.PUSHINT16, new byte[] { 0x02 });
+                AssertInvalidMultiSig(truncatedInt16.ToArray());
+            }
+
+            // In-process API consistency between fast-path Transaction.Verify and NeoVM VerifyWitnesses
+            // (note: wire deserialization caps Witness.VerificationScript at Witness.MaxVerificationScript = 1024 bytes).
+            var invalidN128 = BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT8, 0x80]);
+            var snapshot = _snapshotCache.CloneCache();
+            var account = invalidN128.ToScriptHash();
+            var tx = TestUtils.CreateRandomHashTransaction();
+            tx.Script = new byte[] { (byte)OpCode.RET };
+            tx.Signers = [new Signer { Account = account, Scopes = WitnessScope.CalledByEntry }];
+            tx.NetworkFee = 1_00000000;
+            tx.SystemFee = 0;
+            tx.ValidUntilBlock = NativeContract.Ledger.CurrentIndex(snapshot) + 10;
+
+            // Even with a dummy 64-byte signature, VerifyStateIndependent defers non-standard scripts (Succeed rather than InvalidSignature).
+            using (ScriptBuilder dummyInv = new())
+            {
+                dummyInv.EmitPush(new byte[64]);
+                tx.Witnesses = [new Witness { InvocationScript = dummyInv.ToArray(), VerificationScript = invalidN128 }];
+                Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            }
+
+            // With a real cryptographic signature, VM verification, state-dependent verification, full Verify, and MemoryPool all reject.
+            using ScriptBuilder inv = new();
+            inv.EmitPush(Neo.Wallets.Helper.Sign(tx, _key, TestProtocolSettings.Default.Network));
+            tx.Witnesses = [new Witness { InvocationScript = inv.ToArray(), VerificationScript = invalidN128 }];
+
+            var key = NativeContract.GAS.CreateStorageKey(20, account);
+            snapshot.Add(key, new StorageItem(new AccountState { Balance = 10_00000000 }));
+
+            Assert.IsFalse(tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, 1_00000000));
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
+            Assert.AreEqual(VerifyResult.Invalid, tx.Verify(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
+
+            var memPool = new MemoryPool(new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default));
+            Assert.AreEqual(VerifyResult.Invalid, memPool.TryAdd(tx, snapshot));
+        }
+
+        [TestMethod]
         // TestIsMultiSigContract_WrongCurve checks that multisignature verification script based on points
         // not from Secp256r1 curve fails IsMultiSigContract check without any exception.
         public void TestIsMultiSigContract_WrongCurve()
