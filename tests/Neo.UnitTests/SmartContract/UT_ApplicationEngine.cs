@@ -54,6 +54,13 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestInvocationStackLimitWithoutSnapshot()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
+            Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
+        }
+
+        [TestMethod]
         [DataRow(Hardfork.HF_Echidna, true)]
         [DataRow(Hardfork.HF_Echidna, false)]
         [DataRow(Hardfork.HF_Faun, true)]

@@ -323,9 +323,11 @@ namespace Neo.SmartContract
 
         private static ExecutionEngineLimits GetExecutionEngineLimits(ProtocolSettings settings, DataCache snapshotCache, Block? persistingBlock)
         {
+            if (snapshotCache is null)
+                return ExecutionEngineLimits.Default;
+
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
-            return settings is not null && snapshotCache is not null &&
-                PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
+            return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
                 ? ExecutionEngineLimits.Default
                 : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
         }
