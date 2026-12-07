@@ -19,6 +19,7 @@ using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -35,6 +36,26 @@ namespace Neo.UnitTests.SmartContract
         public void Setup()
         {
             _snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemoryArray_ReusesByteStringAndBufferStorage()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, Nop);
+            byte[] bytes = [1, 2, 3];
+            var byteString = new ByteString(bytes);
+            var buffer = new Neo.VM.Types.Buffer(new byte[] { 4, 5, 6 });
+            var items = new Neo.VM.Types.Array { byteString, buffer };
+
+            var descriptor = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>[]));
+            var converted = (ReadOnlyMemory<byte>[])engine.Convert(items, descriptor)!;
+
+            Assert.AreEqual(2, converted.Length);
+            Assert.IsTrue(MemoryMarshal.TryGetArray(converted[0], out var byteStringStorage));
+            Assert.AreSame(bytes, byteStringStorage.Array);
+            Assert.IsTrue(MemoryMarshal.TryGetArray(converted[1], out var bufferStorage));
+            Assert.IsTrue(MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer.InnerBuffer, out var originalBufferStorage));
+            Assert.AreSame(originalBufferStorage.Array, bufferStorage.Array);
         }
 
         [TestMethod]

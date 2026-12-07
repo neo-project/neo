@@ -114,7 +114,7 @@ namespace Neo.UnitTests.SmartContract
         public void CreateMultisigAccount_RejectsInvalidParametersBeforeDecodingPublicKeys()
         {
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
-            byte[][] keys = new byte[1025][];
+            ReadOnlyMemory<byte>[] keys = new ReadOnlyMemory<byte>[1025];
 
             Assert.ThrowsExactly<ArgumentException>(() => engine.CreateMultisigAccount(1, keys));
             Assert.ThrowsExactly<ArgumentException>(() => engine.CreateMultisigAccount(0, [new byte[] { 0x00 }]));
