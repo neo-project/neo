@@ -205,8 +205,13 @@ namespace Neo.UnitTests.Ledger
             {
                 Header = new Header
                 {
-                    Version = header.Version, Index = header.Index, PrevHash = header.PrevHash, Timestamp = header.Timestamp, Nonce = header.Nonce,
-                    MerkleRoot = header.MerkleRoot, NextConsensus = header.NextConsensus,
+                    Version = header.Version,
+                    Index = header.Index,
+                    PrevHash = header.PrevHash,
+                    Timestamp = header.Timestamp,
+                    Nonce = header.Nonce,
+                    MerkleRoot = header.MerkleRoot,
+                    NextConsensus = header.NextConsensus,
                     Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = consensus.Script }
                 },
                 Transactions = []
