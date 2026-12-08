@@ -16,6 +16,7 @@ using Neo.Cryptography;
 using Neo.IO;
 using Neo.IO.Actors;
 using Neo.IO.Caching;
+using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using System;
 using System.Collections;
@@ -220,6 +221,10 @@ namespace Neo.Network.P2P
                     break;
                 case ExpectRepeat expectRepeat:
                     _expectedRepeats.Add(expectRepeat.Hash);
+                    break;
+                case Blockchain.RelayResult _:
+                    // The chain answers a block this node sent it, so that a failure of its witness alone is
+                    // applied to this node; the task manager is the one that acts on the result.
                     break;
                 case StartProtocol _:
                     OnStartProtocol();
