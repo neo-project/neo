@@ -87,7 +87,7 @@ namespace Neo.Ledger
         internal record Initialize;
         private class UnverifiedBlocksList
         {
-            public List<Block> Blocks { get; } = [];
+            public List<(Block Block, IActorRef? Source)> Blocks { get; } = [];
             public HashSet<IActorRef> Nodes { get; } = [];
         }
 
@@ -97,7 +97,7 @@ namespace Neo.Ledger
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
         private readonly NeoSystem _system;
-        private readonly Dictionary<UInt256, (Block Block, IActorRef? Source)> _blockCache = [];
+        private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
@@ -140,7 +140,7 @@ namespace Neo.Ledger
             Sender.Tell(new ImportCompleted());
         }
 
-        private void AddUnverifiedBlockToCache(Block block)
+        private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
         {
             // Check if any block proposal for height `block.Index` exists
             if (!_blockCacheUnverified.TryGetValue(block.Index, out var list))
@@ -154,7 +154,7 @@ namespace Neo.Ledger
                 // Check if any block with the hash being added already exists on possible candidates to be processed
                 foreach (var unverifiedBlock in list.Blocks)
                 {
-                    if (block.Hash == unverifiedBlock.Hash)
+                    if (block.Hash == unverifiedBlock.Block.Hash)
                         return;
                 }
 
@@ -166,7 +166,7 @@ namespace Neo.Ledger
                 }
             }
 
-            list.Blocks.Add(block);
+            list.Blocks.Add((block, source));
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -239,14 +239,15 @@ namespace Neo.Ledger
                 return (VerifyResult.AlreadyExists, null);
             if (block.Index - 1 > headerHeight)
             {
-                AddUnverifiedBlockToCache(block);
+                AddUnverifiedBlockToCache(block, source);
                 return (VerifyResult.UnableToVerify, null);
             }
             if (block.Index == headerHeight + 1)
             {
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    // With the block before it persisted, a witness that is not in the form the chain requires is what makes the block invalid.
-                    return (VerifyResult.Invalid, block.Index == currentHeight + 1 && !block.Header.IsWitnessFormValid(_system.Settings, snapshot) ? source : null);
+                    // The hash of a block leaves its witness out, so a failure of the witness is the one
+                    // of this copy alone: it is reported against the node that sent it.
+                    return (VerifyResult.Invalid, block.Header.IsWitnessInvalid(_system.Settings, snapshot, _system.HeaderCache) ? source : null);
             }
             else
             {
@@ -259,15 +260,15 @@ namespace Neo.Ledger
                 if (!SameWitness(header, block) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
-            _blockCache.TryAdd(blockHash, (block, source));
+            _blockCache.TryAdd(blockHash, block);
             if (block.Index == currentHeight + 1)
             {
-                var blocksToPersistList = new List<(Block Block, IActorRef? Source)> { (block, source) };
-                while (blocksToPersistList[^1].Block.Index + 1 <= headerHeight)
+                var blocksToPersistList = new List<Block> { block };
+                while (blocksToPersistList[^1].Index + 1 <= headerHeight)
                 {
-                    var header = _system.HeaderCache[blocksToPersistList[^1].Block.Index + 1];
-                    if (header == null || !_blockCache.TryGetValue(header.Hash, out var cached)) break;
-                    blocksToPersistList.Add(cached);
+                    var header = _system.HeaderCache[blocksToPersistList[^1].Index + 1];
+                    if (header == null || !_blockCache.TryGetValue(header.Hash, out var cachedBlock)) break;
+                    blocksToPersistList.Add(cachedBlock);
                 }
 
                 var blocksPersisted = 0;
@@ -276,21 +277,8 @@ namespace Neo.Ledger
                     ? (ProtocolSettings.Default.MillisecondsPerBlock - (uint)timePerBlock.TotalMilliseconds) / 1000
                     : 0;
                 uint? nextIndex = null;
-                foreach (var (blockToPersist, blockSource) in blocksToPersistList)
+                foreach (var blockToPersist in blocksToPersistList)
                 {
-                    // A header ahead of the state is verified with the witness it comes with, in either form.
-                    // The block before this one is persisted, so the form the chain requires is known now:
-                    // the block is persisted only when its witness is in it.
-                    if (!blockToPersist.Header.IsWitnessFormValid(_system.Settings, snapshot))
-                    {
-                        if (ReferenceEquals(blockToPersist, block)) return (VerifyResult.Invalid, source);
-                        // The block is dropped, so that the block with the witness the chain requires takes
-                        // its place. The hash of a block leaves the witness out, so the failure is the one
-                        // of this copy: it is reported against the node that sent it alone.
-                        _blockCache.Remove(blockToPersist.Hash);
-                        Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid, blockSource));
-                        break;
-                    }
                     _blockCacheUnverified.Remove(blockToPersist.Index);
                     Persist(blockToPersist);
                     nextIndex = blockToPersist.Index + 1;
@@ -304,8 +292,10 @@ namespace Neo.Ledger
                 }
                 if (nextIndex is { } index && _blockCacheUnverified.Remove(index, out var unverifiedBlocks))
                 {
-                    foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
-                        Self.Tell(unverifiedBlock, ActorRefs.NoSender);
+                    // The block is replayed as the node that sent it, so that a failure of its witness
+                    // alone is still reported against it.
+                    foreach (var (unverifiedBlock, blockSource) in unverifiedBlocks.Blocks)
+                        Self.Tell(unverifiedBlock, blockSource ?? ActorRefs.NoSender);
                 }
             }
             else

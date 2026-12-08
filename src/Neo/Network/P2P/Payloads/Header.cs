@@ -125,7 +125,7 @@ namespace Neo.Network.P2P.Payloads
         {
             _hash = null;
             Version = reader.ReadUInt32();
-            if (Version > 0) throw new FormatException($"`version`({Version}) in Header must be 0");
+            if (Version > 1) throw new FormatException($"`version`({Version}) in Header must be 0 or 1");
             PrevHash = reader.ReadSerializable<UInt256>();
             MerkleRoot = reader.ReadSerializable<UInt256>();
             Timestamp = reader.ReadUInt64();
@@ -208,13 +208,9 @@ namespace Neo.Network.P2P.Payloads
         /// <returns><see langword="true"/> if the header is valid; otherwise, <see langword="false"/>.</returns>
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            if (PrimaryIndex >= settings.ValidatorsCount)
-                return false;
             TrimmedBlock? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash);
             if (prev is null) return false;
-            if (prev.Index + 1 != Index) return false;
-            if (prev.Hash != PrevHash) return false;
-            if (prev.Header.Timestamp >= Timestamp) return false;
+            if (!VerifyUnsigned(settings, prev.Header)) return false;
             return VerifyWitness(settings, snapshot, prev.Header, null);
         }
 
@@ -230,11 +226,7 @@ namespace Neo.Network.P2P.Payloads
         {
             Header? prev = headerCache.Last;
             if (prev is null) return Verify(settings, snapshot);
-            if (PrimaryIndex >= settings.ValidatorsCount)
-                return false;
-            if (prev.Hash != PrevHash) return false;
-            if (prev.Index + 1 != Index) return false;
-            if (prev.Timestamp >= Timestamp) return false;
+            if (!VerifyUnsigned(settings, prev)) return false;
             return VerifyWitness(settings, snapshot, prev, headerCache);
         }
 
@@ -256,17 +248,42 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
+        /// Whether the unsigned part of this header is valid against the header of the block before it.
+        /// </summary>
+        private bool VerifyUnsigned(ProtocolSettings settings, Header prev)
+        {
+            if (PrimaryIndex >= settings.ValidatorsCount) return false;
+            if (prev.Hash != PrevHash) return false;
+            if (prev.Index + 1 != Index) return false;
+            if (prev.Timestamp >= Timestamp) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Whether this header is invalid by its witness alone: its unsigned part is valid against the
+        /// header of the block before it, but the witness does not verify. The hash of a block leaves the
+        /// witness out, so such a failure is the one of the copy that carries this witness alone.
+        /// </summary>
+        internal bool IsWitnessInvalid(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
+        {
+            Header? prev = headerCache.Last;
+            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) return false;
+            if (!VerifyUnsigned(settings, prev)) return false;
+            return !VerifyWitness(settings, snapshot, prev, headerCache);
+        }
+
+        /// <summary>
         /// Verifies the witness of this header against the header of the block before it.
         /// </summary>
         /// <remarks>
-        /// Before <see cref="Hardfork.HF_Iara"/> is activated, a header carries the verification script of
-        /// its witness, as it always did. From then on, a header leaves it out when the consensus nodes of
-        /// this block are the ones of the block before it: the script is then the one the last header
-        /// before it that carries one carries, which the next consensus of the header before this one
-        /// stands for. It carries the script when they are not, so that the chain never has to look for
-        /// a script that is not there. The activation height is in the state, which holds the block
-        /// before this one by the time a block is relayed. A header ahead of the state is taken with the
-        /// witness it comes with, in either form: the signatures bind the witness to the block.
+        /// A version 0 header carries the verification script of its witness, as it always did. A version 1
+        /// header leaves it out when the consensus nodes of this block are the ones of the block before it:
+        /// the script is then the one the last header before it that carries one carries, which the next
+        /// consensus of the header before this one stands for. It carries the script when they are not, and
+        /// the first version 1 block carries it too, so that the chain never has to look for a script that
+        /// is not there. The form is decided by the headers alone, the same way whether the block before
+        /// this one is persisted or only held by the cache of headers.
         /// </remarks>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -275,55 +292,34 @@ namespace Neo.Network.P2P.Payloads
         /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache)
         {
-            bool? iara = null;
-            if (Index > 0 && NativeContract.Ledger.CurrentIndex(snapshot) >= Index - 1)
-                iara = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
-            if (iara == false)
+            if (Version == 0)
                 return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
 
             Header? prevPrev = headerCache?[Index - 2];
             if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
                 prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
 
-            if (prevPrev is not null && prevPrev.NextConsensus == prev.NextConsensus)
+            // The first version 1 block carries the script, and so does the first block signed by a new
+            // validator set: the consensus nodes of the block before it are not the ones of the block before that.
+            bool carriesTheScript = prev.Version == 0
+                || (prevPrev is not null && prevPrev.NextConsensus != prev.NextConsensus);
+            if (carriesTheScript)
             {
-                // The consensus nodes of this block are the ones of the block before it: the witness leaves the script out.
-                if (!Witness.VerificationScript.IsEmpty)
-                    return iara != true && this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
-                byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
-                if (script is null) return false;
-                // The witness is verified with the script the chain carries for it.
-                Witness witness = new()
-                {
-                    InvocationScript = Witness.InvocationScript,
-                    VerificationScript = script
-                };
-                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
+                if (Witness.VerificationScript.IsEmpty) return false;
+                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
             }
 
-            // They are not, or there is nothing to compare them with: the witness carries the script.
-            if (Witness.VerificationScript.IsEmpty) return false;
-            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
-        }
-
-        /// <summary>
-        /// Whether the witness of this header is in the form the chain requires for it, with the block
-        /// before it persisted: the signatures of the witness are not verified here. A header ahead of
-        /// the state is verified with the witness it comes with, in either form, and the block is
-        /// persisted only when its witness is in the form the chain requires by then.
-        /// </summary>
-        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
-        /// <param name="snapshot">The snapshot used to read data, which holds the block before this one.</param>
-        /// <returns><see langword="true"/> if the witness is in the form the chain requires; otherwise, <see langword="false"/>.</returns>
-        internal bool IsWitnessFormValid(ProtocolSettings settings, DataCache snapshot)
-        {
-            Header? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
-            if (prev is null) return false;
-            Header? prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
-            bool leavesTheScriptOut = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index)
-                && prevPrev is not null && prevPrev.NextConsensus == prev.NextConsensus;
-            if (leavesTheScriptOut != Witness.VerificationScript.IsEmpty) return false;
-            return !leavesTheScriptOut || FindVerificationScript(snapshot, null, prev) is not null;
+            // Every other version 1 block leaves the script out: it is verified with the script the chain
+            // carries for it, the one of the last header before it that carries one.
+            if (!Witness.VerificationScript.IsEmpty) return false;
+            byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
+            if (script is null) return false;
+            Witness witness = new()
+            {
+                InvocationScript = Witness.InvocationScript,
+                VerificationScript = script
+            };
+            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
         }
 
         /// <summary>

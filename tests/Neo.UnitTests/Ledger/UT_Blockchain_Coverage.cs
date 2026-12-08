@@ -22,8 +22,6 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using System;
-using System.Collections.Concurrent;
-using System.Linq;
 using System.Threading;
 
 namespace Neo.UnitTests.Ledger
@@ -141,8 +139,8 @@ namespace Neo.UnitTests.Ledger
                 TimeSpan.FromSeconds(5)), "The cached successor block was not persisted.");
         }
 
-        /// <summary>A chain of one node, initialized with the height Iara starts on.</summary>
-        private (TestBlockchain.TestNeoSystem System, KeyPair Key, ProtocolSettings Settings, Contract Consensus) CreateChain(TestProbe sender, uint iaraAt)
+        /// <summary>A chain of one node.</summary>
+        private (TestBlockchain.TestNeoSystem System, KeyPair Key, ProtocolSettings Settings, Contract Consensus) CreateChain(TestProbe sender)
         {
             var keyBytes = new byte[32];
             keyBytes[0] = 0x42;
@@ -155,23 +153,19 @@ namespace Neo.UnitTests.Ledger
             var system = new TestBlockchain.TestNeoSystem(settings);
             sender.Send(system.Blockchain, new Blockchain.Import([], Verify: false));
             sender.ExpectMsg<Blockchain.ImportCompleted>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
-            using (var snapshot = system.GetSnapshotCache())
-            {
-                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray()), new StorageItem(iaraAt));
-                snapshot.Commit();
-            }
             return (system, key, settings, Contract.CreateMultiSigContract(1, [key.PublicKey]));
         }
 
         /// <summary>
-        /// A header signed by the key of the chain. The consensus nodes of every block are the ones of
-        /// the block before it, so from Iara on the witness of a block leaves the script out, while the
-        /// witness of the first block carries it, as there is nothing to compare its consensus nodes with.
+        /// A header of version 1 signed by the key of the chain. The consensus nodes of every block are
+        /// the ones of the block before it, so the witness of a block leaves the script out, while the
+        /// witness of the first version 1 block carries it, as the block before it is of version 0.
         /// </summary>
         private static Header CreateSignedHeader(KeyPair key, ProtocolSettings settings, Contract consensus, uint index, UInt256 prevHash, ulong timestamp, bool carryScript)
         {
             var header = new Header
             {
+                Version = 1,
                 Index = index,
                 PrevHash = prevHash,
                 Timestamp = timestamp,
@@ -204,6 +198,16 @@ namespace Neo.UnitTests.Ledger
             return BlockOf(header);
         }
 
+        /// <summary>The same block with a witness whose signatures do not verify: the form is the one the chain requires.</summary>
+        private static Block WithBadSignatures(Block block)
+        {
+            Header header = block.Header.Clone();
+            var invocation = block.Header.Witness.InvocationScript.ToArray();
+            invocation[^1] ^= 0xFF;
+            header.Witness = new Witness { InvocationScript = invocation, VerificationScript = block.Header.Witness.VerificationScript };
+            return BlockOf(header);
+        }
+
         /// <summary>Relays the inventory the way a node receiving it does, and returns the result.</summary>
         private static Blockchain.RelayResult Relay(TestProbe sender, TestBlockchain.TestNeoSystem system, IInventory inventory)
         {
@@ -223,28 +227,11 @@ namespace Neo.UnitTests.Ledger
                 $"The chain is persisted up to {height}.");
         }
 
-        /// <summary>Collects the relay results the blockchain of the chain publishes, in the system of the chain.</summary>
-        private static ConcurrentQueue<Blockchain.RelayResult> RelayResultsOf(TestBlockchain.TestNeoSystem system)
-        {
-            var results = new ConcurrentQueue<Blockchain.RelayResult>();
-            var collector = system.ActorSystem.ActorOf(Props.Create(() => new RelayResultCollector(results)));
-            system.ActorSystem.EventStream.Subscribe(collector, typeof(Blockchain.RelayResult));
-            return results;
-        }
-
-        private sealed class RelayResultCollector(ConcurrentQueue<Blockchain.RelayResult> results) : UntypedActor
-        {
-            protected override void OnReceive(object message)
-            {
-                if (message is Blockchain.RelayResult result) results.Enqueue(result);
-            }
-        }
-
         [TestMethod]
         public void Relay_BlockWithACachedHeader_AndAnotherWitness_IsRejected()
         {
             var sender = CreateTestProbe();
-            var (system, key, settings, consensus) = CreateChain(sender, iaraAt: 2);
+            var (system, key, settings, consensus) = CreateChain(sender);
             using (system)
             {
                 var genesis = system.GenesisBlock;
@@ -276,27 +263,28 @@ namespace Neo.UnitTests.Ledger
         [TestMethod]
         public void Relay_BlockAheadOfTheState_IsPersistedOnlyWithTheWitnessTheChainRequires()
         {
-            // The same block, with a witness that carries the script from Iara on, reaches the chain
-            // with its header verified ahead of the state and without that: the verdict is the same.
+            // The same block, with a witness that carries the script where it has to leave it out,
+            // reaches the chain with its header verified ahead of the state and without that: the
+            // verdict is the same, as the headers alone decide the form.
             foreach (bool headerAheadOfTheState in new[] { true, false })
             {
                 var sender = CreateTestProbe();
-                var (system, key, settings, consensus) = CreateChain(sender, iaraAt: 2);
+                var (system, key, settings, consensus) = CreateChain(sender);
                 using (system)
                 {
                     var genesis = system.GenesisBlock;
                     var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
-                    // The consensus nodes of the second block are the ones of the first one: from Iara
-                    // on, its witness leaves the script out.
+                    // The consensus nodes of the second block are the ones of the first one: its
+                    // witness leaves the script out.
                     var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
                     var carrying = CarryingTheScript(second, consensus.Script);
                     Assert.AreEqual(second.Hash, carrying.Hash);
 
                     if (headerAheadOfTheState)
                     {
-                        // The headers are verified while the state holds the genesis block only: the
-                        // second one is taken with the witness it comes with, in either form.
-                        sender.Send(system.Blockchain, new[] { first.Header, carrying.Header });
+                        // The headers are verified while the state holds the genesis block only, in
+                        // the form the chain requires.
+                        sender.Send(system.Blockchain, new[] { first.Header, second.Header });
                         Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
                     }
 
@@ -318,39 +306,86 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Relay_BlockReceivedBeforeItsParent_IsDroppedWhenItsWitnessIsNotTheOneOfTheChain()
+        public void Relay_WrongFormCopy_IsRejectedEvenBeforeItsParentIsPersisted()
         {
             var sender = CreateTestProbe();
-            var (system, key, settings, consensus) = CreateChain(sender, iaraAt: 2);
+            var (system, key, settings, consensus) = CreateChain(sender);
             using (system)
             {
-                var results = RelayResultsOf(system);
-
                 var genesis = system.GenesisBlock;
                 var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
                 var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
                 var carrying = CarryingTheScript(second, consensus.Script);
 
                 // The headers are verified ahead of the state, and the block of the second one arrives
-                // with a witness that carries the script before the block before it does: the signatures
-                // are valid, so it is kept until the form the chain requires is known.
+                // with a witness that carries the script before the block before it is persisted: the
+                // headers decide the form, so the copy is rejected right away, against the node that
+                // sent it alone, as the hash of a block leaves the witness out.
                 sender.Send(system.Blockchain, new[] { first.Header, second.Header });
                 Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, carrying).Result);
-
-                // The block before it is persisted: the form is known, and the block is dropped. The
-                // result is against the node that sent that copy alone, as the hash of a block leaves
-                // the witness out.
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
-                Assert.IsTrue(SpinWait.SpinUntil(() => results.Any(r => r.Result == VerifyResult.Invalid), TimeSpan.FromSeconds(5)),
-                    "The dropped block is not reported as invalid.");
-                var result = results.First(r => r.Result == VerifyResult.Invalid);
-                Assert.AreSame(carrying, result.Inventory);
+                var result = Relay(sender, system, carrying);
+                Assert.AreEqual(VerifyResult.Invalid, result.Result);
                 Assert.AreEqual(sender.TestActor, result.Source);
-                PersistedHeightIs(system, 1);
                 IsNotPersistedAt(system, 2);
 
                 // The block with the witness the chain requires takes its place.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
+                PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
+        public void Relay_BlockWithBadSignatures_IsReportedAgainstTheSender()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                PersistedHeightIs(system, 1);
+
+                // The witness is in the form the chain requires, but its signatures do not verify: the
+                // failure is of this copy alone, and is reported against the node that sent it.
+                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
+                var bad = WithBadSignatures(second);
+                Assert.AreEqual(second.Hash, bad.Hash);
+                var result = Relay(sender, system, bad);
+                Assert.AreEqual(VerifyResult.Invalid, result.Result);
+                Assert.AreEqual(sender.TestActor, result.Source);
+                IsNotPersistedAt(system, 2);
+
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
+                PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
+        public void Relay_BlockParkedBeforeItsParent_KeepsTheSenderOnReplay()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
+                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
+                var bad = WithBadSignatures(second);
+
+                // The block arrives before its parent and is parked until the chain reaches its height.
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(sender, system, bad).Result);
+
+                // The parent is persisted and the parked block is replayed: the failure of its witness
+                // alone is still reported against the node that sent it.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                var result = sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+                Assert.AreEqual(VerifyResult.Invalid, result.Result);
+                Assert.AreSame(bad, result.Inventory);
+                Assert.AreEqual(sender.TestActor, result.Source);
+                IsNotPersistedAt(system, 2);
+
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
                 PersistedHeightIs(system, 2);
             }

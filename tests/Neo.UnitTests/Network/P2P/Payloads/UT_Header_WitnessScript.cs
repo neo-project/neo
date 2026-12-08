@@ -10,6 +10,8 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Extensions;
+using Neo.IO;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -17,7 +19,6 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
-using System.Text;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
 {
@@ -30,12 +31,13 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         private static readonly UInt160 s_otherScriptHash = s_otherScript.ToScriptHash();
 
         /// <summary>
-        /// Creates a header whose witness carries the given verification script or leaves it out when
-        /// there is none.
+        /// Creates a header of the given version whose witness carries the given verification script
+        /// or leaves it out when there is none.
         /// </summary>
-        private static Header CreateHeader(DataCache snapshot, UInt256 prevHash, uint index, UInt160 nextConsensus, byte[] witnessScript = null)
+        private static Header CreateHeader(DataCache snapshot, UInt256 prevHash, uint index, UInt160 nextConsensus, byte[] witnessScript = null, uint version = 1)
         {
             var header = TestUtils.MakeHeader(snapshot, prevHash);
+            header.Version = version;
             header.Index = index;
             header.Timestamp = header.Timestamp + index;
             header.NextConsensus = nextConsensus;
@@ -43,20 +45,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             {
                 InvocationScript = ReadOnlyMemory<byte>.Empty,
                 VerificationScript = witnessScript is null ? ReadOnlyMemory<byte>.Empty : witnessScript
-            };
-            return header;
-        }
-
-        private static Header CreateVersion0Header(UInt256 prevHash, uint index, UInt160 nextConsensus)
-        {
-            var header = TestUtils.MakeHeader(null, prevHash);
-            header.Index = index;
-            header.Timestamp = header.Timestamp + index;
-            header.NextConsensus = nextConsensus;
-            header.Witness = new Witness
-            {
-                InvocationScript = ReadOnlyMemory<byte>.Empty,
-                VerificationScript = s_script
             };
             return header;
         }
@@ -72,31 +60,67 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         /// </summary>
         private static Header AddVersion0Block(DataCache snapshot)
         {
-            var header = CreateVersion0Header(NativeContract.Ledger.CurrentHash(snapshot), 1, s_scriptHash);
+            var header = CreateHeader(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 1, s_scriptHash, s_script, version: 0);
             AddBlock(snapshot, header);
             return header;
         }
 
         /// <summary>
-        /// Records the activation height of Iara in the snapshot, as the Policy contract does.
+        /// Adds the first block of version 1 after the version 0 one: it carries the script, as the
+        /// first version 1 block of the chain does.
         /// </summary>
-        private static void ActivateIara(DataCache snapshot, uint height)
+        private static Header AddFirstVersion1Block(DataCache snapshot, Header parent)
         {
-            snapshot.Add(
-                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
-                new StorageItem(height));
+            var header = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
+            AddBlock(snapshot, header);
+            return header;
         }
 
         [TestMethod]
-        public void Verify_CarriesTheScriptWhenTheConsensusChanged()
+        public void Deserialize_RejectsVersionAbove1()
+        {
+            var header = TestUtils.MakeHeader(null, UInt256.Zero);
+            using var stream = new System.IO.MemoryStream();
+            using (var writer = new System.IO.BinaryWriter(stream, System.Text.Encoding.UTF8, true))
+            {
+                ((IVerifiable)header).SerializeUnsigned(writer);
+                writer.Write(new Witness[] { header.Witness });
+            }
+            var data = stream.ToArray();
+            data[0] = 2;
+            Assert.ThrowsExactly<FormatException>(DeserializeVersion2);
+
+            void DeserializeVersion2()
+            {
+                MemoryReader reader = new(data);
+                header.Deserialize(ref reader);
+            }
+        }
+
+        [TestMethod]
+        public void Verify_Version0_CarriesTheScript()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
 
-            // The consensus nodes of this block are not the ones of the block before it: the witness has
-            // to carry the script.
+            // A version 0 header carries the script, though the consensus nodes are the ones of the
+            // block before it.
+            var header = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, version: 0);
+            Assert.IsFalse(header.Verify(settings, snapshot));
+            header.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
+            Assert.IsTrue(header.Verify(settings, snapshot));
+        }
+
+        [TestMethod]
+        public void Verify_FirstVersion1Block_CarriesTheScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = AddVersion0Block(snapshot);
+
+            // The first version 1 block carries the script, so that the chain never has to look for a
+            // script that is not there.
             var header = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash);
             Assert.IsFalse(header.Verify(settings, snapshot));
             header.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
@@ -112,11 +136,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
-            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            Assert.IsTrue(first.Verify(settings, snapshot));
-            AddBlock(snapshot, first);
+            var first = AddFirstVersion1Block(snapshot, parent);
 
             // The consensus nodes of this block are the ones of the block before it: the witness leaves
             // the script out, and it is not allowed to carry it.
@@ -127,14 +148,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_CarriesTheScriptWhenTheNextConsensusChangesAgain()
+        public void Verify_CarriesTheScriptWhenTheNextConsensusChanges()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
-            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            AddBlock(snapshot, first);
+            var first = AddFirstVersion1Block(snapshot, parent);
 
             // This header leaves the script out, and records another next consensus for the block after it.
             var second = CreateHeader(snapshot, first.Hash, 3, s_otherScriptHash);
@@ -142,14 +161,17 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             AddBlock(snapshot, second);
 
             // So the witness of the next header has to carry the script of that next consensus.
-            var third = CreateHeader(snapshot, second.Hash, 4, s_otherScriptHash, s_script);
+            var third = CreateHeader(snapshot, second.Hash, 4, s_otherScriptHash);
+            Assert.IsFalse(third.Verify(settings, snapshot));
+            third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
             Assert.IsFalse(third.Verify(settings, snapshot));
             third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_otherScript };
             Assert.IsTrue(third.Verify(settings, snapshot));
+            AddBlock(snapshot, third);
 
-            // The script of the header before it is not the one either.
-            var fourth = CreateHeader(snapshot, second.Hash, 4, s_otherScriptHash);
-            Assert.IsFalse(fourth.Verify(settings, snapshot));
+            // The consensus nodes are the ones of the block before it again: the script is left out.
+            var fourth = CreateHeader(snapshot, third.Hash, 5, s_otherScriptHash);
+            Assert.IsTrue(fourth.Verify(settings, snapshot));
         }
 
         [TestMethod]
@@ -157,11 +179,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
-
-            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            AddBlock(snapshot, first);
+            var first = AddFirstVersion1Block(snapshot, parent);
             var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
             AddBlock(snapshot, second);
             var third = CreateHeader(snapshot, second.Hash, 4, s_scriptHash);
@@ -176,29 +195,10 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_BeforeActivation_CarriesTheScript()
-        {
-            var settings = TestProtocolSettings.Default;
-            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 4);
-            var parent = AddVersion0Block(snapshot);
-            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            AddBlock(snapshot, first);
-
-            // Before the activation a header carries the script, though the consensus nodes are the ones
-            // of the block before it.
-            var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
-            Assert.IsFalse(second.Verify(settings, snapshot));
-            second.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
-            Assert.IsTrue(second.Verify(settings, snapshot));
-        }
-
-        [TestMethod]
         public void Verify_HeaderCacheHoldsTheHeadersBefore()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
 
             var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
@@ -221,10 +221,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
-            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
-            AddBlock(snapshot, first);
+            var first = AddFirstVersion1Block(snapshot, parent);
 
             // The node syncs headers ahead of its state: the header that carries the script is persisted,
             // and the headers of the cache leave the script to it.
@@ -242,11 +240,10 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_HeaderCacheAheadOfTheState_TakesEitherWitness()
+        public void Verify_HeaderCacheAheadOfTheState_RequiresTheSameForm()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            ActivateIara(snapshot, 2);
             var parent = AddVersion0Block(snapshot);
             var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
             using var cache = new HeaderCache();
@@ -255,12 +252,59 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(second.Verify(settings, snapshot, cache));
             Assert.IsTrue(cache.Add(second));
 
-            // The state does not hold the block before this header: whether Iara is active at its height
-            // is not known yet, and the witness is taken in either form.
+            // The state does not hold the blocks before this header, but the headers of the cache decide
+            // the form the same way: the witness leaves the script out, and carrying it is invalid.
             var third = CreateHeader(snapshot, second.Hash, 4, s_scriptHash);
             Assert.IsTrue(third.Verify(settings, snapshot, cache));
             third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
+            Assert.IsFalse(third.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
+        public void Verify_HeaderCacheConsensusChange_CarriesTheScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = AddVersion0Block(snapshot);
+            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(first));
+
+            // The header of the cache records another next consensus: the header after it carries the
+            // script of that consensus, with the state holding none of these blocks.
+            var second = CreateHeader(snapshot, first.Hash, 3, s_otherScriptHash);
+            Assert.IsTrue(second.Verify(settings, snapshot, cache));
+            Assert.IsTrue(cache.Add(second));
+            var third = CreateHeader(snapshot, second.Hash, 4, s_otherScriptHash);
+            Assert.IsFalse(third.Verify(settings, snapshot, cache));
+            third.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_otherScript };
             Assert.IsTrue(third.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
+        public void IsWitnessInvalid_OnlyWhenTheWitnessAloneFails()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = AddVersion0Block(snapshot);
+            var first = AddFirstVersion1Block(snapshot, parent);
+            using var cache = new HeaderCache();
+
+            // The witness leaves the script out where it has to: the header is valid.
+            var header = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
+            Assert.IsFalse(header.IsWitnessInvalid(settings, snapshot, cache));
+
+            // The witness carries the script where it has to leave it out: the failure is of the witness alone.
+            header.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = s_script };
+            Assert.IsTrue(header.IsWitnessInvalid(settings, snapshot, cache));
+
+            // The unsigned part does not hold against the block before it: the failure is not of the witness alone.
+            header.Index = 9;
+            Assert.IsFalse(header.IsWitnessInvalid(settings, snapshot, cache));
+
+            // The block before it is not known: the failure is not of the witness alone either.
+            header = CreateHeader(snapshot, UInt256.Zero, 3, s_scriptHash, s_script);
+            Assert.IsFalse(header.IsWitnessInvalid(settings, snapshot, cache));
         }
     }
 }
