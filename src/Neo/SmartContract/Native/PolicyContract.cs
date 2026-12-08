@@ -226,10 +226,6 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public uint GetExecFeeFactor(ApplicationEngine engine)
         {
-            // Hardfork coverage (#4815): MainNet F:1 T:NONE; TestNet F:1 T:NONE.
-            // Note (#4815): Retain HF_Faun here. Startup reached only the old path,
-            // but this exposed contract method can be called after Faun, when the
-            // stored factor has decimals and must be divided by FeeFactor.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 return (uint)((BigInteger)engine.SnapshotCache[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
@@ -271,10 +267,6 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Hardfork coverage (#4815): MainNet F:NONE T:8800000; TestNet F:NONE T:12960000.
-            // Note (#4815): Retain this split despite the true-only replay. A
-            // pre-Faun snapshot stores an unscaled factor; fee verification across
-            // the activation block needs the false branch (see UT_Helper).
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 
@@ -584,9 +576,6 @@ namespace Neo.SmartContract.Native
         private void SetExecFeeFactor(ApplicationEngine engine, ulong value)
         {
             // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
-            // Hardfork coverage (#4815): MainNet F:25525 T:NONE; TestNet F:3547 T:NONE.
-            // Note (#4815): Retain HF_Faun. Both replays saw only the old limit,
-            // but a future committee update after Faun must accept the scaled limit.
             var maxValue = engine.IsHardforkEnabled(Hardfork.HF_Faun) ? ApplicationEngine.FeeFactor * MaxExecFeeFactor : MaxExecFeeFactor;
 
             if (value == 0 || value > maxValue)
@@ -667,14 +656,12 @@ namespace Neo.SmartContract.Native
 
             if (engine.SnapshotCache.Contains(key)) return false;
 
-            // Hardfork coverage (#4815): MainNet F:563593 T:12830042; TestNet F:714667 T:13084368.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
-                // Hardfork coverage (#4815): MainNet F:563593 T:12830042; TestNet F:714667 T:13084368.
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
                 : new StorageItem([]));
 

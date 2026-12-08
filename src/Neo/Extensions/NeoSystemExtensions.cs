@@ -45,7 +45,6 @@ namespace Neo
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
 
                 // Use protocol settings configuration if HF_Echidna is not yet enabled.
-                // Hardfork coverage (#4815): MainNet F:0 T:7300000; TestNet F:0 T:5870000.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
 

@@ -242,7 +242,6 @@ namespace Neo.SmartContract.Native
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
-                // Hardfork coverage (#4815): MainNet F:0 T:5450004; TestNet F:0 T:3967005.
                 if (engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
                 {
                     var newCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
@@ -280,7 +279,6 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
-                    // Hardfork coverage (#4815): MainNet F:0 T:12020001; TestNet F:0 T:17960019.
                     if (engine.IsHardforkEnabled(Hardfork.HF_Gorgon))
                     {
                         votes = GetCandidateVote(engine.SnapshotCache, publicKey);
@@ -414,7 +412,6 @@ namespace Neo.SmartContract.Native
         {
             // This check can be removed post-Echidna if compatible,
             // RegisterInternal does this anyway.
-            // Hardfork coverage (#4815): MainNet F:4377 T:8385605; TestNet F:2872 T:11319516.
             if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
                 !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
                 return false;

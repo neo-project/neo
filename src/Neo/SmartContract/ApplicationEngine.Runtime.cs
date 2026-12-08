@@ -404,7 +404,6 @@ namespace Neo.SmartContract
             byte[] buffer;
             // In the unit of datoshi, 1 datoshi = 1e-8 GAS
             long price;
-            // Hardfork coverage (#4815): MainNet F:287877 T:1730029; TestNet F:NONE T:584878.
             if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
@@ -450,7 +449,6 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
-            // Hardfork coverage (#4815): MainNet F:10550 T:4120004; TestNet F:36336 T:2680075.
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
             {
                 RuntimeNotifyV1(eventName, state);
@@ -518,7 +516,6 @@ namespace Neo.SmartContract
             // Restrict the number of notifications for Application executions. Do not check
             // persisting triggers to avoid native persist failure. Do not check verification
             // trigger since verification context is loaded with ReadOnly flag.
-            // Hardfork coverage (#4815): MainNet F:0 T:7300000; TestNet F:0 T:5870000.
             if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");

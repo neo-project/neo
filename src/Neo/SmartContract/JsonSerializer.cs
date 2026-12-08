@@ -205,7 +205,6 @@ namespace Neo.SmartContract
                 case JNumber num:
                     {
                         if ((num.Value % 1) != 0) throw new FormatException("Decimal value is not allowed");
-                        // Hardfork coverage (#4815): MainNet F:749902 T:4123519; TestNet F:575632 T:2706549.
                         if (engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
                         {
                             return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);

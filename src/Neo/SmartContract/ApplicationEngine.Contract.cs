@@ -161,7 +161,6 @@ namespace Neo.SmartContract
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
-                // Hardfork coverage (#4815): MainNet F:1277980 T:2837271; TestNet F:NONE T:294482.
                 BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
                     ? CheckSigPrice
                     : 1 << 8;
@@ -186,7 +185,6 @@ namespace Neo.SmartContract
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
-                // Hardfork coverage (#4815): MainNet F:1394579 T:7638760; TestNet F:36170 T:363628.
                 BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
                     ? CheckSigPrice * pubKeys.Length
                     : 1 << 8;

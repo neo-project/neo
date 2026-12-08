@@ -459,7 +459,6 @@ namespace Neo.SmartContract.Native
                 if (!state.CallFlags.HasFlag(method.RequiredCallFlags))
                     throw new InvalidOperationException($"Cannot call this method with the flag {state.CallFlags}.");
                 // Check native-whitelist
-                // Hardfork coverage (#4815): MainNet F:105 T:8800009; TestNet F:2486 T:12960000.
                 if (!engine.IsHardforkEnabled(Hardfork.HF_Faun) ||
                     !Policy.IsWhitelistFeeContract(engine.SnapshotCache, Hash, method.Descriptor, out var fixedFee))
                 {

@@ -108,7 +108,6 @@ namespace Neo.SmartContract.Native
         private bool IsTraceableBlock(ApplicationEngine engine, uint index)
         {
             var mtb = engine.ProtocolSettings.MaxTraceableBlocks;
-            // Hardfork coverage (#4815): MainNet F:238711 T:8872664; TestNet F:1827656 T:6093831.
             if (engine.IsHardforkEnabled(Hardfork.HF_Echidna))
                 mtb = Policy.GetMaxTraceableBlocks(engine.SnapshotCache);
             return IsTraceableBlock(engine.SnapshotCache, index, mtb);

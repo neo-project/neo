@@ -275,7 +275,6 @@ namespace Neo.SmartContract
             }
             else
             {
-                // Hardfork coverage (#4815): MainNet F:1 T:8800000; TestNet F:1 T:12960000.
                 if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex))
                 {
                     // The values doesn't have the decimals stored
@@ -285,7 +284,6 @@ namespace Neo.SmartContract
                 {
                     // The values have the decimals stored starting from OnPersist of Faun's block.
                     _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    // Hardfork coverage (#4815): MainNet F:8799999 T:8800000; TestNet F:12959999 T:12960000.
                     if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
                         _execFeeFactor *= FeeFactor;
                 }
@@ -772,7 +770,6 @@ namespace Neo.SmartContract
             }
             else
             {
-                // Hardfork coverage (#4815): MainNet F:105 T:5570015; TestNet F:2486 T:4144205.
                 var executingContract = IsHardforkEnabled(Hardfork.HF_Domovoi)
                     ? state.Contract // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                     : NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!);
@@ -798,7 +795,6 @@ namespace Neo.SmartContract
             state = contextNew.GetState<ExecutionContextState>();
             state.CallingContext = currentContext;
             // Check whitelist
-            // Hardfork coverage (#4815): MainNet F:105 T:8800009; TestNet F:2486 T:12960000.
             if (IsHardforkEnabled(Hardfork.HF_Faun) &&
                 NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
             {
@@ -903,14 +899,12 @@ namespace Neo.SmartContract
             {
                 jumpTable = DefaultJumpTable;
             }
-            // Hardfork coverage (#4815): MainNet F:0 T:12020000; TestNet F:0 T:17960000.
             else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
             {
                 jumpTable = NotHuyaoJumpTable;
             }
             else
             {
-                // Hardfork coverage (#4815): MainNet F:0 T:7300000; TestNet F:0 T:5870000.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                 {
                     jumpTable = NotEchidnaJumpTable;
