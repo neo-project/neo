@@ -376,22 +376,20 @@ namespace Neo.UnitTests.Ledger
 
                 // The block arrives before its parent and is parked until the chain reaches its height.
                 Assert.AreEqual(VerifyResult.UnableToVerify, Relay(sender, system, bad).Result);
-                // Another node sends the same block with a good witness before the headers: one copy is
-                // kept per hash, the one that came first, so this one is not kept.
+                // Another node sends the same block with a good witness before the headers: the hash of a
+                // block leaves its witness out, so a copy of each witness is kept.
                 Assert.AreEqual(VerifyResult.UnableToVerify, Relay(other, system, second).Result);
 
-                // The parent is persisted and the parked block is replayed: the failure of its witness
-                // alone is still reported against the node that sent it.
+                // The parent is persisted and the parked blocks are replayed: the failure of the witness
+                // of the copy that came first is still reported against the node that sent it, and the
+                // copy the chain requires is persisted without being sent again.
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
                 var result = sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
                 Assert.AreEqual(VerifyResult.Invalid, result.Result);
                 Assert.AreSame(bad, result.Inventory);
                 Assert.AreEqual(sender.TestActor, result.Source);
-                IsNotPersistedAt(system, 2);
-
-                // The other node is asked for the block again, and its copy is persisted.
-                Assert.AreEqual(VerifyResult.Succeed, Relay(other, system, second).Result);
                 PersistedHeightIs(system, 2);
+                Assert.IsTrue(NativeContract.Ledger.GetBlock(system.StoreView, 2).Header.Witness.VerificationScript.IsEmpty);
             }
         }
 

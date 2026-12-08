@@ -620,6 +620,9 @@ namespace Neo.UnitTests.Network.P2P
             // The copy kept for the hash is the one that failed, so the other node is asked for the block again.
             Assert.IsFalse(otherSession.ReceivedBlockHashes.ContainsKey(block.Index));
             Assert.IsTrue(otherSession.IndexTasks.ContainsKey(block.Index));
+            // It is told to accept one more copy of the same hash, which it drops as known otherwise.
+            var expectRepeat = other.FishForMessage(m => m is RemoteNode.ExpectRepeat, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)expectRepeat).Hash);
             ExpectBlockRequest(other, block.Index);
             // The other node gets what the task management sends it, and no close.
             while (other.ReceiveOne(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None) is { } message)

@@ -96,6 +96,11 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
+        /// <summary>
+        /// The number of copies kept for a block hash while the node waits for the block before it. The
+        /// hash of a block leaves its witness out, so nodes can send the same block with different witnesses.
+        /// </summary>
+        private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
@@ -152,13 +157,20 @@ namespace Neo.Ledger
             else
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
+                var knownHash = false;
+                var copies = 0;
                 foreach (var unverifiedBlock in list.Blocks)
                 {
-                    if (block.Hash == unverifiedBlock.Block.Hash)
+                    if (block.Hash != unverifiedBlock.Block.Hash) continue;
+                    knownHash = true;
+                    // The hash of a block leaves its witness out, so the nodes can send the same block with
+                    // different witnesses: a copy of each witness is kept, up to a bound, so that the copy
+                    // the chain requires is not dropped for the one that came first.
+                    if (SameWitness(unverifiedBlock.Block.Witness, block.Witness) || ++copies >= MaxParkedCopiesPerHash)
                         return;
                 }
 
-                if (!list.Nodes.Add(Sender))
+                if (!knownHash && !list.Nodes.Add(Sender))
                 {
                     // Same index with different hash
                     Sender.Tell(new Connection.Close { Abort = true });
@@ -248,7 +260,7 @@ namespace Neo.Ledger
                 // The hash of a block leaves its witness out. The header was verified with the witness it
                 // came with, so the block is taken as it is with that very witness; with another one, the
                 // witness of the block is verified here, and a failure is the one of this copy alone.
-                if (!SameWitness(header, block) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
+                if (!SameWitness(header.Witness, block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
             _blockCache.TryAdd(blockHash, block);
@@ -301,10 +313,10 @@ namespace Neo.Ledger
             return (VerifyResult.Succeed, null);
         }
 
-        private static bool SameWitness(Header header, Block block)
+        private static bool SameWitness(Witness a, Witness b)
         {
-            return header.Witness.InvocationScript.Span.SequenceEqual(block.Witness.InvocationScript.Span)
-                && header.Witness.VerificationScript.Span.SequenceEqual(block.Witness.VerificationScript.Span);
+            return a.InvocationScript.Span.SequenceEqual(b.InvocationScript.Span)
+                && a.VerificationScript.Span.SequenceEqual(b.VerificationScript.Span);
         }
 
         private void OnNewHeaders(Header[] headers)

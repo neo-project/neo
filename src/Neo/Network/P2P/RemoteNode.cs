@@ -33,6 +33,12 @@ namespace Neo.Network.P2P
         internal record StartProtocol;
         internal record Relay(IInventory Inventory);
 
+        /// <summary>
+        /// Sent to a <see cref="RemoteNode"/> when the node is asked for a block again. The hash of a block
+        /// leaves its witness out, so one more copy of it is accepted from that node.
+        /// </summary>
+        internal record ExpectRepeat(UInt256 Hash);
+
         internal const int MaxQueuedMessages = 1024;
         internal const long MaxQueuedBytes = 256L * 1024 * 1024; // 256 MiB per connection, shared by both queues.
         private long _queuedBytes;
@@ -211,6 +217,9 @@ namespace Neo.Network.P2P
                     break;
                 case Relay relay:
                     OnRelay(relay.Inventory);
+                    break;
+                case ExpectRepeat expectRepeat:
+                    _expectedRepeats.Add(expectRepeat.Hash);
                     break;
                 case StartProtocol _:
                     OnStartProtocol();

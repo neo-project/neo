@@ -40,6 +40,7 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
+        private readonly HashSet<UInt256> _expectedRepeats = new();
         private bool _verack = false;
         private BloomFilter? _bloomFilter;
 
@@ -329,7 +330,13 @@ namespace Neo.Network.P2P
 
         private void OnInventoryReceived(IInventory inventory)
         {
-            if (!_knownHashes.TryAdd(inventory.Hash)) return;
+            if (!_knownHashes.TryAdd(inventory.Hash))
+            {
+                // The hash of a block leaves its witness out, so a node can be asked for the same block
+                // again when the copy kept for the hash failed by its witness: one more copy of a block
+                // that was asked for again is accepted, and verified like any other one.
+                if (inventory is not Block || !_expectedRepeats.Remove(inventory.Hash)) return;
+            }
             _pendingKnownHashes.Remove(inventory.Hash);
             _system.TaskManager.Tell(inventory);
             switch (inventory)

@@ -104,7 +104,12 @@ namespace Neo.Network.P2P
                         if (actor.Equals(source))
                             actor.Tell(new Connection.Close { Abort = true });
                         else
+                        {
+                            // The copy kept for the hash is the one that failed, so this node is asked for
+                            // the block again: it is told to accept one more copy of the same hash.
+                            actor.Tell(new RemoteNode.ExpectRepeat(invalidBlock.Hash));
                             RequestTasks(actor, session);
+                        }
                     }
                 }
                 return;
