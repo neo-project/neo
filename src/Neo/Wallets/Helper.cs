@@ -222,6 +222,27 @@ namespace Neo.Wallets
                         size += sizeInv.GetVarSize() + sizeInv + witnessScript.GetVarSize();
                         networkFee += MultiSignatureContractCost(settings, verificationIndex, execFeeFactor, parameters);
                     }
+                    else
+                    {
+                        // Non-standard verification script: run it with the invocation script of the witness, if any.
+                        // A stub invocation script of the right size gives the right fee in most cases.
+                        invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index].InvocationScript.ToArray() : [];
+                        size += invocationScript.GetVarSize() + witnessScript.GetVarSize();
+
+                        using ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, tx,
+                            snapshot.CloneCache(), settings: settings, gas: maxExecutionCost);
+
+                        engine.LoadScript(witnessScript, configureState: p =>
+                        {
+                            p.CallFlags = CallFlags.ReadOnly;
+                            p.ScriptHash = hash;
+                        });
+                        engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
+                        engine.Execute();
+                        maxExecutionCost -= engine.FeeConsumed;
+                        if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
+                        networkFee += engine.FeeConsumed;
+                    }
                 }
             }
             networkFee += size * NativeContract.Policy.GetFeePerByte(snapshot);

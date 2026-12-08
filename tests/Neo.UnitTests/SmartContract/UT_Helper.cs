@@ -10,10 +10,12 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.Extensions.Factories;
 using Neo.Ledger;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
@@ -425,6 +427,66 @@ namespace Neo.UnitTests.SmartContract
             // (8.000 * 2 + 0 + 32768.000) * 30.0000 = 983520.0000000.
             Assert.AreEqual(983520 + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
             AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, networkFee);
+        }
+
+        [TestMethod]
+        public void TestCalculateNetworkFeeForNonStandardVerificationScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = _snapshotCache.CloneCache();
+            var key = new KeyPair("7177f0d04c79fa0b8c91fe90c1cf1d44772d1fba6e5eb9b281a22cd3aafb51fe".HexToBytes(), ECCurve.Secp256k1);
+
+            // Koblitz/Keccak256 single-signature verification script, as in UT_CryptoLib (#3209).
+            using var vrf = new ScriptBuilder();
+            vrf.EmitPush((byte)NamedCurveHash.secp256k1Keccak256);
+            vrf.Emit(OpCode.SWAP);
+            vrf.EmitPush(key.PublicKey.EncodePoint(true));
+            vrf.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            vrf.EmitPush(0x100000000);
+            vrf.Emit(OpCode.ADD, OpCode.PUSH4, OpCode.LEFT);
+            vrf.EmitSysCall(ApplicationEngine.System_Runtime_GetScriptContainer);
+            vrf.Emit(OpCode.PUSH0, OpCode.PICKITEM, OpCode.CAT, OpCode.PUSH4, OpCode.PACK);
+            vrf.EmitPush((byte)CallFlags.None);
+            vrf.EmitPush("verifyWithECDsa");
+            vrf.EmitPush(NativeContract.CryptoLib.Hash);
+            vrf.EmitSysCall(ApplicationEngine.System_Contract_Call);
+            var verification = vrf.ToArray();
+            var account = verification.ToScriptHash();
+
+            var tx = new Transaction
+            {
+                Script = new[] { (byte)OpCode.PUSH1 },
+                Signers = [new Signer { Account = account, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                ValidUntilBlock = 10,
+                Witnesses = []
+            };
+
+            Witness SignWitness()
+            {
+                using var inv = new ScriptBuilder();
+                inv.EmitPush(Crypto.Sign(tx.GetSignData(settings.Network), key, HashAlgorithm.Keccak256));
+                return new Witness { InvocationScript = inv.ToArray(), VerificationScript = verification };
+            }
+
+            // Signed witness.
+            tx.Witnesses = [SignWitness()];
+            var networkFee = tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null);
+            tx.NetworkFee = networkFee;
+            tx.Witnesses = [SignWitness()];
+            Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0], ApplicationEngine.TestModeGas, out var executionFee));
+            Assert.AreEqual(executionFee + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+            tx.NetworkFee = networkFee - 1;
+            tx.Witnesses = [SignWitness()];
+            Assert.AreNotEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+
+            // A stub invocation script of the same size gives the same fee, also with the script from the wallet.
+            using var stub = new ScriptBuilder();
+            stub.EmitPush(new byte[64]);
+            tx.Witnesses = [new Witness { InvocationScript = stub.ToArray(), VerificationScript = verification }];
+            Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null));
+            Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
         }
 
         private DataCache CreateSnapshot(uint persistedHeight, BigInteger storedExecFeeFactor)
