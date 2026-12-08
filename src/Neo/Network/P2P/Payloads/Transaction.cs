@@ -348,6 +348,7 @@ namespace Neo.Network.P2P.Payloads
             long attributesFee = 0;
             foreach (TransactionAttribute attribute in Attributes)
             {
+                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
                 if (attribute.Type == TransactionAttributeType.NotaryAssisted && !settings.IsHardforkEnabled(Hardfork.HF_Echidna, height))
                     return VerifyResult.InvalidAttribute;
                 if (!attribute.Verify(snapshot, this))

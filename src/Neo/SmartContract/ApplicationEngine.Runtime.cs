@@ -277,6 +277,7 @@ namespace Neo.SmartContract
         {
             if ((callFlags & ~CallFlags.All) != 0)
                 throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:2749471 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
             ExecutionContextState state = CurrentContext!.GetState<ExecutionContextState>();
@@ -307,6 +308,7 @@ namespace Neo.SmartContract
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
+            // Hardfork coverage (#4815): MainNet F:5107 T:pending; TestNet F:36170 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
@@ -404,6 +406,7 @@ namespace Neo.SmartContract
             byte[] buffer;
             // In the unit of datoshi, 1 datoshi = 1e-8 GAS
             long price;
+            // Hardfork coverage (#4815): MainNet F:287877 T:1730029; TestNet F:pending T:584878.
             if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
@@ -414,6 +417,7 @@ namespace Neo.SmartContract
                 buffer = nonceData = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
                 price = 1 << 4;
             }
+            // Hardfork coverage (#4815): MainNet F:287877 T:pending; TestNet F:584878 T:pending.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFee(price * _execFeeFactor, false);
             return new BigInteger(buffer, isUnsigned: true);
@@ -449,6 +453,7 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
+            // Hardfork coverage (#4815): MainNet F:10550 T:4120004; TestNet F:36336 T:2680075.
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
             {
                 RuntimeNotifyV1(eventName, state);
@@ -476,6 +481,7 @@ namespace Neo.SmartContract
             using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
             BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
+            // Hardfork coverage (#4815): MainNet F:4120004 T:pending; TestNet F:2680075 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
@@ -516,6 +522,7 @@ namespace Neo.SmartContract
             // Restrict the number of notifications for Application executions. Do not check
             // persisting triggers to avoid native persist failure. Do not check verification
             // trigger since verification context is loaded with ReadOnly flag.
+            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:5870000.
             if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
@@ -540,6 +547,7 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:4103975 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
@@ -584,6 +592,7 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:3953517 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);

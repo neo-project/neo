@@ -1,21 +1,23 @@
 # Hardfork coverage progress for #4815
 
-Updated 2026-12-08 15:15 Europe/Madrid. The two verified imports continue from their original databases.
+Updated 2026-12-08 15:21 Europe/Madrid. The two verified imports continue from their original databases.
 
 ## Import progress
 
-**Last updated: 2026-12-08 15:15 (Europe/Madrid)**
+**Last updated: 2026-12-08 15:21 (Europe/Madrid)**
 
 | Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |
 | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
-| Mainnet | 7,040,000 | 15,543,420 | 45.29% | ~644 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000) | `Echidna` (block 7,300,000), `Faun` (block 8,800,000), `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 90 |
-| Testnet | 7,440,000 | 21,567,714 | 34.50% | ~825 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 101 |
+| Mainnet | 7,150,000 | 15,543,420 | 46.00% | ~466 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000) | `Echidna` (block 7,300,000), `Faun` (block 8,800,000), `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 90 |
+| Testnet | 7,780,000 | 21,567,714 | 36.07% | ~843 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 101 |
 
 "Activation crossed" means the imported height reached the configured activation height; it does not mean every conditional for that fork was executed. Huyao and later forks remain excluded from cleanup. Iara is policy-managed and has no activation height in these configuration files.
 
 ## Coverage summary
 
 Of 35 concrete pre-Huyao checks, 27 returned false on Mainnet and 26 on Testnet. 6 have not been observed on either network, 2 only on Testnet, and 0 have returned only true on both networks.
+
+Source comments in this PR annotate concrete hardfork call sites, including Huyao and Iara for visibility. MainNet/TestNet F and T give the first observed block height; pending means that result has not been observed in that network. Huyao and later forks remain excluded from removal decisions.
 
 A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction. No code removal is proposed from these partial observations.
 

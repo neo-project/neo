@@ -45,6 +45,7 @@ namespace Neo
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
 
                 // Use protocol settings configuration if HF_Echidna is not yet enabled.
+                // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:5870000.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
 
@@ -86,6 +87,7 @@ namespace Neo
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
 
                 // Before the Echidna hardfork, use the protocol settings.
+                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return settings.MaxValidUntilBlockIncrement;
 
@@ -125,6 +127,7 @@ namespace Neo
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
 
                 // Use protocol settings configuration if HF_Echidna is not yet enabled.
+                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return settings.MaxTraceableBlocks;
 

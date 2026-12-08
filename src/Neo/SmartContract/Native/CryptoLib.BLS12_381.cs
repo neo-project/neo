@@ -49,6 +49,7 @@ namespace Neo.SmartContract.Native
             {
                 48 => new InteropInterface(G1Affine.FromCompressed(data)),
                 // Handle the canonical G2 identity from Iara onwards.
+                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:2742726 T:pending.
                 96 => engine.IsHardforkEnabled(Hardfork.HF_Iara) && data[0] == 0xc0 && data.AsSpan(1).IndexOfAnyExcept((byte)0) < 0
                     ? new InteropInterface(G2Affine.Identity)
                     : new InteropInterface(G2Affine.FromCompressed(data)),

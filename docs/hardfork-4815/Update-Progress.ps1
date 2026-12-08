@@ -91,6 +91,8 @@ $lines = @(
     '',
     ('Of {0} concrete pre-Huyao checks, {1} returned false on Mainnet and {2} on Testnet. {3} have not been observed on either network, {4} only on Testnet, and {5} have returned only true on both networks.' -f $rows.Count, $falseMainnet, $falseTestnet, $unseen, $onlyTestnet, $trueOnlyBoth),
     '',
+    'Source comments in this PR annotate concrete hardfork call sites, including Huyao and Iara for visibility. MainNet/TestNet F and T give the first observed block height; pending means that result has not been observed in that network. Huyao and later forks remain excluded from removal decisions.',
+    '',
     'A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction. No code removal is proposed from these partial observations.',
     '',
     'This table excludes Huyao and later forks, checks with an empty caller file, and generic delegate dispatch. The raw partial CSV snapshots are in this directory. The opt-in instrumentation and report generator are in the [coverage branch](https://github.com/neo-project/neo/tree/experiment/hardfork-coverage-4815).',

@@ -75,6 +75,7 @@ namespace Neo.SmartContract
 
         public StackItem ToStackItem(ApplicationEngine engine)
         {
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:4103975 T:pending.
             if (engine.IsHardforkEnabled(Hardfork.HF_Domovoi))
             {
                 return new Array()

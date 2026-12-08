@@ -226,6 +226,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public uint GetExecFeeFactor(ApplicationEngine engine)
         {
+            // Hardfork coverage (#4815): MainNet F:1 T:pending; TestNet F:1 T:pending.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 return (uint)((BigInteger)engine.SnapshotCache[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
@@ -234,6 +235,7 @@ namespace Neo.SmartContract.Native
 
         public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
@@ -260,6 +262,7 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
+            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 
@@ -569,6 +572,7 @@ namespace Neo.SmartContract.Native
         private void SetExecFeeFactor(ApplicationEngine engine, ulong value)
         {
             // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
+            // Hardfork coverage (#4815): MainNet F:25525 T:pending; TestNet F:3547 T:pending.
             var maxValue = engine.IsHardforkEnabled(Hardfork.HF_Faun) ? ApplicationEngine.FeeFactor * MaxExecFeeFactor : MaxExecFeeFactor;
 
             if (value == 0 || value > maxValue)
@@ -649,15 +653,19 @@ namespace Neo.SmartContract.Native
 
             if (engine.SnapshotCache.Contains(key)) return false;
 
+            // Hardfork coverage (#4815): MainNet F:563593 T:pending; TestNet F:714667 T:pending.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 await NEO.VoteInternal(engine, account, null,
+                    // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
+                // Hardfork coverage (#4815): MainNet F:563593 T:pending; TestNet F:714667 T:pending.
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
                 : new StorageItem([]));
 
+            // Hardfork coverage (#4815): MainNet F:563593 T:pending; TestNet F:714667 T:pending.
             if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
                 engine.SendNotification(Hash, AccountBlockedEventName, [new ByteString(account.ToArray())]);
 
