@@ -78,6 +78,8 @@ $lines = @(
     '',
     '## Import progress',
     '',
+    ('**Last updated: {0} (Europe/Madrid)**' -f $stamp),
+    '',
     '| Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |',
     '| --- | ---: | ---: | ---: | ---: | --- | --- | ---: |',
     ('| Mainnet | {0} | {1} | {2}% | ~{3} blocks/s | {4} | {5} | {6} |' -f (Format-Integer $mainnet.Height), (Format-Integer $mainnet.Target), (Format-Percent $mainnet.Percent), (Format-Integer $mainnet.Rate), $mainnet.Crossed, $mainnet.Pending, $mainnet.CsvRows),

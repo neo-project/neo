@@ -1,13 +1,15 @@
 # Hardfork coverage progress for #4815
 
-Updated 2026-12-08 15:09 Europe/Madrid. The two verified imports continue from their original databases.
+Updated 2026-12-08 15:12 Europe/Madrid. The two verified imports continue from their original databases.
 
 ## Import progress
 
+**Last updated: 2026-12-08 15:12 (Europe/Madrid)**
+
 | Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |
 | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
-| Mainnet | 6,860,000 | 15,543,420 | 44.13% | ~642 blocks/s | `Aspidochelone` @1,730,000, `Basilisk` @4,120,000, `Cockatrice` @5,450,000, `Domovoi` @5,570,000 | `Echidna` @7,300,000, `Faun` @8,800,000, `Gorgon` @12,020,000, `Huyao` @15,990,000 (beyond package) | 90 |
-| Testnet | 7,180,000 | 21,567,714 | 33.29% | ~775 blocks/s | `Aspidochelone` @210,000, `Basilisk` @2,680,000, `Cockatrice` @3,967,000, `Domovoi` @4,144,000, `Echidna` @5,870,000 | `Faun` @12,960,000, `Gorgon` @17,960,000, `Huyao` @21,560,000 | 101 |
+| Mainnet | 6,960,000 | 15,543,420 | 44.78% | ~641 blocks/s | `Aspidochelone` @1,730,000, `Basilisk` @4,120,000, `Cockatrice` @5,450,000, `Domovoi` @5,570,000 | `Echidna` @7,300,000, `Faun` @8,800,000, `Gorgon` @12,020,000, `Huyao` @15,990,000 (beyond package) | 90 |
+| Testnet | 7,330,000 | 21,567,714 | 33.99% | ~791 blocks/s | `Aspidochelone` @210,000, `Basilisk` @2,680,000, `Cockatrice` @3,967,000, `Domovoi` @4,144,000, `Echidna` @5,870,000 | `Faun` @12,960,000, `Gorgon` @17,960,000, `Huyao` @21,560,000 | 101 |
 
 "Activation crossed" means the imported height reached the configured activation height; it does not mean every conditional for that fork was executed. Huyao and later forks remain excluded from cleanup. Iara is policy-managed and has no activation height in these configuration files.
 
