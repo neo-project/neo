@@ -210,7 +210,7 @@ namespace Neo.Wallets
                 }
                 else
                 {
-                    // Regular signature verification.
+                    // Signature and multi-signature witnesses are priced without execution, as Transaction.VerifyStateDependent does.
                     if (IsSignatureContract(witnessScript))
                     {
                         size += 67 + witnessScript.GetVarSize();
@@ -224,8 +224,8 @@ namespace Neo.Wallets
                     }
                     else
                     {
-                        // Non-standard verification script: run it with the invocation script of the witness, if any.
-                        // A stub invocation script of the right size gives the right fee in most cases.
+                        // Any other verification script is run with the invocation script of the witness, if any,
+                        // as VerifyStateDependent does. A stub invocation script of the right size gives the right fee in most cases.
                         invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index].InvocationScript.ToArray() : [];
                         size += invocationScript.GetVarSize() + witnessScript.GetVarSize();
 
