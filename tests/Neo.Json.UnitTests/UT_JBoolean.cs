@@ -85,6 +85,14 @@ namespace Neo.Json.UnitTests
             Assert.IsTrue(jFalse.Equals(new JBoolean()));
             Assert.IsTrue(jFalse == new JBoolean());
             Assert.AreEqual(jFalse.ToString(), jFalse.GetBoolean().ToString().ToLowerInvariant());
+
+            JBoolean nullJBoolean = null;
+            Assert.IsFalse(jTrue == null);
+            Assert.IsTrue(jTrue != null);
+            Assert.IsFalse(null == jFalse);
+            Assert.IsTrue(null != jFalse);
+            Assert.IsTrue(nullJBoolean == null);
+            Assert.IsFalse(nullJBoolean != null);
         }
     }
 }

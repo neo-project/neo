@@ -73,14 +73,16 @@ namespace Neo.Json
             return new JBoolean(value);
         }
 
-        public static bool operator ==(JBoolean left, JBoolean right)
+        public static bool operator ==(JBoolean? left, JBoolean? right)
         {
+            if (ReferenceEquals(left, right)) return true;
+            if (left is null || right is null) return false;
             return left.Value.Equals(right.Value);
         }
 
-        public static bool operator !=(JBoolean left, JBoolean right)
+        public static bool operator !=(JBoolean? left, JBoolean? right)
         {
-            return !left.Value.Equals(right.Value);
+            return !(left == right);
         }
 
         public override bool Equals(object? obj)
