@@ -227,6 +227,9 @@ namespace Neo.SmartContract.Native
         public uint GetExecFeeFactor(ApplicationEngine engine)
         {
             // Hardfork coverage (#4815): MainNet F:1 T:pending; TestNet F:1 T:pending.
+            // Note (#4815): Retain HF_Faun here. Startup reached only the old path,
+            // but this exposed contract method can be called after Faun, when the
+            // stored factor has decimals and must be divided by FeeFactor.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 return (uint)((BigInteger)engine.SnapshotCache[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
@@ -235,11 +238,12 @@ namespace Neo.SmartContract.Native
 
         public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
-            if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
-                return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
-
-            return (long)(BigInteger)snapshot[_execFeeFactor];
+            // Note (#4815): Remove the HF_Faun split in this overload. Previously the
+            // false path returned the raw stored factor and the true path divided by
+            // FeeFactor. Neither full Mainnet nor Testnet replay called this overload,
+            // so this change cannot alter their observed states. Historical direct
+            // calls with a pre-Faun index are outside that replay evidence.
+            return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
         }
 
         /// <summary>
@@ -263,6 +267,9 @@ namespace Neo.SmartContract.Native
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
             // Hardfork coverage (#4815): MainNet F:pending T:8800000; TestNet F:pending T:12960000.
+            // Note (#4815): Retain this split despite the true-only replay. A
+            // pre-Faun snapshot stores an unscaled factor; fee verification across
+            // the activation block needs the false branch (see UT_Helper).
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 
@@ -573,6 +580,8 @@ namespace Neo.SmartContract.Native
         {
             // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
             // Hardfork coverage (#4815): MainNet F:25525 T:pending; TestNet F:3547 T:pending.
+            // Note (#4815): Retain HF_Faun. Both replays saw only the old limit,
+            // but a future committee update after Faun must accept the scaled limit.
             var maxValue = engine.IsHardforkEnabled(Hardfork.HF_Faun) ? ApplicationEngine.FeeFactor * MaxExecFeeFactor : MaxExecFeeFactor;
 
             if (value == 0 || value > maxValue)

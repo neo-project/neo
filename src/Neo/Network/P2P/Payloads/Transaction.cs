@@ -348,9 +348,11 @@ namespace Neo.Network.P2P.Payloads
             long attributesFee = 0;
             foreach (TransactionAttribute attribute in Attributes)
             {
-                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
-                if (attribute.Type == TransactionAttributeType.NotaryAssisted && !settings.IsHardforkEnabled(Hardfork.HF_Echidna, height))
-                    return VerifyResult.InvalidAttribute;
+                // Note (#4815): Remove the HF_Echidna NotaryAssisted gate. Its old
+                // pre-Echidna path returned InvalidAttribute; neither complete replay
+                // entered this check, and current heights on both networks are past
+                // Echidna. Hypothetical pre-Echidna NotaryAssisted transactions are
+                // outside the observed chain history.
                 if (!attribute.Verify(snapshot, this))
                     return VerifyResult.InvalidAttribute;
                 attributesFee += attribute.CalculateNetworkFee(snapshot, this);
