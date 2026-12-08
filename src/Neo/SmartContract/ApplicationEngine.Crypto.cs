@@ -35,6 +35,12 @@ namespace Neo.SmartContract
         /// </summary>
         public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None);
 
+        private bool IsMainnetOrGorgonEnabled()
+        {
+            const uint mainnetNetwork = 0x334F454Eu;
+            return ProtocolSettings?.Network == mainnetNetwork || IsHardforkEnabled(Hardfork.HF_Gorgon);
+        }
+
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckMultisig.
         /// Checks the signatures for the current script container.
@@ -51,7 +57,16 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
         protected internal bool CheckSig(byte[] pubkey, byte[] signature)
         {
+            // Note (#4815): Mainnet only took the modern branch (T:15543950),
+            // while Testnet took both (F:5548755, T:21567815). Skip the fork
+            // lookup on Mainnet; Testnet and other networks keep the old check.
+            // IsTestnetAndHardforkEnabled would choose the legacy branch on Mainnet.
+            /* Previous code:
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
+                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
+            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
+            */
+            if (IsMainnetOrGorgonEnabled())
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
         }
