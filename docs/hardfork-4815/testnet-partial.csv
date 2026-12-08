@@ -92,6 +92,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/NeoToken.cs",245,HF_Cockatrice,true,3967005
 "src/Neo/SmartContract/Native/NeoToken.cs",282,HF_Gorgon,false,0
 "src/Neo/SmartContract/Native/NeoToken.cs",415,HF_Echidna,false,2872
+"src/Neo/SmartContract/Native/NeoToken.cs",415,HF_Echidna,true,11319516
 "src/Neo/SmartContract/Native/PolicyContract.cs",230,HF_Faun,false,1
 "src/Neo/SmartContract/Native/PolicyContract.cs",573,HF_Faun,false,3547
 "src/Neo/SmartContract/Native/PolicyContract.cs",653,HF_Faun,false,714667

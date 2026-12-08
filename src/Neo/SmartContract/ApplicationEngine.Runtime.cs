@@ -592,7 +592,7 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:3953517 T:pending.
+            // Hardfork coverage (#4815): MainNet F:9050509 T:pending; TestNet F:3953517 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);

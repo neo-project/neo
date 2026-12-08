@@ -262,7 +262,7 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
+            // Hardfork coverage (#4815): MainNet F:pending T:8800000; TestNet F:pending T:pending.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 

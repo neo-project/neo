@@ -1,21 +1,21 @@
 # Hardfork coverage progress for #4815
 
-Updated 2026-12-08 16:02 Europe/Madrid. The two verified imports continue from their original databases.
+Updated 2026-12-08 16:54 Europe/Madrid. The two verified imports continue from their original databases.
 
 ## Import progress
 
-**Last updated: 2026-12-08 16:02 (Europe/Madrid)**
+**Last updated: 2026-12-08 16:54 (Europe/Madrid)**
 
 | Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |
 | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
-| Mainnet | 8,260,000 | 15,543,420 | 53.14% | ~528 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000), `Echidna` (block 7,300,000) | `Faun` (block 8,800,000), `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 100 |
-| Testnet | 10,110,000 | 21,567,714 | 46.88% | ~1,021 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 101 |
+| Mainnet | 10,780,000 | 15,543,420 | 69.35% | ~1,025 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000), `Echidna` (block 7,300,000), `Faun` (block 8,800,000) | `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 114 |
+| Testnet | 12,830,000 | 21,567,714 | 59.49% | ~909 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 102 |
 
 "Activation crossed" means the imported height reached the configured activation height; it does not mean every conditional for that fork was executed. Huyao and later forks remain excluded from cleanup. Iara is policy-managed and has no activation height in these configuration files.
 
 ## Coverage summary
 
-Of 35 concrete pre-Huyao checks, 27 returned false on Mainnet and 26 on Testnet. 6 have not been observed on either network, 2 only on Testnet, and 0 have returned only true on both networks.
+Of 35 concrete pre-Huyao checks, 28 returned false on Mainnet and 26 on Testnet. 4 have not been observed on either network, 2 only on Testnet, and 0 have returned only true on both networks.
 
 Source comments in this PR annotate concrete hardfork call sites, including Huyao and Iara for visibility. MainNet/TestNet F and T give the first observed block height; pending means that result has not been observed in that network. Huyao and later forks remain excluded from removal decisions.
 
@@ -35,10 +35,10 @@ This table excludes Huyao and later forks, checks with an empty caller file, and
 | [src/Neo/SmartContract/ApplicationEngine.Contract.cs:188](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Contract.cs#L188) | HF_Aspidochelone | F:1394579, T:7638760 | F:36170, T:363628 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.Crypto.cs:54](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Crypto.cs#L54) | HF_Gorgon | — | F:5548755 | No Mainnet observation |
 | [src/Neo/SmartContract/ApplicationEngine.Crypto.cs:77](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Crypto.cs#L77) | HF_Gorgon | F:1 | F:1 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/ApplicationEngine.cs:278](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L278) | HF_Faun | F:1 | F:1 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/ApplicationEngine.cs:287](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L287) | HF_Faun | — | — | Not exercised on either network |
+| [src/Neo/SmartContract/ApplicationEngine.cs:278](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L278) | HF_Faun | F:1, T:8800000 | F:1 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/ApplicationEngine.cs:287](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L287) | HF_Faun | F:8799999, T:8800000 | — | No Testnet observation |
 | [src/Neo/SmartContract/ApplicationEngine.cs:773](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L773) | HF_Domovoi | F:105, T:5570015 | F:2486, T:4144205 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/ApplicationEngine.cs:798](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L798) | HF_Faun | F:105 | F:2486 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/ApplicationEngine.cs:798](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L798) | HF_Faun | F:105, T:8800009 | F:2486 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.cs:902](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L902) | HF_Gorgon | F:0 | F:0 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.cs:908](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L908) | HF_Echidna | F:0, T:7300000 | F:0, T:5870000 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.Runtime.cs:407](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Runtime.cs#L407) | HF_Aspidochelone | F:287877, T:1730029 | T:584878 | Legacy branch observed; retain pending equivalence proof |
@@ -49,14 +49,14 @@ This table excludes Huyao and later forks, checks with an empty caller file, and
 | [src/Neo/SmartContract/Native/ContractManagement.cs:305](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/ContractManagement.cs#L305) | HF_Basilisk | F:210, T:4125644 | F:35991, T:2680087 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/ContractManagement.cs:360](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/ContractManagement.cs#L360) | HF_Aspidochelone | F:316855, T:1736518 | T:257623 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/ContractManagement.cs:403](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/ContractManagement.cs#L403) | HF_Basilisk | F:316855, T:4127341 | F:257623, T:2680085 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/Native/LedgerContract.cs:111](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/LedgerContract.cs#L111) | HF_Echidna | F:238711 | F:1827656, T:6093831 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/Native/NativeContract.cs:462](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NativeContract.cs#L462) | HF_Faun | F:105 | F:2486 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/Native/LedgerContract.cs:111](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/LedgerContract.cs#L111) | HF_Echidna | F:238711, T:8872664 | F:1827656, T:6093831 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/Native/NativeContract.cs:462](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NativeContract.cs#L462) | HF_Faun | F:105, T:8800009 | F:2486 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/NeoToken.cs:245](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NeoToken.cs#L245) | HF_Cockatrice | F:0, T:5450004 | F:0, T:3967005 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/NeoToken.cs:282](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NeoToken.cs#L282) | HF_Gorgon | F:0 | F:0 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/Native/NeoToken.cs:415](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NeoToken.cs#L415) | HF_Echidna | F:4377 | F:2872 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/Native/NeoToken.cs:415](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/NeoToken.cs#L415) | HF_Echidna | F:4377, T:8385605 | F:2872, T:11319516 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:230](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L230) | HF_Faun | F:1 | F:1 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:238](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L238) | HF_Faun | — | — | Not exercised on either network |
-| [src/Neo/SmartContract/Native/PolicyContract.cs:264](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L264) | HF_Faun | — | — | Not exercised on either network |
+| [src/Neo/SmartContract/Native/PolicyContract.cs:264](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L264) | HF_Faun | T:8800000 | — | No Testnet observation |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:573](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L573) | HF_Faun | F:25525 | F:3547 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:653](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L653) | HF_Faun | F:563593 | F:714667 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:659](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L659) | HF_Faun | F:563593 | F:714667 | Legacy branch observed; retain pending equivalence proof |

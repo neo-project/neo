@@ -415,7 +415,7 @@ namespace Neo.SmartContract.Native
         {
             // This check can be removed post-Echidna if compatible,
             // RegisterInternal does this anyway.
-            // Hardfork coverage (#4815): MainNet F:4377 T:pending; TestNet F:2872 T:pending.
+            // Hardfork coverage (#4815): MainNet F:4377 T:8385605; TestNet F:2872 T:11319516.
             if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
                 !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
                 return false;
