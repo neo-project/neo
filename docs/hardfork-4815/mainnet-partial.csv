@@ -21,6 +21,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/ApplicationEngine.cs",278,HF_Faun,false,1
 "src/Neo/SmartContract/ApplicationEngine.cs",294,HF_Huyao,false,0
 "src/Neo/SmartContract/ApplicationEngine.cs",773,HF_Domovoi,false,105
+"src/Neo/SmartContract/ApplicationEngine.cs",773,HF_Domovoi,true,5570015
 "src/Neo/SmartContract/ApplicationEngine.cs",798,HF_Faun,false,105
 "src/Neo/SmartContract/ApplicationEngine.cs",898,HF_Huyao,false,0
 "src/Neo/SmartContract/ApplicationEngine.cs",902,HF_Gorgon,false,0
@@ -31,7 +32,9 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Basilisk,false,210
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Basilisk,true,4120004
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Cockatrice,false,0
+"src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Cockatrice,true,5450004
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Domovoi,false,105
+"src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Domovoi,true,5570015
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Echidna,false,0
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Faun,false,1
 "src/Neo/SmartContract/ApplicationEngine.cs",1329,HF_Gorgon,false,0
@@ -51,12 +54,14 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/ContractManagement.cs",403,HF_Basilisk,true,4127341
 "src/Neo/SmartContract/Native/LedgerContract.cs",111,HF_Echidna,false,238711
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Cockatrice,false,4297
+"src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Cockatrice,true,5450003
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Echidna,false,210
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Faun,false,5107
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Gorgon,false,210
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Huyao,false,5107
 "src/Neo/SmartContract/Native/NativeContract.cs",43,HF_Iara,false,25249
 "src/Neo/SmartContract/Native/NativeContract.cs",230,HF_Cockatrice,false,0
+"src/Neo/SmartContract/Native/NativeContract.cs",230,HF_Cockatrice,true,5450000
 "src/Neo/SmartContract/Native/NativeContract.cs",230,HF_Echidna,false,0
 "src/Neo/SmartContract/Native/NativeContract.cs",230,HF_Faun,false,0
 "src/Neo/SmartContract/Native/NativeContract.cs",230,HF_Gorgon,false,0
@@ -65,6 +70,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/NativeContract.cs",345,HF_Echidna,false,0
 "src/Neo/SmartContract/Native/NativeContract.cs",345,HF_Faun,false,0
 "src/Neo/SmartContract/Native/NativeContract.cs",345,HF_Huyao,false,0
+"src/Neo/SmartContract/Native/NativeContract.cs",454,HF_Cockatrice,true,5450217
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Cockatrice,false,16237
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Echidna,false,4377
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Faun,false,2940927
@@ -73,6 +79,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/NativeContract.cs",462,HF_Faun,false,105
 "src/Neo/SmartContract/Native/NeoToken.cs",109,HF_Huyao,false,4297
 "src/Neo/SmartContract/Native/NeoToken.cs",245,HF_Cockatrice,false,0
+"src/Neo/SmartContract/Native/NeoToken.cs",245,HF_Cockatrice,true,5450004
 "src/Neo/SmartContract/Native/NeoToken.cs",282,HF_Gorgon,false,0
 "src/Neo/SmartContract/Native/NeoToken.cs",415,HF_Echidna,false,4377
 "src/Neo/SmartContract/Native/PolicyContract.cs",230,HF_Faun,false,1

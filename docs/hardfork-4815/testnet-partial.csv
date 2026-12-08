@@ -7,6 +7,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",185,HF_Huyao,false,36170
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",188,HF_Aspidochelone,false,36170
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",188,HF_Aspidochelone,true,363628
+"src/Neo/SmartContract/ApplicationEngine.Crypto.cs",54,HF_Gorgon,false,5548755
 "src/Neo/SmartContract/ApplicationEngine.Crypto.cs",73,HF_Huyao,false,1
 "src/Neo/SmartContract/ApplicationEngine.Crypto.cs",77,HF_Gorgon,false,1
 "src/Neo/SmartContract/ApplicationEngine.Iterator.cs",70,HF_Huyao,false,284922
