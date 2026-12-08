@@ -394,6 +394,42 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void Relay_BlockParkedWithManyWitnesses_KeepsABoundedNumberOfCopies()
+        {
+            var sender = CreateTestProbe();
+            var other = CreateTestProbe();
+            var third = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
+                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
+                var bad = WithBadSignatures(second);
+                var carrying = CarryingTheScript(second, consensus.Script);
+
+                // The block arrives before its parent, and nodes keep sending it with other witnesses.
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(sender, system, bad).Result);
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(other, system, second).Result);
+                // A witness that is kept already is not kept twice.
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(other, system, second).Result);
+                // A copy beyond the bound is not kept, so that a node cannot make this one hold copies without end.
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(third, system, carrying).Result);
+
+                // The parent is persisted and the parked copies are replayed: the copy that came first
+                // fails by its witness, against the node that sent it alone, and the copy the chain
+                // requires is persisted. The copy that was not kept is never replayed.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                var result = sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+                Assert.AreEqual(VerifyResult.Invalid, result.Result);
+                Assert.AreSame(bad, result.Inventory);
+                Assert.AreEqual(sender.TestActor, result.Source);
+                PersistedHeightIs(system, 2);
+                third.ExpectNoMsg(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+            }
+        }
+
+        [TestMethod]
         public void Relay_BothWitnessCopiesBeforeTheParent_KeepTheUsableOne()
         {
             var sender = CreateTestProbe();
