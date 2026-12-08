@@ -69,6 +69,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Echidna,false,4377
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Faun,false,2940927
 "src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Gorgon,false,563593
+"src/Neo/SmartContract/Native/NativeContract.cs",456,HF_Iara,false,5223008
 "src/Neo/SmartContract/Native/NativeContract.cs",462,HF_Faun,false,105
 "src/Neo/SmartContract/Native/NeoToken.cs",109,HF_Huyao,false,4297
 "src/Neo/SmartContract/Native/NeoToken.cs",245,HF_Cockatrice,false,0

@@ -1,16 +1,25 @@
 # Hardfork coverage progress for #4815
 
-Partial snapshot on 2026-12-08, around 14:03 Europe/Madrid. The Mainnet importer had reached block 4,380,000 of 15,543,420 and the Testnet importer block 5,400,000 of 21,567,714. Both continued running after this snapshot.
+Updated 2026-12-08 14:31 Europe/Madrid. The two verified imports continue from their original databases.
 
-The inventory contains 35 concrete pre-Huyao checks. At this snapshot, 27 had returned false on Mainnet and 25 on Testnet; seven had not been observed on either network and one had only a Testnet observation. None had only returned true on both networks. No deletion is proposed from these partial observations.
+## Import progress
 
-`F@height` and `T@height` give the first block context where each result was recorded. A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction.
+| Network | Imported height | Package target | Complete | Recent 15-minute rate | Raw CSV rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mainnet | 5,380,000 | 15,543,420 | 34.61% | ~621 blocks/s | 83 |
+| Testnet | 5,540,000 | 21,567,714 | 25.69% | ~73 blocks/s | 91 |
+
+Testnet has slowed sharply since about block 5,280,000, but its process remains active. Rates are not completion guarantees.
+
+## Coverage summary
+
+Of 35 concrete pre-Huyao checks, 27 returned false on Mainnet and 25 on Testnet. Seven have not been observed on either network, one only on Testnet, and none have returned only true on both networks.
+
+A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction. No code removal is proposed from these partial observations.
 
 This table excludes Huyao and later forks, checks with an empty caller file, and generic delegate dispatch. The raw partial CSV snapshots are in this directory. The opt-in instrumentation and report generator are in the [coverage branch](https://github.com/neo-project/neo/tree/experiment/hardfork-coverage-4815).
 
-## Hardfork check observations
-
-F and T are the observed return values; @ gives the first recorded block height. Only concrete pre-Huyao call sites are included. Empty file values and generic delegate dispatch are excluded.
+## Per-site observations
 
 | Check | Hardfork | Mainnet | Testnet | Preliminary classification |
 | --- | --- | --- | --- | --- |
