@@ -39,8 +39,8 @@ $networks = @(
         foreach ($fork in $config.ProtocolConfiguration.Hardforks.PSObject.Properties) {
             $activation = [long]$fork.Value
             $name = $fork.Name -replace '^HF_', ''
-            $suffix = if ($activation -gt $targets[$network]) { ' (beyond package)' } else { '' }
-            $label = '`{0}` @{1}{2}' -f $name, (Format-Integer $activation), $suffix
+            $suffix = if ($activation -gt $targets[$network]) { ', beyond package' } else { '' }
+            $label = '`{0}` (block {1}{2})' -f $name, (Format-Integer $activation), $suffix
             if ($height -ge $activation) { $crossed += $label } else { $pending += $label }
         }
 
@@ -59,11 +59,11 @@ $networks = @(
 
 $report = & $AnalyzerPath -MainnetCsv (Join-Path $PSScriptRoot 'mainnet-partial.csv') -TestnetCsv (Join-Path $PSScriptRoot 'testnet-partial.csv')
 $report = @($report | ForEach-Object {
-    $_ -replace 'Cannot remove while retaining Mainnet history', 'Legacy branch observed; retain pending equivalence proof' -replace 'Candidate for removal; verify state equivalence', 'Candidate; verify state equivalence'
+    $_ -replace 'Cannot remove while retaining Mainnet history', 'Legacy branch observed; retain pending equivalence proof' -replace 'Candidate for removal; verify state equivalence', 'Candidate; verify state equivalence' -replace '([FT])@(\d+)', '$1:$2'
 })
 $rows = @($report | Where-Object { $_.StartsWith('| [src/') })
-$falseMainnet = @($rows | Where-Object { ($_ -split '\|')[3] -match 'F@' }).Count
-$falseTestnet = @($rows | Where-Object { ($_ -split '\|')[4] -match 'F@' }).Count
+$falseMainnet = @($rows | Where-Object { ($_ -split '\|')[3] -match 'F:' }).Count
+$falseTestnet = @($rows | Where-Object { ($_ -split '\|')[4] -match 'F:' }).Count
 $unseen = @($rows | Where-Object { $_ -match 'Not exercised on either' }).Count
 $onlyTestnet = @($rows | Where-Object { $_ -match 'No Mainnet observation' }).Count
 $trueOnlyBoth = @($rows | Where-Object { $_ -match 'Candidate; verify' }).Count
