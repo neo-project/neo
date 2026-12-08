@@ -1,15 +1,15 @@
 # Hardfork coverage progress for #4815
 
-Updated 2026-12-08 15:30 Europe/Madrid. The two verified imports continue from their original databases.
+Updated 2026-12-08 16:02 Europe/Madrid. The two verified imports continue from their original databases.
 
 ## Import progress
 
-**Last updated: 2026-12-08 15:30 (Europe/Madrid)**
+**Last updated: 2026-12-08 16:02 (Europe/Madrid)**
 
 | Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |
 | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |
-| Mainnet | 7,310,000 | 15,543,420 | 47.03% | ~273 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000), `Echidna` (block 7,300,000) | `Faun` (block 8,800,000), `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 98 |
-| Testnet | 8,200,000 | 21,567,714 | 38.02% | ~782 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 101 |
+| Mainnet | 8,260,000 | 15,543,420 | 53.14% | ~528 blocks/s | `Aspidochelone` (block 1,730,000), `Basilisk` (block 4,120,000), `Cockatrice` (block 5,450,000), `Domovoi` (block 5,570,000), `Echidna` (block 7,300,000) | `Faun` (block 8,800,000), `Gorgon` (block 12,020,000), `Huyao` (block 15,990,000, beyond package) | 100 |
+| Testnet | 10,110,000 | 21,567,714 | 46.88% | ~1,021 blocks/s | `Aspidochelone` (block 210,000), `Basilisk` (block 2,680,000), `Cockatrice` (block 3,967,000), `Domovoi` (block 4,144,000), `Echidna` (block 5,870,000) | `Faun` (block 12,960,000), `Gorgon` (block 17,960,000), `Huyao` (block 21,560,000) | 101 |
 
 "Activation crossed" means the imported height reached the configured activation height; it does not mean every conditional for that fork was executed. Huyao and later forks remain excluded from cleanup. Iara is policy-managed and has no activation height in these configuration files.
 
@@ -32,7 +32,7 @@ This table excludes Huyao and later forks, checks with an empty caller file, and
 | [src/Neo/Extensions/NeoSystemExtensions.cs:128](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/Extensions/NeoSystemExtensions.cs#L128) | HF_Echidna | — | — | Not exercised on either network |
 | [src/Neo/Network/P2P/Payloads/Transaction.cs:351](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/Network/P2P/Payloads/Transaction.cs#L351) | HF_Echidna | — | — | Not exercised on either network |
 | [src/Neo/SmartContract/ApplicationEngine.Contract.cs:164](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Contract.cs#L164) | HF_Aspidochelone | F:1277980, T:2837271 | T:294482 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/ApplicationEngine.Contract.cs:188](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Contract.cs#L188) | HF_Aspidochelone | F:1394579 | F:36170, T:363628 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/ApplicationEngine.Contract.cs:188](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Contract.cs#L188) | HF_Aspidochelone | F:1394579, T:7638760 | F:36170, T:363628 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.Crypto.cs:54](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Crypto.cs#L54) | HF_Gorgon | — | F:5548755 | No Mainnet observation |
 | [src/Neo/SmartContract/ApplicationEngine.Crypto.cs:77](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.Crypto.cs#L77) | HF_Gorgon | F:1 | F:1 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/ApplicationEngine.cs:278](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/ApplicationEngine.cs#L278) | HF_Faun | F:1 | F:1 | Legacy branch observed; retain pending equivalence proof |
@@ -60,5 +60,5 @@ This table excludes Huyao and later forks, checks with an empty caller file, and
 | [src/Neo/SmartContract/Native/PolicyContract.cs:573](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L573) | HF_Faun | F:25525 | F:3547 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:653](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L653) | HF_Faun | F:563593 | F:714667 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/Native/PolicyContract.cs:659](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/PolicyContract.cs#L659) | HF_Faun | F:563593 | F:714667 | Legacy branch observed; retain pending equivalence proof |
-| [src/Neo/SmartContract/Native/RoleManagement.cs:88](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/RoleManagement.cs#L88) | HF_Echidna | F:1288 | F:3599 | Legacy branch observed; retain pending equivalence proof |
+| [src/Neo/SmartContract/Native/RoleManagement.cs:88](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/Native/RoleManagement.cs#L88) | HF_Echidna | F:1288, T:7438313 | F:3599 | Legacy branch observed; retain pending equivalence proof |
 | [src/Neo/SmartContract/NotifyEventArgs.cs:78](https://github.com/neo-project/neo/blob/experiment/hardfork-coverage-4815/src/Neo/SmartContract/NotifyEventArgs.cs#L78) | HF_Domovoi | — | F:4103975 | No Mainnet observation |

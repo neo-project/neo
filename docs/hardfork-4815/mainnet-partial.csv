@@ -8,6 +8,7 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",164,HF_Aspidochelone,true,2837271
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",185,HF_Huyao,false,1394579
 "src/Neo/SmartContract/ApplicationEngine.Contract.cs",188,HF_Aspidochelone,false,1394579
+"src/Neo/SmartContract/ApplicationEngine.Contract.cs",188,HF_Aspidochelone,true,7638760
 "src/Neo/SmartContract/ApplicationEngine.Crypto.cs",73,HF_Huyao,false,1
 "src/Neo/SmartContract/ApplicationEngine.Crypto.cs",77,HF_Gorgon,false,1
 "src/Neo/SmartContract/ApplicationEngine.Iterator.cs",70,HF_Huyao,false,470619
@@ -97,3 +98,4 @@ file,line,hardfork,enabled,first_height
 "src/Neo/SmartContract/Native/PolicyContract.cs",662,HF_Iara,false,563593
 "src/Neo/SmartContract/Native/PolicyContract.cs",920,HF_Huyao,false,0
 "src/Neo/SmartContract/Native/RoleManagement.cs",88,HF_Echidna,false,1288
+"src/Neo/SmartContract/Native/RoleManagement.cs",88,HF_Echidna,true,7438313
