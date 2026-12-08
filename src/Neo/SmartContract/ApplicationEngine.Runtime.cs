@@ -522,7 +522,7 @@ namespace Neo.SmartContract
             // Restrict the number of notifications for Application executions. Do not check
             // persisting triggers to avoid native persist failure. Do not check verification
             // trigger since verification context is loaded with ReadOnly flag.
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:5870000.
+            // Hardfork coverage (#4815): MainNet F:0 T:7300000; TestNet F:0 T:5870000.
             if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
