@@ -262,7 +262,7 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Hardfork coverage (#4815): MainNet F:pending T:8800000; TestNet F:pending T:pending.
+            // Hardfork coverage (#4815): MainNet F:pending T:8800000; TestNet F:pending T:12960000.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 
@@ -653,15 +653,15 @@ namespace Neo.SmartContract.Native
 
             if (engine.SnapshotCache.Contains(key)) return false;
 
-            // Hardfork coverage (#4815): MainNet F:563593 T:pending; TestNet F:714667 T:pending.
+            // Hardfork coverage (#4815): MainNet F:563593 T:12830042; TestNet F:714667 T:13084368.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 await NEO.VoteInternal(engine, account, null,
-                    // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
+                    // Hardfork coverage (#4815): MainNet F:12830042 T:pending; TestNet F:13084368 T:pending.
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
-                // Hardfork coverage (#4815): MainNet F:563593 T:pending; TestNet F:714667 T:pending.
+                // Hardfork coverage (#4815): MainNet F:563593 T:12830042; TestNet F:714667 T:13084368.
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
                 : new StorageItem([]));
 

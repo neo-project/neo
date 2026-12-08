@@ -31,6 +31,11 @@ $networks = @(
         $older = $older.Split(',')
         $height = [long]$last[1]
         $rate = ($height - [long]$older[1]) / ($lastTime - [DateTimeOffset]::Parse($older[0])).TotalSeconds
+        $status = if ($height -ge $targets[$network]) {
+            'Completed {0}' -f $lastTime.ToLocalTime().ToString('HH:mm')
+        } else {
+            '~{0} blocks/s' -f (Format-Integer ([math]::Round($rate)))
+        }
 
         $configPath = Join-Path $RunRoot "node-build-progress\config.$network.json"
         $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
@@ -50,6 +55,7 @@ $networks = @(
             Target = $targets[$network]
             Percent = [math]::Round($height / $targets[$network] * 100, 2)
             Rate = [math]::Round($rate)
+            Status = $status
             CsvRows = (Get-Content -LiteralPath $coveragePath | Measure-Object -Line).Lines - 1
             Crossed = $crossed -join ', '
             Pending = $pending -join ', '
@@ -70,20 +76,25 @@ $trueOnlyBoth = @($rows | Where-Object { $_ -match 'Candidate; verify' }).Count
 $mainnet = $networks | Where-Object Network -eq 'mainnet'
 $testnet = $networks | Where-Object Network -eq 'testnet'
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm'
+$introduction = if ($mainnet.Height -ge $mainnet.Target -and $testnet.Height -ge $testnet.Target) {
+    'Both verified offline package imports are complete. The nodes remain running and coverage CSVs may still gain observations from later blocks.'
+} else {
+    'The two verified imports continue from their original databases.'
+}
 
 $lines = @(
     '# Hardfork coverage progress for #4815',
     '',
-    "Updated $stamp Europe/Madrid. The two verified imports continue from their original databases.",
+    "Updated $stamp Europe/Madrid. $introduction",
     '',
     '## Import progress',
     '',
     ('**Last updated: {0} (Europe/Madrid)**' -f $stamp),
     '',
-    '| Network | Imported height | Package target | Complete | Recent 15-minute rate | Activation crossed | Still ahead | Raw CSV rows |',
+    '| Network | Imported height | Package target | Complete | Import status | Activation crossed | Still ahead | Raw CSV rows |',
     '| --- | ---: | ---: | ---: | ---: | --- | --- | ---: |',
-    ('| Mainnet | {0} | {1} | {2}% | ~{3} blocks/s | {4} | {5} | {6} |' -f (Format-Integer $mainnet.Height), (Format-Integer $mainnet.Target), (Format-Percent $mainnet.Percent), (Format-Integer $mainnet.Rate), $mainnet.Crossed, $mainnet.Pending, $mainnet.CsvRows),
-    ('| Testnet | {0} | {1} | {2}% | ~{3} blocks/s | {4} | {5} | {6} |' -f (Format-Integer $testnet.Height), (Format-Integer $testnet.Target), (Format-Percent $testnet.Percent), (Format-Integer $testnet.Rate), $testnet.Crossed, $testnet.Pending, $testnet.CsvRows),
+    ('| Mainnet | {0} | {1} | {2}% | {3} | {4} | {5} | {6} |' -f (Format-Integer $mainnet.Height), (Format-Integer $mainnet.Target), (Format-Percent $mainnet.Percent), $mainnet.Status, $mainnet.Crossed, $mainnet.Pending, $mainnet.CsvRows),
+    ('| Testnet | {0} | {1} | {2}% | {3} | {4} | {5} | {6} |' -f (Format-Integer $testnet.Height), (Format-Integer $testnet.Target), (Format-Percent $testnet.Percent), $testnet.Status, $testnet.Crossed, $testnet.Pending, $testnet.CsvRows),
     '',
     '"Activation crossed" means the imported height reached the configured activation height; it does not mean every conditional for that fork was executed. Huyao and later forks remain excluded from cleanup. Iara is policy-managed and has no activation height in these configuration files.',
     '',
@@ -93,7 +104,7 @@ $lines = @(
     '',
     'Source comments in this PR annotate concrete hardfork call sites, including Huyao and Iara for visibility. MainNet/TestNet F and T give the first observed block height; pending means that result has not been observed in that network. Huyao and later forks remain excluded from removal decisions.',
     '',
-    'A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction. No code removal is proposed from these partial observations.',
+    'A false result shows that the legacy path was exercised, but does not by itself prove a state conflict. Exact transaction attribution and HALT/FAULT results remain pending. A block can contain several transactions, and block-level checks may have no responsible transaction. No code removal is proposed solely from these branch observations.',
     '',
     'This table excludes Huyao and later forks, checks with an empty caller file, and generic delegate dispatch. The raw partial CSV snapshots are in this directory. The opt-in instrumentation and report generator are in the [coverage branch](https://github.com/neo-project/neo/tree/experiment/hardfork-coverage-4815).',
     '',

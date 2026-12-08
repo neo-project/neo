@@ -275,7 +275,7 @@ namespace Neo.SmartContract
             }
             else
             {
-                // Hardfork coverage (#4815): MainNet F:1 T:8800000; TestNet F:1 T:pending.
+                // Hardfork coverage (#4815): MainNet F:1 T:8800000; TestNet F:1 T:12960000.
                 if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex))
                 {
                     // The values doesn't have the decimals stored
@@ -285,7 +285,7 @@ namespace Neo.SmartContract
                 {
                     // The values have the decimals stored starting from OnPersist of Faun's block.
                     _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    // Hardfork coverage (#4815): MainNet F:8799999 T:8800000; TestNet F:pending T:pending.
+                    // Hardfork coverage (#4815): MainNet F:8799999 T:8800000; TestNet F:12959999 T:12960000.
                     if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
                         _execFeeFactor *= FeeFactor;
                 }
@@ -293,7 +293,7 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:pending.
+            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:21560000.
             if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
                 _preExecuteInstruction = instruction =>
                 {
@@ -799,7 +799,7 @@ namespace Neo.SmartContract
             state = contextNew.GetState<ExecutionContextState>();
             state.CallingContext = currentContext;
             // Check whitelist
-            // Hardfork coverage (#4815): MainNet F:105 T:8800009; TestNet F:2486 T:pending.
+            // Hardfork coverage (#4815): MainNet F:105 T:8800009; TestNet F:2486 T:12960000.
             if (IsHardforkEnabled(Hardfork.HF_Faun) &&
                 NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
             {
@@ -900,12 +900,12 @@ namespace Neo.SmartContract
 
             JumpTable jumpTable;
 
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:pending.
+            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:21560000.
             if (settings.IsHardforkEnabled(Hardfork.HF_Huyao, index))
             {
                 jumpTable = DefaultJumpTable;
             }
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:pending.
+            // Hardfork coverage (#4815): MainNet F:0 T:12020000; TestNet F:0 T:17960000.
             else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
             {
                 jumpTable = NotHuyaoJumpTable;

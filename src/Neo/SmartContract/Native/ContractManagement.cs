@@ -302,7 +302,7 @@ namespace Neo.SmartContract.Native
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
             ContractManifest parsedManifest = ContractManifest.Parse(manifest,
-                // Hardfork coverage (#4815): MainNet F:210 T:pending; TestNet F:35991 T:pending.
+                // Hardfork coverage (#4815): MainNet F:210 T:pending; TestNet F:35991 T:21685541.
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
             // Hardfork coverage (#4815): MainNet F:210 T:4125644; TestNet F:35991 T:2680087.
             Script script = new(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));

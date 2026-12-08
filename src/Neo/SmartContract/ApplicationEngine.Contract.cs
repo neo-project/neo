@@ -114,7 +114,7 @@ namespace Neo.SmartContract
 
         private void AddContractCallFee(ContractState? contract)
         {
-            // Hardfork coverage (#4815): MainNet F:105 T:pending; TestNet F:2486 T:pending.
+            // Hardfork coverage (#4815): MainNet F:105 T:pending; TestNet F:2486 T:21560802.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao)) return;
 
             // A missing contract lookup or a non-native contract may require a disk read.

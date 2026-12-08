@@ -308,7 +308,7 @@ namespace Neo.SmartContract
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
-            // Hardfork coverage (#4815): MainNet F:5107 T:pending; TestNet F:36170 T:pending.
+            // Hardfork coverage (#4815): MainNet F:5107 T:pending; TestNet F:36170 T:21571707.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
@@ -481,7 +481,7 @@ namespace Neo.SmartContract
             using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
             BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
-            // Hardfork coverage (#4815): MainNet F:4120004 T:pending; TestNet F:2680075 T:pending.
+            // Hardfork coverage (#4815): MainNet F:4120004 T:pending; TestNet F:2680075 T:21560802.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }

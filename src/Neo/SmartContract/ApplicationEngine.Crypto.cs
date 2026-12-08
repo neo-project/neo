@@ -51,7 +51,7 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
         protected internal bool CheckSig(byte[] pubkey, byte[] signature)
         {
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:5548755 T:pending.
+            // Hardfork coverage (#4815): MainNet F:pending T:15543950; TestNet F:5548755 T:21567815.
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
@@ -71,12 +71,12 @@ namespace Neo.SmartContract
             if (n == 0) throw new ArgumentException("pubkeys array cannot be empty.");
             if (m == 0) throw new ArgumentException("signatures array cannot be empty.");
             if (m > n) throw new ArgumentException($"signatures count ({m}) cannot be greater than pubkeys count ({n}).");
-            // Hardfork coverage (#4815): MainNet F:1 T:pending; TestNet F:1 T:pending.
+            // Hardfork coverage (#4815): MainNet F:1 T:pending; TestNet F:1 T:21560000.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckSigPriceSinceHuyao * n * _execFeeFactor, false);
             else
                 AddFee(CheckSigPrice * n * _execFeeFactor, false);
-            // Hardfork coverage (#4815): MainNet F:1 T:pending; TestNet F:1 T:pending.
+            // Hardfork coverage (#4815): MainNet F:1 T:12020000; TestNet F:1 T:17960000.
             var isGorgon = IsHardforkEnabled(Hardfork.HF_Gorgon);
             for (int i = 0, j = 0; i < m && j < n;)
             {

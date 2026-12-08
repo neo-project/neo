@@ -106,7 +106,7 @@ namespace Neo.SmartContract.Native
             var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
             if (list.Count == 0) return;
 
-            // Hardfork coverage (#4815): MainNet F:4297 T:pending; TestNet F:2491 T:pending.
+            // Hardfork coverage (#4815): MainNet F:4297 T:pending; TestNet F:2491 T:21560802.
             var huyao = engine.IsHardforkEnabled(Hardfork.HF_Huyao);
 
             foreach (var distribution in list)
@@ -281,7 +281,7 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
-                    // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:pending.
+                    // Hardfork coverage (#4815): MainNet F:0 T:12020001; TestNet F:0 T:17960019.
                     if (engine.IsHardforkEnabled(Hardfork.HF_Gorgon))
                     {
                         votes = GetCandidateVote(engine.SnapshotCache, publicKey);
