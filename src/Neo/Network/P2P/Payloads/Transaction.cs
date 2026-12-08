@@ -353,6 +353,10 @@ namespace Neo.Network.P2P.Payloads
                 // entered this check, and current heights on both networks are past
                 // Echidna. Hypothetical pre-Echidna NotaryAssisted transactions are
                 // outside the observed chain history.
+                /* Previous code:
+                if (attribute.Type == TransactionAttributeType.NotaryAssisted && !settings.IsHardforkEnabled(Hardfork.HF_Echidna, height))
+                    return VerifyResult.InvalidAttribute;
+                */
                 if (!attribute.Verify(snapshot, this))
                     return VerifyResult.InvalidAttribute;
                 attributesFee += attribute.CalculateNetworkFee(snapshot, this);

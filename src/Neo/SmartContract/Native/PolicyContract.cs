@@ -243,6 +243,11 @@ namespace Neo.SmartContract.Native
             // FeeFactor. Neither full Mainnet nor Testnet replay called this overload,
             // so this change cannot alter their observed states. Historical direct
             // calls with a pre-Faun index are outside that replay evidence.
+            /* Previous code:
+            if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
+                return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
+            return (long)(BigInteger)snapshot[_execFeeFactor];
+            */
             return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
         }
 
