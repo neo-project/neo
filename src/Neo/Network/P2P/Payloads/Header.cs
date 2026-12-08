@@ -253,6 +253,8 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyUnsigned(ProtocolSettings settings, Header prev)
         {
             if (PrimaryIndex >= settings.ValidatorsCount) return false;
+            // From the height the rule starts on, blocks are of version 1: the version does not go back.
+            if (Version < prev.Version) return false;
             if (prev.Hash != PrevHash) return false;
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;

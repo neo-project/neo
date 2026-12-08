@@ -195,6 +195,30 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Verify_Version0AfterVersion1_IsRejected()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = AddVersion0Block(snapshot);
+            var first = AddFirstVersion1Block(snapshot, parent);
+
+            // Once the blocks are of version 1 they stay so: a version 0 header after one of version 1 is
+            // rejected, though it carries its script and would verify as a version 0 header otherwise.
+            var header = CreateHeader(snapshot, first.Hash, 3, s_scriptHash, s_script, version: 0);
+            Assert.IsFalse(header.Verify(settings, snapshot));
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(first));
+            Assert.IsFalse(header.Verify(settings, snapshot, cache));
+            Assert.IsFalse(header.IsWitnessInvalid(settings, snapshot, cache));
+
+            // The same header of version 1 is valid, as the consensus nodes are the ones of the block before it.
+            header.Version = 1;
+            Assert.IsFalse(header.Verify(settings, snapshot, cache));
+            header.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = ReadOnlyMemory<byte>.Empty };
+            Assert.IsTrue(header.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
         public void Verify_HeaderCacheHoldsTheHeadersBefore()
         {
             var settings = TestProtocolSettings.Default;
