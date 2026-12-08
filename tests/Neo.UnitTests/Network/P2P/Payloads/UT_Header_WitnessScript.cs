@@ -261,6 +261,44 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Verify_Version0_HeaderCacheHoldsTheHeadersBefore()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = CreateHeader(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 1, s_scriptHash, s_script, version: 0);
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(parent));
+
+            // The state does not hold the block before this header: a version 0 header is verified with
+            // the witness it carries, against the next consensus of the cached header, as before.
+            var second = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script, version: 0);
+            Assert.IsFalse(second.Verify(settings, snapshot));
+            Assert.IsTrue(second.Verify(settings, snapshot, cache));
+            second.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = ReadOnlyMemory<byte>.Empty };
+            Assert.IsFalse(second.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
+        public void Verify_HeaderCacheFirstVersion1Block_CarriesTheScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = CreateHeader(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 1, s_scriptHash, s_script, version: 0);
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(parent));
+
+            // The block before the first version 1 header is of version 0 and is held by the cache only.
+            var first = CreateHeader(snapshot, parent.Hash, 2, s_scriptHash, s_script);
+            Assert.IsTrue(first.Verify(settings, snapshot, cache));
+            first.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = ReadOnlyMemory<byte>.Empty };
+            Assert.IsFalse(first.Verify(settings, snapshot, cache));
+            Assert.IsTrue(cache.Add(first));
+
+            var second = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
+            Assert.IsTrue(second.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
         public void Verify_HeaderCacheConsensusChange_CarriesTheScript()
         {
             var settings = TestProtocolSettings.Default;

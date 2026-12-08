@@ -157,21 +157,20 @@ namespace Neo.UnitTests.Ledger
         }
 
         /// <summary>
-        /// A header of version 1 signed by the key of the chain. The consensus nodes of every block are
-        /// the ones of the block before it, so the witness of a block leaves the script out, while the
-        /// witness of the first version 1 block carries it, as the block before it is of version 0.
+        /// A header signed by the key of the chain. A version 1 header leaves the script of its witness out
+        /// when <paramref name="carryScript"/> is false; a version 0 header is only created with it.
         /// </summary>
-        private static Header CreateSignedHeader(KeyPair key, ProtocolSettings settings, Contract consensus, uint index, UInt256 prevHash, ulong timestamp, bool carryScript)
+        private static Header CreateSignedHeader(KeyPair key, ProtocolSettings settings, Contract consensus, uint index, UInt256 prevHash, ulong timestamp, bool carryScript, uint version = 1, UInt160 nextConsensus = null)
         {
             var header = new Header
             {
-                Version = 1,
+                Version = version,
                 Index = index,
                 PrevHash = prevHash,
                 Timestamp = timestamp,
                 Nonce = index,
                 MerkleRoot = UInt256.Zero,
-                NextConsensus = consensus.ScriptHash,
+                NextConsensus = nextConsensus ?? consensus.ScriptHash,
                 Witness = Witness.Empty
             };
             using var invocation = new ScriptBuilder();
@@ -366,6 +365,7 @@ namespace Neo.UnitTests.Ledger
         public void Relay_BlockParkedBeforeItsParent_KeepsTheSenderOnReplay()
         {
             var sender = CreateTestProbe();
+            var other = CreateTestProbe();
             var (system, key, settings, consensus) = CreateChain(sender);
             using (system)
             {
@@ -376,6 +376,9 @@ namespace Neo.UnitTests.Ledger
 
                 // The block arrives before its parent and is parked until the chain reaches its height.
                 Assert.AreEqual(VerifyResult.UnableToVerify, Relay(sender, system, bad).Result);
+                // Another node sends the same block with a good witness before the headers: one copy is
+                // kept per hash, the one that came first, so this one is not kept.
+                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(other, system, second).Result);
 
                 // The parent is persisted and the parked block is replayed: the failure of its witness
                 // alone is still reported against the node that sent it.
@@ -386,8 +389,97 @@ namespace Neo.UnitTests.Ledger
                 Assert.AreEqual(sender.TestActor, result.Source);
                 IsNotPersistedAt(system, 2);
 
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
+                // The other node is asked for the block again, and its copy is persisted.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(other, system, second).Result);
                 PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
+        public void Relay_BothWitnessCopiesBeforeTheParent_KeepTheUsableOne()
+        {
+            var sender = CreateTestProbe();
+            var other = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
+                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
+                var carrying = CarryingTheScript(second, consensus.Script);
+
+                // The headers are verified ahead of the state.
+                sender.Send(system.Blockchain, new[] { first.Header, second.Header });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
+
+                // Two nodes send the same block with different witnesses before the block before it is
+                // persisted, the copy with the wrong witness first: it is rejected right away, and the
+                // other copy is kept.
+                var rejected = Relay(sender, system, carrying);
+                Assert.AreEqual(VerifyResult.Invalid, rejected.Result);
+                Assert.AreEqual(sender.TestActor, rejected.Source);
+                Assert.AreEqual(VerifyResult.Succeed, Relay(other, system, second).Result);
+
+                // The block before them is persisted, and the block kept is persisted with it without being sent again.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                PersistedHeightIs(system, 2);
+                Assert.IsTrue(NativeContract.Ledger.GetBlock(system.StoreView, 2).Header.Witness.VerificationScript.IsEmpty);
+            }
+        }
+
+        [TestMethod]
+        public void Relay_NewValidatorSet_RequiresTheScriptOfTheNewSet()
+        {
+            // Whether the header of each block is verified ahead of the state or when the block arrives.
+            foreach (bool headerAheadOfTheState in new[] { true, false })
+            {
+                var sender = CreateTestProbe();
+                var (system, key, settings, consensus) = CreateChain(sender);
+                using (system)
+                {
+                    var otherKeyBytes = new byte[32];
+                    otherKeyBytes[0] = 0x24;
+                    var otherKey = new KeyPair(otherKeyBytes);
+                    var otherConsensus = Contract.CreateMultiSigContract(1, [otherKey.PublicKey]);
+                    var genesis = system.GenesisBlock;
+                    // A version 0 block, signed by the consensus nodes the genesis block names.
+                    var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true, version: 0));
+                    // The first version 1 block: it carries the script of its own consensus nodes, and names the new set.
+                    var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: true, nextConsensus: otherConsensus.ScriptHash));
+                    // The first block signed by the new set: it carries the script of that set.
+                    var third = BlockOf(CreateSignedHeader(otherKey, settings, otherConsensus, 3, second.Hash, second.Timestamp + 1000, carryScript: true));
+                    // The set does not change: the script is left out.
+                    var fourth = BlockOf(CreateSignedHeader(otherKey, settings, otherConsensus, 4, third.Hash, third.Timestamp + 1000, carryScript: false));
+
+                    if (headerAheadOfTheState)
+                    {
+                        sender.Send(system.Blockchain, new[] { first.Header, second.Header, third.Header, fourth.Header });
+                        Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 4, TimeSpan.FromSeconds(5)), $"Header ahead of the state: {headerAheadOfTheState}");
+                    }
+
+                    Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                    PersistedHeightIs(system, 1);
+
+                    // The blocks that have to carry the script are not accepted without it, and the one that
+                    // has to leave it out is not accepted with it.
+                    foreach (var block in new[] { second, third })
+                    {
+                        var result = Relay(sender, system, CarryingTheScript(block, []));
+                        Assert.AreEqual(VerifyResult.Invalid, result.Result, $"Header ahead of the state: {headerAheadOfTheState}, block {block.Index}");
+                        Assert.AreEqual(sender.TestActor, result.Source);
+                        Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, block).Result);
+                        PersistedHeightIs(system, block.Index);
+                    }
+                    var carrying = CarryingTheScript(fourth, otherConsensus.Script);
+                    Assert.AreEqual(fourth.Hash, carrying.Hash);
+                    var rejected = Relay(sender, system, carrying);
+                    Assert.AreEqual(VerifyResult.Invalid, rejected.Result, $"Header ahead of the state: {headerAheadOfTheState}");
+                    Assert.AreEqual(sender.TestActor, rejected.Source);
+                    IsNotPersistedAt(system, 4);
+
+                    Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, fourth).Result);
+                    PersistedHeightIs(system, 4);
+                }
             }
         }
 

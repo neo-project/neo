@@ -293,7 +293,11 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache)
         {
             if (Version == 0)
-                return this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false);
+                // With the block before it held by the cache of headers only, the witness is verified
+                // against the next consensus of that header, the way a version 0 header always was.
+                return headerCache is null
+                    ? this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false)
+                    : this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
 
             Header? prevPrev = headerCache?[Index - 2];
             if (prevPrev is null || prevPrev.Hash != prev.PrevHash)

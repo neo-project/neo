@@ -88,16 +88,25 @@ namespace Neo.Network.P2P
         /// <summary>
         /// Disconnects the nodes that sent an invalid block. The hash of a block leaves its witness out, so
         /// a block that is invalid by its witness only is told from the others with the same hash by the
-        /// node that sent it: that node alone is disconnected then.
+        /// node that sent it: that node alone is disconnected then. The other nodes that sent a block with
+        /// the same hash are not at fault, but the copy kept for the hash may be the one that failed, so
+        /// they are asked for the block again.
         /// </summary>
         private void OnInvalidBlock(Block invalidBlock, IActorRef? source)
         {
             if (source is not null)
             {
-                if (sessions.TryGetValue(source, out var session)
-                    && session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var sourceHash)
-                    && sourceHash == invalidBlock.Hash)
-                    source.Tell(new Connection.Close { Abort = true });
+                foreach (var (actor, session) in sessions)
+                {
+                    if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash) && blockHash == invalidBlock.Hash)
+                    {
+                        session.ReceivedBlockHashes.Remove(invalidBlock.Index);
+                        if (actor.Equals(source))
+                            actor.Tell(new Connection.Close { Abort = true });
+                        else
+                            RequestTasks(actor, session);
+                    }
+                }
                 return;
             }
             foreach (var (actor, session) in sessions)

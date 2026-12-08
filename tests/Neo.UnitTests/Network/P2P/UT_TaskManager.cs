@@ -601,7 +601,8 @@ namespace Neo.UnitTests.Network.P2P
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
             // Two nodes sent a block with the same hash; only the witness of the copy the first one sent is invalid.
             var sender = RegisterPeer(taskManager, currentHeight);
-            var other = RegisterPeer(taskManager, currentHeight);
+            // The other node has blocks to serve, so that it can be asked for the block again.
+            var other = RegisterPeer(taskManager, currentHeight + 10);
             var senderSession = GetSessions(taskManager)[sender.Ref];
             var otherSession = GetSessions(taskManager)[other.Ref];
 
@@ -611,10 +612,15 @@ namespace Neo.UnitTests.Network.P2P
 
             Assert.IsTrue(senderSession.ReceivedBlockHashes.ContainsKey(block.Index));
             Assert.IsTrue(otherSession.ReceivedBlockHashes.ContainsKey(block.Index));
+            while (other.ReceiveOne(TimeSpan.FromMilliseconds(100), cancellationToken: CancellationToken.None) is not null) { }
 
             taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, sender.Ref), other.Ref);
 
             sender.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            // The copy kept for the hash is the one that failed, so the other node is asked for the block again.
+            Assert.IsFalse(otherSession.ReceivedBlockHashes.ContainsKey(block.Index));
+            Assert.IsTrue(otherSession.IndexTasks.ContainsKey(block.Index));
+            ExpectBlockRequest(other, block.Index);
             // The other node gets what the task management sends it, and no close.
             while (other.ReceiveOne(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None) is { } message)
                 Assert.IsNotInstanceOfType<Connection.Close>(message);

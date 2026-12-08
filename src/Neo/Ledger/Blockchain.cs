@@ -203,22 +203,13 @@ namespace Neo.Ledger
 
         private void OnInventory(IInventory inventory, bool relay = true)
         {
-            VerifyResult result;
-            IActorRef? witnessSource = null;
-            switch (inventory)
+            var (result, witnessSource) = inventory switch
             {
-                case Block block:
-                    (result, witnessSource) = OnNewBlock(block);
-                    break;
-                case Transaction transaction:
-                    result = OnNewTransaction(transaction);
-                    break;
-                case ExtensiblePayload payload:
-                    result = OnNewExtensiblePayload(payload);
-                    break;
-                default:
-                    throw new NotSupportedException();
-            }
+                Block block => OnNewBlock(block),
+                Transaction transaction => (OnNewTransaction(transaction), (IActorRef?)null),
+                ExtensiblePayload payload => (OnNewExtensiblePayload(payload), (IActorRef?)null),
+                _ => throw new NotSupportedException()
+            };
             if (result == VerifyResult.Succeed && relay)
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
@@ -263,12 +254,15 @@ namespace Neo.Ledger
             _blockCache.TryAdd(blockHash, block);
             if (block.Index == currentHeight + 1)
             {
-                var blocksToPersistList = new List<Block> { block };
-                while (blocksToPersistList[^1].Index + 1 <= headerHeight)
+                var blockPersist = block;
+                var blocksToPersistList = new List<Block>();
+                while (true)
                 {
-                    var header = _system.HeaderCache[blocksToPersistList[^1].Index + 1];
-                    if (header == null || !_blockCache.TryGetValue(header.Hash, out var cachedBlock)) break;
-                    blocksToPersistList.Add(cachedBlock);
+                    blocksToPersistList.Add(blockPersist);
+                    if (blockPersist.Index + 1 > headerHeight) break;
+                    var header = _system.HeaderCache[blockPersist.Index + 1];
+                    if (header == null) break;
+                    if (!_blockCache.TryGetValue(header.Hash, out blockPersist)) break;
                 }
 
                 var blocksPersisted = 0;
@@ -276,12 +270,10 @@ namespace Neo.Ledger
                 var extraRelayingBlocks = timePerBlock.TotalMilliseconds < ProtocolSettings.Default.MillisecondsPerBlock
                     ? (ProtocolSettings.Default.MillisecondsPerBlock - (uint)timePerBlock.TotalMilliseconds) / 1000
                     : 0;
-                uint? nextIndex = null;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
                     _blockCacheUnverified.Remove(blockToPersist.Index);
                     Persist(blockToPersist);
-                    nextIndex = blockToPersist.Index + 1;
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
                     // Empirically calibrated for relaying the most recent 2 blocks persisted with 15s network
@@ -290,7 +282,8 @@ namespace Neo.Ledger
                     if (blockToPersist.Index + 99 >= headerHeight)
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
-                if (nextIndex is { } index && _blockCacheUnverified.Remove(index, out var unverifiedBlocks))
+                var nextIndex = blocksToPersistList[^1].Index + 1;
+                if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
                     // The block is replayed as the node that sent it, so that a failure of its witness
                     // alone is still reported against it.
