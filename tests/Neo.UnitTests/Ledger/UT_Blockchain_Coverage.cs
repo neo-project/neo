@@ -308,6 +308,7 @@ namespace Neo.UnitTests.Ledger
         public void Relay_WrongFormCopy_IsRejectedEvenBeforeItsParentIsPersisted()
         {
             var sender = CreateTestProbe();
+            var other = CreateTestProbe();
             var (system, key, settings, consensus) = CreateChain(sender);
             using (system)
             {
@@ -327,10 +328,12 @@ namespace Neo.UnitTests.Ledger
                 Assert.AreEqual(sender.TestActor, result.Source);
                 IsNotPersistedAt(system, 2);
 
-                // The block with the witness the chain requires takes its place.
+                // The copy with the witness the chain requires is kept as well, and is persisted with the
+                // block before it without being sent again.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(other, system, second).Result);
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
                 PersistedHeightIs(system, 2);
+                Assert.IsTrue(NativeContract.Ledger.GetBlock(system.StoreView, 2).Header.Witness.VerificationScript.IsEmpty);
             }
         }
 
@@ -362,39 +365,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Relay_BlockParkedBeforeItsParent_KeepsTheSenderOnReplay()
-        {
-            var sender = CreateTestProbe();
-            var other = CreateTestProbe();
-            var (system, key, settings, consensus) = CreateChain(sender);
-            using (system)
-            {
-                var genesis = system.GenesisBlock;
-                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
-                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
-                var bad = WithBadSignatures(second);
-
-                // The block arrives before its parent and is parked until the chain reaches its height.
-                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(sender, system, bad).Result);
-                // Another node sends the same block with a good witness before the headers: the hash of a
-                // block leaves its witness out, so a copy of each witness is kept.
-                Assert.AreEqual(VerifyResult.UnableToVerify, Relay(other, system, second).Result);
-
-                // The parent is persisted and the parked blocks are replayed: the failure of the witness
-                // of the copy that came first is still reported against the node that sent it, and the
-                // copy the chain requires is persisted without being sent again.
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
-                var result = sender.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
-                Assert.AreEqual(VerifyResult.Invalid, result.Result);
-                Assert.AreSame(bad, result.Inventory);
-                Assert.AreEqual(sender.TestActor, result.Source);
-                PersistedHeightIs(system, 2);
-                Assert.IsTrue(NativeContract.Ledger.GetBlock(system.StoreView, 2).Header.Witness.VerificationScript.IsEmpty);
-            }
-        }
-
-        [TestMethod]
-        public void Relay_BlockParkedWithManyWitnesses_KeepsABoundedNumberOfCopies()
+        public void Relay_BlockParkedBeforeItsParent_KeepsACopyOfEachWitnessWithItsSender()
         {
             var sender = CreateTestProbe();
             var other = CreateTestProbe();
@@ -426,38 +397,6 @@ namespace Neo.UnitTests.Ledger
                 Assert.AreEqual(sender.TestActor, result.Source);
                 PersistedHeightIs(system, 2);
                 third.ExpectNoMsg(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
-            }
-        }
-
-        [TestMethod]
-        public void Relay_BothWitnessCopiesBeforeTheParent_KeepTheUsableOne()
-        {
-            var sender = CreateTestProbe();
-            var other = CreateTestProbe();
-            var (system, key, settings, consensus) = CreateChain(sender);
-            using (system)
-            {
-                var genesis = system.GenesisBlock;
-                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
-                var second = BlockOf(CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false));
-                var carrying = CarryingTheScript(second, consensus.Script);
-
-                // The headers are verified ahead of the state.
-                sender.Send(system.Blockchain, new[] { first.Header, second.Header });
-                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
-
-                // Two nodes send the same block with different witnesses before the block before it is
-                // persisted, the copy with the wrong witness first: it is rejected right away, and the
-                // other copy is kept.
-                var rejected = Relay(sender, system, carrying);
-                Assert.AreEqual(VerifyResult.Invalid, rejected.Result);
-                Assert.AreEqual(sender.TestActor, rejected.Source);
-                Assert.AreEqual(VerifyResult.Succeed, Relay(other, system, second).Result);
-
-                // The block before them is persisted, and the block kept is persisted with it without being sent again.
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
-                PersistedHeightIs(system, 2);
-                Assert.IsTrue(NativeContract.Ledger.GetBlock(system.StoreView, 2).Header.Witness.VerificationScript.IsEmpty);
             }
         }
 
