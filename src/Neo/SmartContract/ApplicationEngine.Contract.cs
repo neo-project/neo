@@ -114,7 +114,6 @@ namespace Neo.SmartContract
 
         private void AddContractCallFee(ContractState? contract)
         {
-            // Hardfork coverage (#4815): MainNet F:105 T:pending; TestNet F:2486 T:21560802.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao)) return;
 
             // A missing contract lookup or a non-native contract may require a disk read.
@@ -159,11 +158,10 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
         internal protected UInt160 CreateStandardAccount(ECPoint pubKey)
         {
-            // Hardfork coverage (#4815): MainNet F:1277980 T:pending; TestNet F:294482 T:pending.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
-                // Hardfork coverage (#4815): MainNet F:1277980 T:2837271; TestNet F:pending T:294482.
+                // Hardfork coverage (#4815): MainNet F:1277980 T:2837271; TestNet F:NONE T:294482.
                 BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
                     ? CheckSigPrice
                     : 1 << 8;
@@ -185,7 +183,6 @@ namespace Neo.SmartContract
             if (!(1 <= m && m <= pubKeys.Length && pubKeys.Length <= 1024))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
 
-            // Hardfork coverage (#4815): MainNet F:1394579 T:pending; TestNet F:36170 T:pending.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS

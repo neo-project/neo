@@ -267,7 +267,6 @@ namespace Neo.SmartContract.Native
         {
             // Starting from Huyao return the number of codepoints in the string -- it doesn't depend
             // from the Unicode or the platform version.
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
             if (engine.IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 return str.EnumerateRunes().Count();

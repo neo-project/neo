@@ -85,7 +85,6 @@ namespace Neo.SmartContract
         // The multiplier scales the prices to 1e-11 GAS:
         // OpCodePriceTable is in datoshi, StaticCoefficients is already in 1e-11 GAS.
         private static (long[], long) GetOpCodePrices(ProtocolSettings settings, uint index) =>
-            // Hardfork coverage (#4815): MainNet F:15553804 T:pending; TestNet F:pending T:21698757.
             settings.IsHardforkEnabled(Hardfork.HF_Huyao, index)
                 ? (ApplicationEngine.StaticCoefficients, 1)
                 : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);

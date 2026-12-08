@@ -430,7 +430,6 @@ namespace Neo.Ledger
                 }
 
                 var clonedSnapshot = snapshot.CloneCache();
-                // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:21560000.
                 var persistTransactionVMState = _system.Settings.IsHardforkEnabled(Hardfork.HF_Huyao, block.Index);
                 // Apply transaction execution changes through clonedSnapshot so they can be
                 // discarded on FAULT. Persist the final VM state directly in snapshot.

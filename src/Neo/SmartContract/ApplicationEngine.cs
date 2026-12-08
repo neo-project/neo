@@ -293,7 +293,6 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:21560000.
             if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
                 _preExecuteInstruction = instruction =>
                 {
@@ -900,7 +899,6 @@ namespace Neo.SmartContract
 
             JumpTable jumpTable;
 
-            // Hardfork coverage (#4815): MainNet F:0 T:pending; TestNet F:0 T:21560000.
             if (settings.IsHardforkEnabled(Hardfork.HF_Huyao, index))
             {
                 jumpTable = DefaultJumpTable;

@@ -75,7 +75,7 @@ namespace Neo.SmartContract
 
         public StackItem ToStackItem(ApplicationEngine engine)
         {
-            // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:4103975 T:pending.
+            // Hardfork coverage (#4815): MainNet F:NONE T:NONE; TestNet F:4103975 T:NONE.
             // Note (#4815): Retain HF_Domovoi. The Testnet replay used the old
             // state reference, while a post-Domovoi call needs the deep copy.
             if (engine.IsHardforkEnabled(Hardfork.HF_Domovoi))

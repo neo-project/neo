@@ -67,7 +67,6 @@ namespace Neo.SmartContract
             var value = iterator.Value(out var bytes);
             var refs = ReferenceCounter.Count;
             Push(value);
-            // Hardfork coverage (#4815): MainNet F:470619 T:pending; TestNet F:284922 T:pending.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = IteratorValuePricePerRef * (ReferenceCounter.Count - refs) + IteratorValuePricePerByte * bytes;

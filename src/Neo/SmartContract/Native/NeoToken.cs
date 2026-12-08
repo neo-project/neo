@@ -106,7 +106,6 @@ namespace Neo.SmartContract.Native
             var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
             if (list.Count == 0) return;
 
-            // Hardfork coverage (#4815): MainNet F:4297 T:pending; TestNet F:2491 T:21560802.
             var huyao = engine.IsHardforkEnabled(Hardfork.HF_Huyao);
 
             foreach (var distribution in list)

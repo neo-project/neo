@@ -156,7 +156,6 @@ namespace Neo.SmartContract.Native
 
             var to = from;
             if (!additionalParams[0].IsNull)
-                // Hardfork coverage (#4815): MainNet F:pending T:pending; TestNet F:pending T:pending.
                 to = engine.IsHardforkEnabled(Hardfork.HF_Huyao)
                     ? new UInt160(additionalParams[0].GetSpan())
                     : additionalParams[0].GetSpan().ToArray().AsSerializable<UInt160>();

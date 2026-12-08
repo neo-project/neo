@@ -302,7 +302,6 @@ namespace Neo.SmartContract.Native
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
             ContractManifest parsedManifest = ContractManifest.Parse(manifest,
-                // Hardfork coverage (#4815): MainNet F:210 T:pending; TestNet F:35991 T:21685541.
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
             // Hardfork coverage (#4815): MainNet F:210 T:4125644; TestNet F:35991 T:2680087.
             Script script = new(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
@@ -360,7 +359,7 @@ namespace Neo.SmartContract.Native
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest, StackItem data)
         {
             // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
-            // Hardfork coverage (#4815): MainNet F:316855 T:1736518; TestNet F:pending T:257623.
+            // Hardfork coverage (#4815): MainNet F:316855 T:1736518; TestNet F:NONE T:257623.
             if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 var state = engine.CurrentContext!.GetState<ExecutionContextState>();
@@ -397,7 +396,6 @@ namespace Neo.SmartContract.Native
                     throw new ArgumentException($"Manifest length cannot be zero.");
 
                 var manifestNew = ContractManifest.Parse(manifest,
-                    // Hardfork coverage (#4815): MainNet F:316855 T:pending; TestNet F:257623 T:pending.
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
                 if (manifestNew.Name != contract.Manifest.Name)
                     throw new InvalidOperationException("The name of the contract can't be changed.");
