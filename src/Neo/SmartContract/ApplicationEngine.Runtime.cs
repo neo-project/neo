@@ -545,7 +545,7 @@ namespace Neo.SmartContract
             Array notifyArray = new();
             foreach (var notify in array)
             {
-                notifyArray.Add(notify.ToStackItem(this));
+                notifyArray.Add(notify.ToStackItem());
             }
             return notifyArray;
         }

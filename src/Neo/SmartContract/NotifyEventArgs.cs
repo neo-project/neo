@@ -11,7 +11,6 @@
 
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using Array = Neo.VM.Types.Array;
@@ -73,15 +72,15 @@ namespace Neo.SmartContract
             };
         }
 
+        // Note (#4815): Remove the HF_Domovoi switch after paired Testnet
+        // replays stopped exactly at block 4,144,000. The 105 transactions
+        // that used the old false path FAULTed in both variants and applied
+        // no state changes. Both complete stores had 10,387,215 identical
+        // entries (SHA-256 FD7383461038250BE00DD0B3EB4BF4CD81B908AF32996C3727129AB3083F38D5).
+        // This establishes equality for the observed chain through Domovoi.
+        /* Previous code:
         public StackItem ToStackItem(ApplicationEngine engine)
         {
-            // Note (#4815): Remove the HF_Domovoi switch after paired Testnet
-            // replays stopped exactly at block 4,144,000. The 105 transactions
-            // that used the old false path FAULTed in both variants and applied
-            // no state changes. Both complete stores had 10,387,215 identical
-            // entries (SHA-256 FD7383461038250BE00DD0B3EB4BF4CD81B908AF32996C3727129AB3083F38D5).
-            // This establishes equality for the observed chain through Domovoi.
-            /* Previous code:
             if (engine.IsHardforkEnabled(Hardfork.HF_Domovoi))
             {
                 return new Array()
@@ -98,13 +97,8 @@ namespace Neo.SmartContract
                     EventName,
                     State
                 };
-            */
-            return new Array()
-            {
-                ScriptHash.ToArray(),
-                EventName,
-                State.DeepCopy(true)
-            };
         }
+        */
+
     }
 }
