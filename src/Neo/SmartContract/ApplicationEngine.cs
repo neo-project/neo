@@ -775,9 +775,9 @@ namespace Neo.SmartContract
                     ? state.Contract // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                     : NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!);
                 */
-                // Note (#4815): Testnet replay through HF_Domovoi (block 4,144,000) produced
-                // identical persisted state and transaction effects when always using state.Contract.
-                // Mainnet verification is pending while this PR remains a draft.
+                // Note (#4815): Paired Mainnet and Testnet replays through HF_Domovoi
+                // (blocks 5,570,000 and 4,144,000) produced identical persisted state and
+                // transaction effects when always using state.Contract. See PR #4884.
                 var executingContract = state.Contract; // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                 if (executingContract?.CanCall(contract, method.Name) == false)
                     throw new InvalidOperationException($"Cannot Call Method {method.Name} Of Contract {contract.Hash} From Contract {CurrentScriptHash}");
