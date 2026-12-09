@@ -236,17 +236,6 @@ namespace Neo.SmartContract.Native
             return (uint)(BigInteger)engine.SnapshotCache[_execFeeFactor];
         }
 
-        // Note (#4815): Remove the overload taking settings, snapshot and index;
-        // only its unit test called it. The native ABI uses the overload above.
-        /* Previous code:
-        public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
-        {
-            if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
-                return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
-            return (long)(BigInteger)snapshot[_execFeeFactor];
-        }
-        */
-
         /// <summary>
         /// Gets the execution fee factor. This is a multiplier that can be adjusted by the committee to adjust the system fees for transactions.
         /// </summary>
