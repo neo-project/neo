@@ -723,7 +723,9 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 10));
             // Before Faun the WithDecimals overload still converts legacy storage.
             Assert.AreEqual(305001 * ApplicationEngine.FeeFactor, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 9));
-            Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
+            // Note (#4815): This unused overload always reads the modern representation;
+            // historical direct calls are outside the replay evidence.
+            Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
         }
 
         [TestMethod]

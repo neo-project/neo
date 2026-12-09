@@ -234,14 +234,16 @@ namespace Neo.SmartContract.Native
 
         public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Note (#4815): Keep the pre-Faun result for historical indices. Neither
-            // Mainnet nor Testnet replay called this public overload, but an external
-            // caller can still pass a pre-Faun index; the modern division would then
-            // change its result. No calls in the replay do not establish API safety.
+            // Note (#4815): This overload has no production callers. The ApplicationEngine
+            // constructor uses GetExecFeeFactor(ApplicationEngine), which retains its
+            // hardfork check and native-contract ABI. Neither chain replay called this
+            // overload. Historical direct calls with a pre-Faun index change result.
+            /* Previous code:
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
-
             return (long)(BigInteger)snapshot[_execFeeFactor];
+            */
+            return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
         }
 
         /// <summary>
