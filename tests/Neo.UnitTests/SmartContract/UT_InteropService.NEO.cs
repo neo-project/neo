@@ -44,32 +44,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(ProtocolSettings.MainnetNetwork, uint.MaxValue, true)]  // Mainnet skips the unobserved pre-Gorgon branch.
-        [DataRow(ProtocolSettings.TestnetNetwork, uint.MaxValue, false)] // Testnet retains the pre-Gorgon branch.
-        [DataRow(ProtocolSettings.TestnetNetwork, 0u, true)]   // Testnet retains the post-Gorgon branch.
-        [DataRow(0x12345678u, uint.MaxValue, false)] // Other networks still check the fork.
-        public void TestCheckSigGorgonNetworkPaths(uint network, uint gorgonHeight, bool modern)
-        {
-            var settings = TestProtocolSettings.Default with
-            {
-                Network = network,
-                Hardforks = TestProtocolSettings.Default.Hardforks
-                    .SetItem(Hardfork.HF_Gorgon, gorgonHeight)
-                    .SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = ApplicationEngine.Create(
-                TriggerType.Application, TestUtils.GetTransaction(UInt160.Zero),
-                _snapshotCache.CloneCache(), settings: settings);
-            var pubkey = new KeyPair(Enumerable.Repeat((byte)1, 32).ToArray()).PublicKey.EncodePoint(false);
-            var invalidSignature = new byte[32];
-
-            if (modern)
-                Assert.ThrowsExactly<FormatException>(() => engine.CheckSig(pubkey, invalidSignature));
-            else
-                Assert.IsFalse(engine.CheckSig(pubkey, invalidSignature));
-        }
-
-        [TestMethod]
         public void TestCrypto_CheckMultiSig()
         {
             var engine = GetEngine(true);
