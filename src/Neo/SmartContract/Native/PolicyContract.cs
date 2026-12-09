@@ -226,6 +226,10 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public uint GetExecFeeFactor(ApplicationEngine engine)
         {
+            // Note (#4815): The ApplicationEngine constructor calls this only before
+            // Faun, but this ContractMethod is also exposed through Policy's native
+            // ABI. A contract can call it after Faun, when the stored factor includes
+            // decimals and must be divided before returning it. Keep both paths.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 return (uint)((BigInteger)engine.SnapshotCache[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
