@@ -195,6 +195,67 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Verify_RejectedWhenTheScriptFoundIsNotTheOneOfTheNextConsensus()
+        {
+            var settings = TestProtocolSettings.Default;
+
+            // Scripts of this chain alone, so that no script another test resolved stands for its next consensus.
+            byte[] announced = [(byte)OpCode.PUSH3];
+            byte[] carried = [(byte)OpCode.PUSH4];
+
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = CreateHeader(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 1, announced.ToScriptHash(), s_script, version: 0);
+            AddBlock(snapshot, parent);
+
+            // The block before the scriptless one carries a script the next consensus does not stand for.
+            var first = CreateHeader(snapshot, parent.Hash, 2, announced.ToScriptHash(), carried);
+            AddBlock(snapshot, first);
+
+            // The consensus nodes are the ones of the block before it, so the witness leaves the script out,
+            // and the script the chain carries for it is not the one that next consensus stands for.
+            var second = CreateHeader(snapshot, first.Hash, 3, announced.ToScriptHash());
+            Assert.IsFalse(second.Verify(settings, snapshot));
+
+            // With the script that next consensus stands for, the same header is valid.
+            var other = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var otherParent = CreateHeader(other, NativeContract.Ledger.CurrentHash(other), 1, announced.ToScriptHash(), s_script, version: 0);
+            AddBlock(other, otherParent);
+            var otherFirst = CreateHeader(other, otherParent.Hash, 2, announced.ToScriptHash(), announced);
+            AddBlock(other, otherFirst);
+            var otherSecond = CreateHeader(other, otherFirst.Hash, 3, announced.ToScriptHash());
+            Assert.IsTrue(otherSecond.Verify(settings, other));
+        }
+
+        [TestMethod]
+        public void Verify_RejectedWhenNoHeaderBeforeCarriesTheScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+
+            // Scripts of this chain alone, so that no script another test resolved stands for its next consensus.
+            byte[] announced = [(byte)OpCode.PUSH5];
+
+            // The chain starts with a header no node would have accepted, so that no header of it carries
+            // a script: there is nothing to verify a scriptless witness with.
+            var root = CreateHeader(snapshot, UInt256.Zero, 0, announced.ToScriptHash(), version: 0);
+            AddBlock(snapshot, root);
+            var first = CreateHeader(snapshot, root.Hash, 1, announced.ToScriptHash());
+            AddBlock(snapshot, first);
+
+            var second = CreateHeader(snapshot, first.Hash, 2, announced.ToScriptHash());
+            Assert.IsFalse(second.Verify(settings, snapshot));
+
+            // With the script of its next consensus at the start of the chain, the same header is valid.
+            var other = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var otherRoot = CreateHeader(other, UInt256.Zero, 0, announced.ToScriptHash(), announced, version: 0);
+            AddBlock(other, otherRoot);
+            var otherFirst = CreateHeader(other, otherRoot.Hash, 1, announced.ToScriptHash());
+            AddBlock(other, otherFirst);
+            var otherSecond = CreateHeader(other, otherFirst.Hash, 2, announced.ToScriptHash());
+            Assert.IsTrue(otherSecond.Verify(settings, other));
+        }
+
+        [TestMethod]
         public void Verify_Version0AfterVersion1_IsRejected()
         {
             var settings = TestProtocolSettings.Default;
