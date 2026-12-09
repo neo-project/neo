@@ -205,24 +205,19 @@ namespace Neo.SmartContract
                 case JNumber num:
                     {
                         if ((num.Value % 1) != 0) throw new FormatException("Decimal value is not allowed");
-                        /* Previous HF_Basilisk code:
+                        // Note (#4815): Paired Mainnet replay through Basilisk (4,120,000)
+                        // found identical state (11,578,495 entries) and no differing
+                        // applied transaction results. Testnet diverged before Basilisk:
+                        // block 2,342,940, tx 0x4c9e33b29bb75ae2a77e180f82879195fe541afa04aabe0e4a1a1ec858629938
+                        // HALTed in both variants but produced different applied deltas
+                        // (baseline C1F832CEE858520137A3E27A68E703FAF4F777E87A965EE569C49849EFBAC8CD;
+                        // modern 07F97FDE0F5DB2762DA155CD0AB7217C4ABCE95697CE9E0151D2675D563293DC).
+                        // Keep this check to preserve Testnet's existing history.
                         if (engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
                         {
                             return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                         }
                         return (BigInteger)num.Value;
-                        */
-                        // Note (#4815): Mainnet baseline and modern replays matched at
-                        // Basilisk (4,120,000): 11,578,495 identical persisted entries
-                        // and no differing applied transaction results. Testnet differs
-                        // from block 2,342,940, tx 0x4c9e33b29bb75ae2a77e180f82879195fe541afa04aabe0e4a1a1ec858629938
-                        // (both HALT, different applied deltas). Keep the old path on
-                        // Testnet and private networks until their Basilisk activation.
-                        if (engine.ProtocolSettings.Network != ProtocolSettings.MainnetNetwork &&
-                            !engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
-                            return (BigInteger)num.Value;
-
-                        return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                     }
                 case JBoolean boolean:
                     {
