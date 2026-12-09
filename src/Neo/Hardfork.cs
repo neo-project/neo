@@ -19,7 +19,7 @@ namespace Neo
         HF_Basilisk,
         HF_Cockatrice,
         /// <summary>
-        /// Historical activation point. Once #4883 and the #4815 contract-call cleanup
+        /// Historical activation point. Once #4883 and #4884
         /// are applied, no remaining IsHardforkEnabled check selects a Domovoi-specific
         /// runtime path. Retained for activation order and configuration compatibility.
         /// </summary>
