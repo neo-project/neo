@@ -263,6 +263,32 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(ProtocolSettings.MainnetNetwork, false)]
+        [DataRow(ProtocolSettings.MainnetNetwork, true)]
+        [DataRow(0u, false)]
+        [DataRow(0u, true)]
+        [DataRow(123u, false)]
+        [DataRow(123u, true)]
+        public void Deserialize_LargeInteger_UsesModernPathOnMainnet(uint network, bool basiliskActive)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Network = network,
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Basilisk, basiliskActive ? 0u : uint.MaxValue)
+                    .SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(), settings: settings);
+            var result = (Array)JsonSerializer.Deserialize(engine, JObject.Parse("[9.05E+28]"), ExecutionEngineLimits.Default);
+            var modern = BigInteger.Parse("90500000000000000000000000000");
+            var legacy = (BigInteger)9.05E+28;
+
+            Assert.AreNotEqual(modern, legacy);
+            Assert.AreEqual(network == ProtocolSettings.MainnetNetwork || basiliskActive ? modern : legacy,
+                result[0].GetInteger());
+        }
+
+        [TestMethod]
         public void Deserialize_Array_OfArray()
         {
             var snapshot = _snapshotCache.CloneCache();

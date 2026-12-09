@@ -17,7 +17,7 @@ namespace Neo.UnitTests
     {
         public static readonly ProtocolSettings Default = ProtocolSettings.Default with
         {
-            Network = 0x334F454Eu,
+            Network = ProtocolSettings.MainnetNetwork,
             StandbyCommittee =
             [
                 //Validators
@@ -57,7 +57,7 @@ namespace Neo.UnitTests
 
         public static readonly ProtocolSettings SoleNode = ProtocolSettings.Default with
         {
-            Network = 0x334F454Eu,
+            Network = ProtocolSettings.MainnetNetwork,
             StandbyCommittee =
             [
                 //Validators

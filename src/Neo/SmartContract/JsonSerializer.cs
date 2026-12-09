@@ -212,9 +212,16 @@ namespace Neo.SmartContract
                         }
                         return (BigInteger)num.Value;
                         */
-                        // Note (#4815): Paired Mainnet and Testnet replays through
-                        // HF_Basilisk will determine whether the older conversion
-                        // changed any transaction result or persisted state.
+                        // Note (#4815): Mainnet baseline and modern replays matched at
+                        // Basilisk (4,120,000): 11,578,495 identical persisted entries
+                        // and no differing applied transaction results. Testnet differs
+                        // from block 2,342,940, tx 0x4c9e33b29bb75ae2a77e180f82879195fe541afa04aabe0e4a1a1ec858629938
+                        // (both HALT, different applied deltas). Keep the old path on
+                        // Testnet and private networks until their Basilisk activation.
+                        if (engine.ProtocolSettings.Network != ProtocolSettings.MainnetNetwork &&
+                            !engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
+                            return (BigInteger)num.Value;
+
                         return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                     }
                 case JBoolean boolean:
