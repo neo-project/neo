@@ -36,10 +36,8 @@ namespace Neo.UnitTests
         [TestMethod]
         public void Default_Network_should_be_mainnet_Network_value()
         {
-            Assert.AreEqual(ProtocolSettings.MainnetNetwork, TestProtocolSettings.Default.Network);
-            Assert.IsTrue(TestProtocolSettings.Default.IsMainnet);
-            Assert.IsFalse((TestProtocolSettings.Default with { Network = 894710606u }).IsMainnet);
-            Assert.IsFalse((TestProtocolSettings.Default with { Network = 0u }).IsMainnet);
+            var mainNetNetwork = 0x334F454Eu;
+            Assert.AreEqual(mainNetNetwork, TestProtocolSettings.Default.Network);
         }
 
         [TestMethod]

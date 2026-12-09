@@ -410,14 +410,14 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Echidna, /* */ RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private bool RegisterCandidate(ApplicationEngine engine, ECPoint pubkey)
         {
-            // Note (#4815, #4895): Mainnet's 38 calls and persisted state matched
-            // without this early check. On Testnet, blocks 3164129, 3164133, and
-            // 3164169 change from HALT to FAULT with higher gas if it is removed.
+            // Note (#4815, #4895): Removing this pre-Echidna check matched Mainnet's
+            // 38 calls and persisted state, but changed three historical Testnet
+            // transactions from HALT to FAULT (with higher gas):
             // Transactions: 0x76cfe795ccbb103522f947e5ec119d5e320e95f6bdab14534ae583a291e4c33e,
             // 0x824abeeff349032d9b72af69c9bf585aab43704952db8bea601227a6cd504193,
             // 0x9ba02e5aec7f7d316e92f39d3d6008754e8577442418d6c85ba51a74a93eae16.
-            // Preserve the historical path on Testnet and private networks.
-            if (engine.IsNotMainnetAndHardforkDisabled(Hardfork.HF_Echidna) &&
+            // Keep the fork check for all networks while existing Testnet history is supported.
+            if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
                 !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
                 return false;
             // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
