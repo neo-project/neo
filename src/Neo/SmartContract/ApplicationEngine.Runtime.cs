@@ -449,11 +449,15 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
+            /* Previous HF_Basilisk code:
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
             {
                 RuntimeNotifyV1(eventName, state);
                 return;
             }
+            */
+            // Note (#4815): Paired Mainnet and Testnet replays through HF_Basilisk
+            // will determine whether legacy notifications changed persisted state.
             if (eventName.Length > MaxEventName)
                 throw new ArgumentException($"Event name size {eventName.Length} exceeds maximum allowed size of {MaxEventName} bytes", nameof(eventName));
 
