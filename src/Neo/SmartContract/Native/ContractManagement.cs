@@ -264,7 +264,6 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        /* Previous RequiredCallFlags: CallFlags.States | CallFlags.AllowNotify */
         [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest)
         {
@@ -279,20 +278,9 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        /* Previous RequiredCallFlags: CallFlags.States | CallFlags.AllowNotify */
         [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest, StackItem data)
         {
-            // Note (#4815): Require All before native method invocation for both
-            // overloads. Paired Mainnet/Testnet state and transaction replay pending.
-            /* Previous HF_Aspidochelone check:
-            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
-            {
-                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
-                if (!state.CallFlags.HasFlag(CallFlags.All))
-                    throw new InvalidOperationException($"Cannot call Deploy with the flag {state.CallFlags}.");
-            }
-            */
             if (engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException();
             if (nefFile.Length == 0)
@@ -344,7 +332,6 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The updated contract.</returns>
-        /* Previous RequiredCallFlags: CallFlags.States | CallFlags.AllowNotify */
         [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest)
         {
@@ -359,20 +346,9 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The updated contract.</returns>
-        /* Previous RequiredCallFlags: CallFlags.States | CallFlags.AllowNotify */
         [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest, StackItem data)
         {
-            // Note (#4815): Require All before native method invocation for both
-            // overloads. Paired Mainnet/Testnet state and transaction replay pending.
-            /* Previous HF_Aspidochelone check:
-            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
-            {
-                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
-                if (!state.CallFlags.HasFlag(CallFlags.All))
-                    throw new InvalidOperationException($"Cannot call Update with the flag {state.CallFlags}.");
-            }
-            */
             if (nefFile is null && manifest is null)
                 throw new ArgumentException("NEF file and manifest cannot both be null.");
 
