@@ -44,9 +44,9 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(0x334F454Eu, uint.MaxValue, true)]  // Mainnet skips the unobserved pre-Gorgon branch.
-        [DataRow(0x3554334Eu, uint.MaxValue, false)] // Testnet retains the pre-Gorgon branch.
-        [DataRow(0x3554334Eu, 0u, true)]   // Testnet retains the post-Gorgon branch.
+        [DataRow(ProtocolSettings.MainnetNetwork, uint.MaxValue, true)]  // Mainnet skips the unobserved pre-Gorgon branch.
+        [DataRow(ProtocolSettings.TestnetNetwork, uint.MaxValue, false)] // Testnet retains the pre-Gorgon branch.
+        [DataRow(ProtocolSettings.TestnetNetwork, 0u, true)]   // Testnet retains the post-Gorgon branch.
         [DataRow(0x12345678u, uint.MaxValue, false)] // Other networks still check the fork.
         public void TestCheckSigGorgonNetworkPaths(uint network, uint gorgonHeight, bool modern)
         {

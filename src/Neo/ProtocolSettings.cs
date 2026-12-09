@@ -28,6 +28,16 @@ namespace Neo
         private static readonly IList<Hardfork> AllHardforks = Enum.GetValues(typeof(Hardfork)).Cast<Hardfork>().ToArray();
 
         /// <summary>
+        /// The magic number of NEO MainNet.
+        /// </summary>
+        public const uint MainnetNetwork = 0x334F454Eu;
+
+        /// <summary>
+        /// The magic number of NEO TestNet.
+        /// </summary>
+        public const uint TestnetNetwork = 0x3554334Eu;
+
+        /// <summary>
         /// The last hardfork that is activated exclusively via <see cref="Hardforks"/> configuration.
         /// Later hardforks are activated on-chain via Policy's `activateHardfork` call.
         /// </summary>
@@ -37,6 +47,21 @@ namespace Neo
         /// The magic number of the NEO network.
         /// </summary>
         public uint Network { get; init; }
+
+        /// <summary>
+        /// Indicates whether these settings are for NEO MainNet.
+        /// </summary>
+        public bool IsMainnet => Network == MainnetNetwork;
+
+        /// <summary>
+        /// Indicates whether these settings are for NEO TestNet.
+        /// </summary>
+        public bool IsTestnet => Network == TestnetNetwork;
+
+        /// <summary>
+        /// Indicates whether these settings are for a private network.
+        /// </summary>
+        public bool IsPrivateNet => !IsMainnet && !IsTestnet;
 
         /// <summary>
         /// The address version of the NEO system.

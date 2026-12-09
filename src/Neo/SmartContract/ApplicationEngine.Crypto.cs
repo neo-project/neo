@@ -35,12 +35,6 @@ namespace Neo.SmartContract
         /// </summary>
         public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None);
 
-        private bool IsMainnetOrGorgonEnabled()
-        {
-            const uint mainnetNetwork = 0x334F454Eu;
-            return ProtocolSettings?.Network == mainnetNetwork || IsHardforkEnabled(Hardfork.HF_Gorgon);
-        }
-
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckMultisig.
         /// Checks the signatures for the current script container.
@@ -66,7 +60,7 @@ namespace Neo.SmartContract
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             */
-            if (IsMainnetOrGorgonEnabled())
+            if (IsMainnetOr(Hardfork.HF_Gorgon))
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
         }
