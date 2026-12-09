@@ -302,7 +302,12 @@ namespace Neo.SmartContract.Native
             NefFile nef = nefFile.AsSerializable<NefFile>();
             ContractManifest parsedManifest = ContractManifest.Parse(manifest,
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
+            /* Previous HF_Basilisk code:
             Script script = new(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+            */
+            // Note (#4815): Paired Mainnet and Testnet replays through HF_Basilisk are in progress.
+            // This draft selects the post-Basilisk script validation for deployments.
+            Script script = new(nef.Script, true);
             Helper.Check(script, parsedManifest.Abi);
             nef.Script = script;
             UInt160 hash = Helper.GetContractHash(tx.Sender, nef.CheckSum, parsedManifest.Name);
@@ -400,7 +405,12 @@ namespace Neo.SmartContract.Native
                     throw new InvalidOperationException($"Invalid Manifest: {contract.Hash}");
                 contract.Manifest = manifestNew;
             }
+            /* Previous HF_Basilisk code:
             Script script = new(contract.Nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+            */
+            // Note (#4815): Paired Mainnet and Testnet replays through HF_Basilisk are in progress.
+            // This draft selects the post-Basilisk script validation for updates.
+            Script script = new(contract.Nef.Script, true);
             Helper.Check(script, contract.Manifest.Abi);
             contract.Nef.Script = script;
             // Increase update counter
