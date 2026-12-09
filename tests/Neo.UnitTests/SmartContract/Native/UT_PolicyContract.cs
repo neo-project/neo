@@ -1485,22 +1485,16 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void TestSetWhiteListFeeContractWhenNotCommittee()
         {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var tx = new Transaction
-            {
-                Version = 0,
-                Nonce = 1,
-                Signers = [new() { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
-                Attributes = [],
-                Witnesses = [new Witness { }],
-                Script = new byte[1],
-                NetworkFee = 0,
-                SystemFee = 0,
-                ValidUntilBlock = 0
-            };
+            var snapshot = _snapshotCache.CloneCache();
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
+                    "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshotCache, settings: TestProtocolSettings.Default);
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "transfer", 4, 10));
+            Assert.Contains("Invalid committee signature", error.Message);
         }
 
         [TestMethod]

@@ -455,8 +455,6 @@ namespace Neo.SmartContract.Native
         {
             ArgumentOutOfRangeException.ThrowIfNegative(fixedFee, nameof(fixedFee));
 
-            if (!CheckCommittee(engine)) throw new InvalidOperationException("Invalid committee signature");
-
             // Validate methods
             var contract = ContractManagement.GetContract(engine.SnapshotCache, contractHash)
                     ?? throw new InvalidOperationException("Is not a valid contract");
