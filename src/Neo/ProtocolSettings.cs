@@ -34,9 +34,19 @@ namespace Neo
         public const Hardfork LastConfigManagedHardfork = Hardfork.HF_Huyao;
 
         /// <summary>
+        /// The magic number of N3 Mainnet.
+        /// </summary>
+        public const uint MainnetNetwork = 0x334F454E;
+
+        /// <summary>
         /// The magic number of the NEO network.
         /// </summary>
         public uint Network { get; init; }
+
+        /// <summary>
+        /// Whether these settings identify N3 Mainnet.
+        /// </summary>
+        public bool IsMainnet => Network == MainnetNetwork;
 
         /// <summary>
         /// The address version of the NEO system.

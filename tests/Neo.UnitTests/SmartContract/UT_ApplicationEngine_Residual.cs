@@ -131,6 +131,35 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void IsNotMainnetAndHardforkDisabled_PreservesNonMainnetHistory()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Echidna, 10u)
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            using var mainnet = TestEngineRunner.Create(snapshot, settings: settings);
+            Assert.IsFalse(mainnet.IsNotMainnetAndHardforkDisabled(Hardfork.HF_Echidna));
+
+            using var testnet = TestEngineRunner.Create(snapshot, settings: settings with { Network = 894710606u });
+            Assert.IsTrue(testnet.IsNotMainnetAndHardforkDisabled(Hardfork.HF_Echidna));
+
+            using var privateNet = TestEngineRunner.Create(snapshot, settings: settings with { Network = 0u });
+            Assert.IsTrue(privateNet.IsNotMainnetAndHardforkDisabled(Hardfork.HF_Echidna));
+
+            var activated = settings with
+            {
+                Network = 894710606u,
+                Hardforks = settings.Hardforks.SetItem(Hardfork.HF_Echidna, 0u)
+            };
+            using var postForkSystem = new TestBlockchain.TestNeoSystem(activated);
+            using var postForkSnapshot = postForkSystem.GetSnapshotCache();
+            using var postFork = TestEngineRunner.Create(postForkSnapshot, settings: activated);
+            Assert.IsFalse(postFork.IsNotMainnetAndHardforkDisabled(Hardfork.HF_Echidna));
+        }
+
+        [TestMethod]
         public void ComposeJumpTables_AreNonNull()
         {
             Assert.IsNotNull(ApplicationEngine.ComposeNotEchidnaJumpTable());

@@ -1329,6 +1329,9 @@ namespace Neo.SmartContract
             return PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
         }
 
+        internal bool IsNotMainnetAndHardforkDisabled(Hardfork hardfork) =>
+            !ProtocolSettings.IsMainnet && !IsHardforkEnabled(hardfork);
+
         /// <summary>
         /// Retrieves index of the persisting block. It's based on the <see cref="PersistingBlock"/> (if set),
         /// otherwise on the increment of native Ledger's current index (if <see cref="SnapshotCache"/> is set),
