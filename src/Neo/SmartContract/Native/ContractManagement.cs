@@ -405,12 +405,15 @@ namespace Neo.SmartContract.Native
                     throw new InvalidOperationException($"Invalid Manifest: {contract.Hash}");
                 contract.Manifest = manifestNew;
             }
-            /* Previous HF_Basilisk code:
+            // Note (#4815): Testnet requires HF_Basilisk for Update; Mainnet replay pending.
+            // In Testnet block 1,670,095,
+            // tx 0xc42252ccc37f37f80c8e38c6411b7ea0d1ff66ce8045265b1d61f495d906eba6
+            // HALTs with the original check (applied SHA-256
+            // 92633A569BCE3C7B21893FA06BC5F6D5D9D0BFF766004004A734123322BD9173),
+            // but forcing true FAULTs and discards the changes (applied SHA-256
+            // E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855).
+            // Additional affected transactions are recorded in PR #4885.
             Script script = new(contract.Nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
-            */
-            // Note (#4815): Paired Mainnet and Testnet replays through HF_Basilisk are in progress.
-            // This draft selects the post-Basilisk script validation for updates.
-            Script script = new(contract.Nef.Script, true);
             Helper.Check(script, contract.Manifest.Abi);
             contract.Nef.Script = script;
             // Increase update counter
