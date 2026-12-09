@@ -205,11 +205,17 @@ namespace Neo.SmartContract
                 case JNumber num:
                     {
                         if ((num.Value % 1) != 0) throw new FormatException("Decimal value is not allowed");
+                        /* Previous HF_Basilisk code:
                         if (engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
                         {
                             return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                         }
                         return (BigInteger)num.Value;
+                        */
+                        // Note (#4815): Paired Mainnet and Testnet replays through
+                        // HF_Basilisk will determine whether the older conversion
+                        // changed any transaction result or persisted state.
+                        return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                     }
                 case JBoolean boolean:
                     {
