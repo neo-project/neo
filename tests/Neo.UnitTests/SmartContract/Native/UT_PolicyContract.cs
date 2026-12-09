@@ -1504,6 +1504,21 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestSetWhiteListFeeContractChecksCommitteeBeforeArgumentConversion()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
+                    "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[1] },
+                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
+
+            Assert.Contains("Invalid committee signature", error.Message);
+        }
+
+        [TestMethod]
         public void TestSetWhiteListFeeContractSetContract()
         {
             var snapshotCache = _snapshotCache.CloneCache();
