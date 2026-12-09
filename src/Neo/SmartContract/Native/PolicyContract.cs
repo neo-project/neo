@@ -289,6 +289,17 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the stored block interval, or the configured interval before Policy initializes it.
+        /// </summary>
+        internal uint GetMillisecondsPerBlockOrDefault(IReadOnlyStore? snapshot, ProtocolSettings settings)
+        {
+            if (snapshot is null || !snapshot.TryGet(_millisecondsPerBlock, out var item))
+                return settings.MillisecondsPerBlock;
+
+            return (uint)(BigInteger)item;
+        }
+
+        /// <summary>
         /// Gets the upper increment size of blockchain height (in blocks) exceeding
         /// that a transaction should fail validation.
         /// </summary>

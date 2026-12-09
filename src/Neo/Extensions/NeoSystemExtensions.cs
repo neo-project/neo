@@ -39,6 +39,10 @@ namespace Neo
         /// <returns>The block generation time as a TimeSpan.</returns>
         public static TimeSpan GetTimePerBlock(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
+            // Note (#4815): Policy creates this key at HF_Echidna using the configured
+            // interval. Its absence means the fork has not initialized Policy yet (or
+            // genesis has not been persisted); its presence supplies the current value.
+            /* Previous HF_Echidna check:
             try
             {
                 // Get the persisted block height from the blockchain.
@@ -58,6 +62,8 @@ namespace Neo
                 // if genesis block is not yet persisted.
                 return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
             }
+            */
+            return TimeSpan.FromMilliseconds(NativeContract.Policy.GetMillisecondsPerBlockOrDefault(snapshot, settings));
         }
 
         /// <summary>
