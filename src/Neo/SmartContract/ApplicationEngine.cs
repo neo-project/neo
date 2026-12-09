@@ -770,9 +770,15 @@ namespace Neo.SmartContract
             }
             else
             {
+                /* Previous HF_Domovoi code:
                 var executingContract = IsHardforkEnabled(Hardfork.HF_Domovoi)
                     ? state.Contract // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                     : NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!);
+                */
+                // Note (#4815): Testnet replay through HF_Domovoi (block 4,144,000) produced
+                // identical persisted state and transaction effects when always using state.Contract.
+                // Mainnet verification is pending while this PR remains a draft.
+                var executingContract = state.Contract; // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                 if (executingContract?.CanCall(contract, method.Name) == false)
                     throw new InvalidOperationException($"Cannot Call Method {method.Name} Of Contract {contract.Hash} From Contract {CurrentScriptHash}");
             }
