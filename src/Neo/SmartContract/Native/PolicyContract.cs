@@ -234,17 +234,14 @@ namespace Neo.SmartContract.Native
 
         public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
-            // Note (#4815): Remove the HF_Faun split in this overload. Previously the
-            // false path returned the raw stored factor and the true path divided by
-            // FeeFactor. Neither full Mainnet nor Testnet replay called this overload,
-            // so this change cannot alter their observed states. Historical direct
-            // calls with a pre-Faun index are outside that replay evidence.
-            /* Previous code:
+            // Note (#4815): Keep the pre-Faun result for historical indices. Neither
+            // Mainnet nor Testnet replay called this public overload, but an external
+            // caller can still pass a pre-Faun index; the modern division would then
+            // change its result. No calls in the replay do not establish API safety.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
+
             return (long)(BigInteger)snapshot[_execFeeFactor];
-            */
-            return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
         }
 
         /// <summary>
@@ -267,6 +264,11 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
+            // Note (#4815): Reviewed, keep both HF_Faun paths. Current wallet fee
+            // creation uses the modern path, but Transaction.VerifyStateIndependent
+            // also calls this method at the height being verified. Historical
+            // pre-Faun transactions need the legacy multiplication by FeeFactor.
+            // T-only replay coverage does not prove that path is removable.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 
