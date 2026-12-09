@@ -98,18 +98,21 @@ namespace Neo.Network.P2P
             {
                 foreach (var (actor, session) in sessions)
                 {
+                    if (actor.Equals(source))
+                    {
+                        // Disconnected whether the block is recorded for the session or not: the result of the
+                        // verification can get here before the block itself does.
+                        session.ReceivedBlockHashes.Remove(invalidBlock.Index);
+                        actor.Tell(new Connection.Close { Abort = true });
+                        continue;
+                    }
                     if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash) && blockHash == invalidBlock.Hash)
                     {
                         session.ReceivedBlockHashes.Remove(invalidBlock.Index);
-                        if (actor.Equals(source))
-                            actor.Tell(new Connection.Close { Abort = true });
-                        else
-                        {
-                            // The copy kept for the hash is the one that failed, so this node is asked for
-                            // the block again: it is told to accept one more copy of the same hash.
-                            actor.Tell(new RemoteNode.ExpectRepeat(invalidBlock.Hash));
-                            RequestTasks(actor, session);
-                        }
+                        // The copy kept for the hash is the one that failed, so this node is asked for
+                        // the block again: it is told to accept one more copy of the same hash.
+                        actor.Tell(new RemoteNode.ExpectRepeat(invalidBlock.Hash));
+                        RequestTasks(actor, session);
                     }
                 }
                 return;

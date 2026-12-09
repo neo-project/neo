@@ -241,9 +241,8 @@ namespace Neo.Network.P2P.Payloads
         internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
             Header? prev = headerCache[Index - 1];
-            if (prev is null || prev.Hash != PrevHash)
-                prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
-            if (prev is null) return false;
+            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null || prev.Hash != PrevHash) return false;
             return VerifyWitness(settings, snapshot, prev, headerCache);
         }
 
@@ -340,6 +339,11 @@ namespace Neo.Network.P2P.Payloads
         /// only when the consensus nodes are the ones of the block before it, so the script is the one
         /// the next consensus of the given header stands for, or the chain is not consistent.
         /// </summary>
+        /// <remarks>
+        /// The headers the cache holds are not persisted yet, so they are looked through first. The last persisted
+        /// header that carries the script is recorded in the state, so the persisted ones are not walked through;
+        /// they are only when the state records none, as a state built without the record.
+        /// </remarks>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="headerCache">The cache holding the headers before the given one, when they are not persisted.</param>
         /// <param name="header">The header of the block before the one to verify.</param>
@@ -354,22 +358,59 @@ namespace Neo.Network.P2P.Payloads
             while (current is not null)
             {
                 if (!current.Witness.VerificationScript.IsEmpty)
-                {
-                    byte[] script = current.Witness.VerificationScript.ToArray();
-                    if (script.ToScriptHash() != header.NextConsensus) return null;
-                    lock (s_scriptLock)
-                    {
-                        s_script = (header.NextConsensus, script);
-                    }
-                    return script;
-                }
+                    return ScriptFor(current, header.NextConsensus);
                 if (current.PrevHash == UInt256.Zero) return null;
                 Header? parent = headerCache?[current.Index - 1];
-                current = parent is not null && parent.Hash == current.PrevHash
-                    ? parent
-                    : NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header;
+                if (parent is not null && parent.Hash == current.PrevHash)
+                {
+                    current = parent;
+                    continue;
+                }
+
+                // The headers before this one are persisted.
+                Header? recorded = NativeContract.Ledger.GetLastHeaderWithScript(snapshot);
+                return recorded is not null
+                    ? ScriptFor(recorded, header.NextConsensus)
+                    : FindPersistedVerificationScript(snapshot, current.PrevHash, header.NextConsensus);
             }
             return null;
+        }
+
+        /// <summary>
+        /// Walks back through the persisted headers, from the given one, for the verification script
+        /// the script hash stands for.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The hash of the first header to look at.</param>
+        /// <param name="scriptHash">The script hash the verification script stands for.</param>
+        /// <returns>The verification script, or <see langword="null"/> when no header carries one for it.</returns>
+        private static byte[]? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
+        {
+            for (Header? current = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash)?.Header; current is not null; current = NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header)
+            {
+                if (!current.Witness.VerificationScript.IsEmpty)
+                    return ScriptFor(current, scriptHash);
+                if (current.PrevHash == UInt256.Zero) return null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Gets the verification script the header carries when it stands for the script hash, and
+        /// remembers it for the headers that follow.
+        /// </summary>
+        /// <param name="header">The header carrying the verification script.</param>
+        /// <param name="scriptHash">The script hash the verification script has to stand for.</param>
+        /// <returns>The verification script, or <see langword="null"/> when the script stands for another hash.</returns>
+        private static byte[]? ScriptFor(Header header, UInt160 scriptHash)
+        {
+            byte[] script = header.Witness.VerificationScript.ToArray();
+            if (script.ToScriptHash() != scriptHash) return null;
+            lock (s_scriptLock)
+            {
+                s_script = (scriptHash, script);
+            }
+            return script;
         }
 
         public Header Clone()

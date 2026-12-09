@@ -55,6 +55,15 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         /// <summary>
+        /// Records <paramref name="header"/> as the last header that carries the script, the way the
+        /// ledger does when it persists a block.
+        /// </summary>
+        private static void RecordHeaderWithScript(DataCache snapshot, Header header)
+        {
+            snapshot.Add(new KeyBuilder(NativeContract.Ledger.Id, 13).ToArray(), new StorageItem(header.Hash.ToArray()));
+        }
+
+        /// <summary>
         /// Adds a block of version 0 at the height after genesis, which records <see cref="s_scriptHash"/>
         /// as its next consensus, and returns its header.
         /// </summary>
@@ -192,6 +201,59 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var fifth = CreateHeader(snapshot, fourth.Hash, 6, s_scriptHash);
             Assert.IsTrue(fifth.Verify(settings, snapshot));
             Assert.AreEqual(s_scriptHash, ((IVerifiable)fifth).GetScriptHashesForVerifying(snapshot)[0]);
+        }
+
+        [TestMethod]
+        public void Verify_ScriptIsReadFromTheHeaderTheStateRecords()
+        {
+            var settings = TestProtocolSettings.Default;
+
+            // Scripts of this chain alone, so that no script another test resolved stands for its next consensus.
+            byte[] script = [(byte)OpCode.PUSH1, (byte)OpCode.NOP];
+            var scriptHash = script.ToScriptHash();
+
+            // The header that carries the script is persisted, and the headers between it and the one before
+            // the header to verify are not at hand: the state records where the script is.
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var carrier = CreateHeader(snapshot, UInt256.Zero, 1, scriptHash, script);
+            AddBlock(snapshot, carrier);
+            var parent = CreateHeader(snapshot, UInt256.Parse("0x0101010101010101010101010101010101010101010101010101010101010101"), 3, scriptHash);
+            AddBlock(snapshot, parent);
+            var header = CreateHeader(snapshot, parent.Hash, 4, scriptHash);
+
+            // Without the record, the script is looked for from the header before, which is not there.
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(parent));
+            Assert.IsNull(NativeContract.Ledger.GetLastHeaderWithScript(snapshot));
+            Assert.IsFalse(header.Verify(settings, snapshot));
+            Assert.IsFalse(header.Verify(settings, snapshot, cache));
+
+            RecordHeaderWithScript(snapshot, carrier);
+            Assert.AreEqual(carrier.Hash, NativeContract.Ledger.GetLastHeaderWithScript(snapshot)?.Hash);
+            Assert.IsTrue(header.Verify(settings, snapshot));
+            Assert.IsTrue(header.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
+        public void VerifyWitness_AnotherHeaderAtTheHeightBefore_IsRejected()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var parent = AddVersion0Block(snapshot);
+            var first = AddFirstVersion1Block(snapshot, parent);
+            var header = CreateHeader(snapshot, first.Hash, 3, s_scriptHash);
+
+            // The state holds the header of the block before it, but the cache holds another one at its height:
+            // the witness is not verified.
+            var other = CreateHeader(snapshot, parent.Hash, 2, s_otherScriptHash);
+            using var otherCache = new HeaderCache();
+            Assert.IsTrue(otherCache.Add(other));
+            Assert.IsFalse(header.VerifyWitness(settings, snapshot, otherCache));
+
+            // The cache holds the header of the block before it: the witness is verified.
+            using var cache = new HeaderCache();
+            Assert.IsTrue(cache.Add(first));
+            Assert.IsTrue(header.VerifyWitness(settings, snapshot, cache));
         }
 
         [TestMethod]

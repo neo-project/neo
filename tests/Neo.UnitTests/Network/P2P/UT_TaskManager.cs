@@ -632,6 +632,33 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void InvalidWitness_AbortsThePeerThatSentItBeforeTheBlockIsRecorded()
+        {
+            using var neoSystem = TestBlockchain.GetSystem();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
+
+            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            // The result of the verification gets to the task management before the block itself does:
+            // nothing is recorded for the session of the node that sent the copy.
+            var sender = RegisterPeer(taskManager, currentHeight);
+            var other = RegisterPeer(taskManager, currentHeight + 10);
+            foreach (var peer in new[] { sender, other })
+                while (peer.ReceiveOne(TimeSpan.FromMilliseconds(100), cancellationToken: CancellationToken.None) is not null) { }
+
+            var block = CreateBlock(currentHeight + 1);
+            Assert.IsFalse(GetSessions(taskManager)[sender.Ref].ReceivedBlockHashes.ContainsKey(block.Index));
+
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, sender.Ref), other.Ref);
+
+            sender.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            // The other node sent nothing: it is neither disconnected nor asked for the block.
+            other.ExpectNoMsg(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None);
+
+            Sys.Stop(taskManager);
+        }
+
+        [TestMethod]
         public void PersistCompleted_WithMatchingHash_RemovesTrackedBlock()
         {
             using var neoSystem = TestBlockchain.GetSystem();

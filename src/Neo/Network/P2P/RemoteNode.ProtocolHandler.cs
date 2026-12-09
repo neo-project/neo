@@ -40,7 +40,9 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
-        private readonly HashSet<UInt256> _expectedRepeats = new();
+        // A block is expected again for each block the task management keeps track of for the node, which
+        // are as many as an inventory holds at most; the oldest are forgotten beyond that.
+        private readonly HashSetCache<UInt256> _expectedRepeats = new(InvPayload.MaxHashesCount);
         private bool _verack = false;
         private BloomFilter? _bloomFilter;
 
