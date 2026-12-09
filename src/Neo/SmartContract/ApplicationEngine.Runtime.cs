@@ -520,7 +520,7 @@ namespace Neo.SmartContract
             // tx 0x61995cd2ea03a6e3b3b5a9910cb56f54b4c7fa5fecf42e1369620c6dc0fa37d5
             // HALTs with 2000 notifications and persisted changes. Applying this cap
             // before Echidna makes it FAULT at 512 notifications and drops those changes.
-            if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
+            if (Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount && IsHardforkEnabled(Hardfork.HF_Echidna))
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
             }
