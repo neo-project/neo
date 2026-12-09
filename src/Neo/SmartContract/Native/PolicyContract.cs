@@ -226,18 +226,14 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public uint GetExecFeeFactor(ApplicationEngine engine)
         {
+            // Note (#4815): The ApplicationEngine constructor calls this only before
+            // Faun, but this ContractMethod is also exposed through Policy's native
+            // ABI. A contract can call it after Faun, when the stored factor includes
+            // decimals and must be divided before returning it. Keep both paths.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 return (uint)((BigInteger)engine.SnapshotCache[_execFeeFactor] / ApplicationEngine.FeeFactor);
 
             return (uint)(BigInteger)engine.SnapshotCache[_execFeeFactor];
-        }
-
-        public long GetExecFeeFactor(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
-        {
-            if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
-                return (long)((BigInteger)snapshot[_execFeeFactor] / ApplicationEngine.FeeFactor);
-
-            return (long)(BigInteger)snapshot[_execFeeFactor];
         }
 
         /// <summary>
@@ -260,6 +256,11 @@ namespace Neo.SmartContract.Native
         /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
+            // Note (#4815): Reviewed, keep both HF_Faun paths. Current wallet fee
+            // creation uses the modern path, but Transaction.VerifyStateDependent
+            // also calls this method at the height being verified. Historical
+            // pre-Faun transactions need the legacy multiplication by FeeFactor.
+            // T-only replay coverage does not prove that path is removable.
             if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
                 return (BigInteger)snapshot[_execFeeFactor];
 

@@ -51,6 +51,8 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
         protected internal bool CheckSig(byte[] pubkey, byte[] signature)
         {
+            // Note (#4815): Mainnet only took the modern branch (T:15543950),
+            // while Testnet took both (F:5548755, T:21567815).
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);

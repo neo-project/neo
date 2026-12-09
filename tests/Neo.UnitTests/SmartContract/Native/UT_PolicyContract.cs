@@ -720,10 +720,8 @@ namespace Neo.UnitTests.SmartContract.Native
 
             // Since Faun the factor is stored with the decimals.
             Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 10));
-            Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 10));
-            // Before Faun the factor is stored without the decimals.
+            // Before Faun the WithDecimals overload still converts legacy storage.
             Assert.AreEqual(305001 * ApplicationEngine.FeeFactor, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 9));
-            Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
         }
 
         [TestMethod]
