@@ -410,11 +410,6 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Echidna, /* */ RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private bool RegisterCandidate(ApplicationEngine engine, ECPoint pubkey)
         {
-            // This check can be removed post-Echidna if compatible,
-            // RegisterInternal does this anyway.
-            if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
-                !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
-                return false;
             // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
             engine.AddFee(GetRegisterPrice(engine.SnapshotCache), true);
             return RegisterInternal(engine, pubkey);
