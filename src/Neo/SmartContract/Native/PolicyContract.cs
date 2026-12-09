@@ -312,6 +312,17 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the stored traceable-block limit, or the configured limit before Policy initializes it.
+        /// </summary>
+        internal uint GetMaxTraceableBlocksOrDefault(IReadOnlyStore? snapshot, ProtocolSettings settings)
+        {
+            if (snapshot is null || !snapshot.TryGet(_maxTraceableBlocks, out var item))
+                return settings.MaxTraceableBlocks;
+
+            return (uint)(BigInteger)item;
+        }
+
+        /// <summary>
         /// Gets the fee for attribute before Echidna hardfork. NotaryAssisted attribute type not supported.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
