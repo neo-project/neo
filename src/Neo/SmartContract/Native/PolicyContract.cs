@@ -267,7 +267,7 @@ namespace Neo.SmartContract.Native
         public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
         {
             // Note (#4815): Reviewed, keep both HF_Faun paths. Current wallet fee
-            // creation uses the modern path, but Transaction.VerifyStateIndependent
+            // creation uses the modern path, but Transaction.VerifyStateDependent
             // also calls this method at the height being verified. Historical
             // pre-Faun transactions need the legacy multiplication by FeeFactor.
             // T-only replay coverage does not prove that path is removable.
