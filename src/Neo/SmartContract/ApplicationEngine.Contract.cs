@@ -156,7 +156,7 @@ namespace Neo.SmartContract
         /// <param name="pubKey">The public key of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
-        internal protected UInt160 CreateStandardAccount(byte[] pubKey)
+        internal protected UInt160 CreateStandardAccount(ECPoint pubKey)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
@@ -166,7 +166,7 @@ namespace Neo.SmartContract
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
             }
-            return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey, ECCurve.Secp256r1)).ToScriptHash();
+            return Contract.CreateSignatureRedeemScript(pubKey).ToScriptHash();
         }
 
         /// <summary>

@@ -76,25 +76,8 @@ namespace Neo.UnitTests.SmartContract
         {
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP }, gas: 100_0000_0000);
             var pub = TestProtocolSettings.Default.StandbyCommittee[0];
-            var hash = engine.CreateStandardAccount(pub.EncodePoint(true));
+            var hash = engine.CreateStandardAccount(pub);
             Assert.AreEqual(Contract.CreateSignatureRedeemScript(pub).ToScriptHash(), hash);
-        }
-
-        [TestMethod]
-        public void CreateStandardAccount_ChargesBeforeDecodingPublicKey()
-        {
-            Assert.AreEqual(typeof(byte[]), ApplicationEngine.System_Contract_CreateStandardAccount.Parameters[0].Type);
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = TestEngineRunner.Create(_snapshot, gas: 0, settings: settings);
-            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
-
-            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
-                engine.CreateStandardAccount(new byte[] { 0x00 }));
-
-            Assert.AreEqual("Insufficient GAS.", error.Message);
         }
 
         [TestMethod]
