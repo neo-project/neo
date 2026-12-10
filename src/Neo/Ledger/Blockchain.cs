@@ -410,6 +410,7 @@ namespace Neo.Ledger
         {
             using (var snapshot = _system.GetSnapshotCache())
             {
+                OracleReplayTrace.Record(block, "before-on-persist", snapshot);
                 var allApplicationExecuted = new List<ApplicationExecuted>();
                 TransactionState[] transactionStates;
                 using (var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, _system.Settings, 0))
@@ -439,6 +440,7 @@ namespace Neo.Ledger
                     using var engine = ApplicationEngine.Create(TriggerType.Application, tx, clonedSnapshot, block, _system.Settings, tx.SystemFee);
                     engine.LoadScript(tx.Script);
                     transactionState.State = engine.Execute();
+                    OracleReplayTrace.Record(block, "after-execution", clonedSnapshot, tx, engine);
                     if (persistTransactionVMState)
                         NativeContract.Ledger.UpdateTransactionVMState(snapshot, tx.Hash, transactionState.State);
                     if (transactionState.State == VMState.HALT)
@@ -452,6 +454,7 @@ namespace Neo.Ledger
                             throw engine.FaultException!;
                         clonedSnapshot = snapshot.CloneCache();
                     }
+                    OracleReplayTrace.Record(block, "after-apply", snapshot, tx, engine);
 
                     var applicationExecuted = new ApplicationExecuted(engine);
                     Context.System.EventStream.Publish(applicationExecuted);
@@ -472,6 +475,7 @@ namespace Neo.Ledger
                     Context.System.EventStream.Publish(applicationExecuted);
                     allApplicationExecuted.Add(applicationExecuted);
                 }
+                OracleReplayTrace.Record(block, "after-post-persist", snapshot);
 
                 InvokeCommitting(_system, block, snapshot, allApplicationExecuted);
                 snapshot.Commit();
