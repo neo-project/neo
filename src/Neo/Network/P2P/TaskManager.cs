@@ -58,6 +58,12 @@ namespace Neo.Network.P2P
         private readonly Dictionary<UInt256, int> globalInvTasks = new();
         private readonly Dictionary<uint, int> globalIndexTasks = new();
         private readonly Dictionary<IActorRef, TaskSession> sessions = new();
+        /// <summary>
+        /// The hashes of the blocks a copy of which failed by its witness alone. The hash of a block leaves
+        /// its witness out, so a node whose receipt of the same block gets here after the verdict is asked
+        /// for the block again, instead of having the height recorded as received.
+        /// </summary>
+        private readonly HashSetCache<UInt256> _witnessInvalidBlocks = new(InvPayload.MaxHashesCount);
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
@@ -96,6 +102,9 @@ namespace Neo.Network.P2P
         {
             if (source is not null)
             {
+                // A receipt of the same block from another node may get here after this verdict: it is
+                // answered with a request for the block again, not with the height recorded as received.
+                _witnessInvalidBlocks.TryAdd(invalidBlock.Hash);
                 foreach (var (actor, session) in sessions)
                 {
                     if (actor.Equals(source))
@@ -153,6 +162,8 @@ namespace Neo.Network.P2P
         private void OnPersistCompleted(Block block)
         {
             lastSeenPersistedIndex = block.Index;
+            // A copy of the hash is persisted: the receipts of it that follow are not asked for again.
+            _witnessInvalidBlocks.Remove(block.Hash);
 
             foreach (var (actor, session) in sessions)
             {
@@ -275,7 +286,23 @@ namespace Neo.Network.P2P
 
             if (inventory is Block requestedBlock)
             {
-                TrackReceivedBlockHash(session, requestedBlock);
+                var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+                if (_witnessInvalidBlocks.Contains(requestedBlock.Hash)
+                    && requestedBlock.Index > currentHeight
+                    && requestedBlock.Index - currentHeight <= InvPayload.MaxHashesCount)
+                {
+                    // The copy kept for the hash failed by its witness, and this receipt of the same block
+                    // got here after the verdict: the node is asked for the block again, and the height is
+                    // not recorded as received, so the tasks keep requesting it. One request only, so that
+                    // a copy parked while its parent is waited for is not asked for without end.
+                    _witnessInvalidBlocks.Remove(requestedBlock.Hash);
+                    Sender.Tell(new RemoteNode.ExpectRepeat(requestedBlock.Hash));
+                    RequestTasks(Sender, session);
+                }
+                else
+                {
+                    TrackReceivedBlockHash(session, requestedBlock);
+                }
             }
             else
             {
