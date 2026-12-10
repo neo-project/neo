@@ -109,5 +109,18 @@ namespace Neo
         {
             return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(system.StoreView, system.Settings);
         }
+
+        /// <summary>
+        /// Gets the length of the chain accessible to smart contracts based
+        /// on the current state of the blockchain.
+        /// </summary>
+        /// <param name="snapshot">The snapshot of the store.</param>
+        /// <param name="settings">The protocol settings.</param>
+        /// <returns>MaxTraceableBlocks value (in blocks).</returns>
+        [Obsolete("Use GetMaxTraceableBlocks(NeoSystem) instead.")]
+        public static uint GetMaxTraceableBlocks(this IReadOnlyStore snapshot, ProtocolSettings settings)
+        {
+            return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings);
+        }
     }
 }
