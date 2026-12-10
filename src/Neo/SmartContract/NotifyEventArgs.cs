@@ -78,26 +78,10 @@ namespace Neo.SmartContract
         // no state changes. Both complete stores had 10,387,215 identical
         // entries (SHA-256 FD7383461038250BE00DD0B3EB4BF4CD81B908AF32996C3727129AB3083F38D5).
         // This establishes equality for the observed chain through Domovoi.
-        /* Previous code:
+        [Obsolete("Use ToStackItem() instead.")]
         public StackItem ToStackItem(ApplicationEngine engine)
         {
-            if (engine.IsHardforkEnabled(Hardfork.HF_Domovoi))
-            {
-                return new Array()
-                {
-                    ScriptHash.ToArray(),
-                    EventName,
-                    State.DeepCopy(true)
-                };
-            }
-
-            return new Array()
-                {
-                    ScriptHash.ToArray(),
-                    EventName,
-                    State
-                };
+            return ToStackItem();
         }
-        */
     }
 }
