@@ -440,11 +440,11 @@ namespace Neo.UnitTests.Network.P2P
             var block = CreateBlock(currentHeight + 1);
 
             session.IndexTasks.Add(block.Index, TimeProvider.Current.UtcNow);
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
-            // Deliver the same block again for the same index.
+            // Deliver the same block again for the same index after the first task is completed.
             session.IndexTasks.Add(block.Index, TimeProvider.Current.UtcNow);
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsTrue(session.ReceivedBlockHashes.TryGetValue(block.Index, out var storedHash));
             Assert.AreEqual(block.Hash, storedHash);
