@@ -21,6 +21,7 @@ using Neo.VM;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
 {
@@ -226,6 +227,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Witnesses = []
             };
 
+            Assert.ThrowsExactly<ArgumentException>(() => response.Verify(snapshot, tx));
+
+            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */,
+                System.Text.Encoding.UTF8.GetBytes("Iara"));
+            snapshot.Add(iaraKey, new StorageItem((BigInteger)1));
             Assert.IsFalse(response.Verify(snapshot, tx));
         }
     }

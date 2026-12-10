@@ -102,8 +102,14 @@ namespace Neo.Network.P2P.Payloads
             OracleRequest? request = NativeContract.Oracle.GetRequest(snapshot, Id);
             if (request is null) return false;
             if (tx.NetworkFee + tx.SystemFee != request.GasForResponse) return false;
-            var oracleNodes = NativeContract.RoleManagement.GetDesignatedByRole(snapshot, Role.Oracle, NativeContract.Ledger.CurrentIndex(snapshot) + 1);
-            if (oracleNodes.Length == 0) return false;
+            uint nextIndex = NativeContract.Ledger.CurrentIndex(snapshot) + 1;
+            var oracleNodes = NativeContract.RoleManagement.GetDesignatedByRole(snapshot, Role.Oracle, nextIndex);
+            // Before Iara, preserve the historical empty-designation behavior for replay.
+            // Iara is Policy-managed, so its activation height is read from Policy storage.
+            if (oracleNodes.Length == 0 &&
+                NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Iara, out uint iaraHeight) &&
+                nextIndex >= iaraHeight)
+                return false;
             UInt160 oracleAccount = Contract.GetBFTAddress(oracleNodes);
             return tx.Signers.Any(p => p.Account.Equals(oracleAccount));
         }
