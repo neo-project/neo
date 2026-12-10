@@ -52,12 +52,11 @@ namespace Neo.SmartContract
         protected internal bool CheckSig(byte[] pubkey, byte[] signature)
         {
             // Note (#4815): Mainnet only took the modern branch (T:15543950),
-            // while Testnet took both (F:5548755, T:21567815). A Testnet
-            // replay with the modern verifier changed persisted state before
-            // Gorgon; keep the historical verifier until this fork.
-            if (IsHardforkEnabled(Hardfork.HF_Gorgon))
-                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
-            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
+            // while Testnet took both (F:5548755, T:21567815). At block
+            // 14,110,616, forcing the modern verifier changed Testnet's
+            // persisted state. This proposed cleanup needs that difference
+            // resolved or a Testnet reset before it can be merged.
+            return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
         }
 
         /// <summary>
