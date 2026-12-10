@@ -39,30 +39,8 @@ namespace Neo
         /// <returns>The block generation time as a TimeSpan.</returns>
         public static TimeSpan GetTimePerBlock(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            // Note (#4815): Policy creates this key at HF_Echidna using the configured
-            // interval. Its absence means the fork has not initialized Policy yet (or
-            // genesis has not been persisted); its presence supplies the current value.
-            /* Previous HF_Echidna check:
-            try
-            {
-                // Get the persisted block height from the blockchain.
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Use protocol settings configuration if HF_Echidna is not yet enabled.
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
-
-                // Retrieve MillisecondsPerBlock value from native Policy if HFEchidna is enabled.
-                var milliseconds = NativeContract.Policy.GetMillisecondsPerBlock(snapshot);
-                return TimeSpan.FromMilliseconds(milliseconds);
-            }
-            catch (KeyNotFoundException)
-            {
-                // A special case if HF_Echidna is active starting from 0 height and
-                // if genesis block is not yet persisted.
-                return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
-            }
-            */
+            // #4815 shows that checking HF_Echidna is unnecessary, so read the
+            // Policy value directly and avoid the Ledger height lookup.
             return TimeSpan.FromMilliseconds(NativeContract.Policy.GetMillisecondsPerBlockOrDefault(snapshot, settings));
         }
 
