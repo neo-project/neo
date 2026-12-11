@@ -10,12 +10,15 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
+using Neo.Wallets;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -56,6 +59,44 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(MemoryMarshal.TryGetArray(converted[1], out var bufferStorage));
             Assert.IsTrue(MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer.InnerBuffer, out var originalBufferStorage));
             Assert.AreSame(originalBufferStorage.Array, bufferStorage.Array);
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_RejectsOtherStackItemTypes()
+        {
+            var descriptor = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>));
+            Assert.ThrowsExactly<InvalidCastException>(() => descriptor.Converter(new Neo.VM.Types.Array()));
+        }
+
+        [TestMethod]
+        public void CheckSignatures_BeforeGorgon_UsesReadOnlyMemoryParameters()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Gorgon, uint.MaxValue)
+                    .SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+            var transaction = TestEngineRunner.EmptyTx(UInt160.Zero);
+            using var engine = TestEngineRunner.Create(_snapshot, transaction, settings: settings);
+            engine.LoadScript(Nop);
+
+            byte[] privateKey1 = new byte[32];
+            privateKey1[0] = 1;
+            byte[] privateKey2 = new byte[32];
+            privateKey2[0] = 2;
+            var key1 = new KeyPair(privateKey1);
+            var key2 = new KeyPair(privateKey2);
+            var message = transaction.GetSignData(settings.Network);
+            ReadOnlyMemory<byte> signature1 = Crypto.Sign(message, key1);
+            ReadOnlyMemory<byte> signature2 = Crypto.Sign(message, key2);
+            ReadOnlyMemory<byte> publicKey1 = key1.PublicKey.EncodePoint(true);
+            ReadOnlyMemory<byte> publicKey2 = key2.PublicKey.EncodePoint(true);
+
+            Assert.IsTrue(engine.CheckSig(publicKey1, signature1));
+            Assert.IsFalse(engine.CheckSig(publicKey2, signature1));
+            Assert.IsTrue(engine.CheckMultisig([publicKey1, publicKey2], [signature1, signature2]));
+            Assert.IsFalse(engine.CheckMultisig([publicKey2, publicKey1], [signature1, signature2]));
         }
 
         [TestMethod]
