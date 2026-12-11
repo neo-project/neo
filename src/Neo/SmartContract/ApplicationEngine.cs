@@ -37,7 +37,6 @@ namespace Neo.SmartContract
     public partial class ApplicationEngine : ExecutionEngine
     {
         protected static readonly JumpTable DefaultJumpTable = ComposeDefaultJumpTable();
-        protected static readonly JumpTable NotEchidnaJumpTable = ComposeNotEchidnaJumpTable();
         protected static readonly JumpTable NotGorgonJumpTable = ComposeNotGorgonJumpTable();
         protected static readonly JumpTable NotHuyaoJumpTable = ComposeNotHuyaoJumpTable();
 
@@ -327,15 +326,6 @@ namespace Neo.SmartContract
 
             table[OpCode.SYSCALL] = OnSysCall;
             table[OpCode.CALLT] = OnCallT;
-
-            return table;
-        }
-
-        public static JumpTable ComposeNotEchidnaJumpTable()
-        {
-            var table = ComposeNotGorgonJumpTable();
-
-            table[OpCode.SUBSTR] = VulnerableSubStr;
 
             return table;
         }
@@ -905,14 +895,7 @@ namespace Neo.SmartContract
             }
             else
             {
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                {
-                    jumpTable = NotEchidnaJumpTable;
-                }
-                else
-                {
-                    jumpTable = NotGorgonJumpTable;
-                }
+                jumpTable = NotGorgonJumpTable;
             }
 
             var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable)
@@ -920,33 +903,6 @@ namespace Neo.SmartContract
 
             InstanceHandler?.Invoke(engine);
             return engine;
-        }
-
-        /// <summary>
-        /// Extracts a substring from the specified buffer and pushes it onto the evaluation stack.
-        /// <see cref="OpCode.SUBSTR"/>
-        /// </summary>
-        /// <param name="engine">The execution engine.</param>
-        /// <param name="instruction">The instruction being executed.</param>
-        /// <param name="_">The opcode parameters for dynamic pricing (unused).</param>
-        /// <remarks>Pop 3, Push 1</remarks>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void VulnerableSubStr(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var count = (int)engine.Pop().GetInteger();
-            if (count < 0)
-                throw new InvalidOperationException($"The count can not be negative for {nameof(OpCode.SUBSTR)}, count: {count}.");
-            var index = (int)engine.Pop().GetInteger();
-            if (index < 0)
-                throw new InvalidOperationException($"The index can not be negative for {nameof(OpCode.SUBSTR)}, index: {index}.");
-            var x = engine.Pop().GetSpan();
-            // Note: here it's the main change
-            if (index + count > x.Length)
-                throw new InvalidOperationException($"The index + count is out of range for {nameof(OpCode.SUBSTR)}, index: {index}, count: {count}, {index + count}/[0, {x.Length}].");
-
-            Buffer result = new(count);
-            x.Slice(index, count).CopyTo(result.InnerBuffer.Span);
-            engine.Push(result);
         }
 
         /// <summary>
