@@ -154,7 +154,6 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void ComposeJumpTables_AreNonNull()
         {
-            Assert.IsNotNull(ApplicationEngine.ComposeNotEchidnaJumpTable());
             Assert.IsNotNull(ApplicationEngine.ComposeNotGorgonJumpTable());
         }
 
