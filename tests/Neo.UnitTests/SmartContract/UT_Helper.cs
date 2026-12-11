@@ -135,7 +135,7 @@ namespace Neo.UnitTests.SmartContract
                 return sb.ToArray();
             }
 
-            static void AssertValidMultiSig(byte[] script, int expectedM, int expectedN, OpCode expectedMOp, OpCode expectedNOp)
+            static void AssertValidMultiSig(byte[] script, int expectedM, int expectedN)
             {
                 Assert.IsTrue(IsMultiSigContract(script));
                 Assert.IsTrue(IsStandardContract(script));
@@ -145,11 +145,6 @@ namespace Neo.UnitTests.SmartContract
                 Assert.IsTrue(IsMultiSigContract(script, out int mPts, out ECPoint[] points));
                 Assert.AreEqual(expectedM, mPts);
                 Assert.HasCount(expectedN, points);
-                Assert.IsTrue(IsMultiSigContract(script, out MultiSigContractParameters parameters));
-                Assert.AreEqual(expectedM, parameters.M);
-                Assert.AreEqual(expectedN, parameters.N);
-                Assert.AreEqual(expectedMOp, parameters.MOpcode);
-                Assert.AreEqual(expectedNOp, parameters.NOpcode);
             }
 
             static void AssertInvalidMultiSig(byte[] script)
@@ -162,29 +157,27 @@ namespace Neo.UnitTests.SmartContract
                 Assert.IsFalse(IsMultiSigContract(script, out int m, out int n));
                 Assert.AreEqual(0, m);
                 Assert.AreEqual(0, n);
-                Assert.IsFalse(IsMultiSigContract(script, out MultiSigContractParameters parameters));
-                Assert.AreEqual(default, parameters);
             }
 
             // Valid positive boundaries across PUSHINT8 (127) and PUSHINT16 (128, 1024).
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
-                1, 127, OpCode.PUSH1, OpCode.PUSHINT8);
+                1, 127);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x7F], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
-                127, 127, OpCode.PUSHINT8, OpCode.PUSHINT8);
+                127, 127);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
-                1, 128, OpCode.PUSH1, OpCode.PUSHINT16);
+                1, 128);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x80, 0x00], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
-                128, 128, OpCode.PUSHINT16, OpCode.PUSHINT16);
+                128, 128);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
-                1, 1024, OpCode.PUSH1, OpCode.PUSHINT16);
+                1, 1024);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x00, 0x04], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
-                1024, 1024, OpCode.PUSHINT16, OpCode.PUSHINT16);
+                1024, 1024);
 
             // Isolated m invalid cases (while n is valid): kills any regression in m's PUSHINT8 / PUSHINT16 / >1024 decoding.
             AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x80], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]));

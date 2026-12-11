@@ -28,11 +28,6 @@ using System.Runtime.CompilerServices;
 namespace Neo.SmartContract
 {
     /// <summary>
-    /// Stores the required signature count (M), public key count (N), and the opcodes that encode each count.
-    /// </summary>
-    public readonly record struct MultiSigContractParameters(int M, int N, OpCode MOpcode, OpCode NOpcode);
-
-    /// <summary>
     /// A helper class related to smart contract.
     /// </summary>
     public static class Helper
@@ -102,7 +97,7 @@ namespace Neo.SmartContract
         /// <returns><see langword="true"/> if the contract is a multi-signature contract; otherwise, <see langword="false"/>.</returns>
         public static bool IsMultiSigContract(ReadOnlySpan<byte> script)
         {
-            return IsMultiSigContract(script, out _, null);
+            return IsMultiSigContract(script, out _, out _, null);
         }
 
         /// <summary>
@@ -114,22 +109,9 @@ namespace Neo.SmartContract
         /// <returns><see langword="true"/> if the contract is a multi-signature contract; otherwise, <see langword="false"/>.</returns>
         public static bool IsMultiSigContract(ReadOnlySpan<byte> script, out int m, out int n)
         {
-            if (IsMultiSigContract(script, out var parameters, null))
-            {
-                m = parameters.M;
-                n = parameters.N;
-                return true;
-            }
+            if (IsMultiSigContract(script, out m, out n, null)) return true;
             m = n = 0;
             return false;
-        }
-
-        /// <summary>
-        /// Determines whether the specified contract is a multi-signature contract and returns its <see cref="MultiSigContractParameters"/>.
-        /// </summary>
-        public static bool IsMultiSigContract(ReadOnlySpan<byte> script, out MultiSigContractParameters parameters)
-        {
-            return IsMultiSigContract(script, out parameters, null);
         }
 
         /// <summary>
@@ -142,9 +124,8 @@ namespace Neo.SmartContract
         public static bool IsMultiSigContract(ReadOnlySpan<byte> script, out int m, [NotNullWhen(true)] out ECPoint[]? points)
         {
             List<ECPoint> list = new();
-            if (IsMultiSigContract(script, out var parameters, list))
+            if (IsMultiSigContract(script, out m, out _, list))
             {
-                m = parameters.M;
                 points = list.ToArray();
                 return true;
             }
@@ -156,14 +137,11 @@ namespace Neo.SmartContract
             }
         }
 
-        private static bool IsMultiSigContract(ReadOnlySpan<byte> script, out MultiSigContractParameters parameters, List<ECPoint>? points)
+        private static bool IsMultiSigContract(ReadOnlySpan<byte> script, out int m, out int n, List<ECPoint>? points)
         {
-            parameters = default;
-            int n = 0;
+            m = n = 0;
             int i = 0;
             if (script.Length < 42) return false;
-            var mOpcode = (OpCode)script[i];
-            int m;
             switch (script[i])
             {
                 case (byte)OpCode.PUSHINT8:
@@ -199,7 +177,6 @@ namespace Neo.SmartContract
                 ++n;
             }
             if (n < m || n > 1024) return false;
-            var nOpcode = (OpCode)script[i];
             switch (script[i])
             {
                 case (byte)OpCode.PUSHINT8:
@@ -221,7 +198,6 @@ namespace Neo.SmartContract
             if (script[i++] != (byte)OpCode.SYSCALL) return false;
             if (BinaryPrimitives.ReadUInt32LittleEndian(script[i..]) != ApplicationEngine.System_Crypto_CheckMultisig)
                 return false;
-            parameters = new MultiSigContractParameters(m, n, mOpcode, nOpcode);
             return true;
         }
 

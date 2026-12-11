@@ -212,7 +212,7 @@ namespace Neo.Wallets
                     invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index].InvocationScript.ToArray() : [];
                     if (invocationScript.Length == 0)
                     {
-                        var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out var parameters) ? parameters.M : 0;
+                        var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out int requiredSignatures, out int _) ? requiredSignatures : 0;
                         var stub = new ScriptBuilder();
                         for (var i = 0; i < m; i++) stub.EmitPush(new byte[64]);
                         invocationScript = stub.ToArray();
