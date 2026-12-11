@@ -95,16 +95,15 @@ namespace Neo.UnitTests.SmartContract
             var signature1 = Crypto.Sign(message, key1);
             var signature2 = Crypto.Sign(message, key2);
 
-            var beforeIara = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Iara, uint.MaxValue)
-            };
-            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(), settings: beforeIara);
+            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
             Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
             Assert.IsTrue(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [signature1, signature2]));
             Assert.IsFalse(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [new byte[64], new byte[64]]));
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
+            var snapshot = _snapshotCache.CloneCache();
+            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
+            snapshot.Add(iaraKey, new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: TestProtocolSettings.Default);
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
             Assert.IsTrue(engine.CheckMultisig([pubkey1, pubkey2], [signature1, signature2]));
             Assert.IsFalse(engine.CheckMultisig([pubkey1, pubkey2], [signature2, signature1]));
