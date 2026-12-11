@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Extensions;
 using Neo.Json;
 using System;
 using System.Threading;
@@ -41,11 +42,11 @@ namespace Neo.Wallets.NEP6
 
         public static NEP6Account FromJson(JObject json, NEP6Wallet wallet)
         {
-            return new NEP6Account(wallet, NEP6Wallet.GetRequiredField(json, "address", nameof(NEP6Account)).GetString().ToScriptHash(wallet.ProtocolSettings.AddressVersion), json["key"]?.GetString())
+            return new NEP6Account(wallet, json.GetRequiredField("address", nameof(NEP6Account)).GetString().ToScriptHash(wallet.ProtocolSettings.AddressVersion), json["key"]?.GetString())
             {
                 Label = json["label"]?.GetString(),
-                IsDefault = NEP6Wallet.GetRequiredField(json, "isDefault", nameof(NEP6Account)).GetBoolean(),
-                Lock = NEP6Wallet.GetRequiredField(json, "lock", nameof(NEP6Account)).GetBoolean(),
+                IsDefault = json.GetRequiredField("isDefault", nameof(NEP6Account)).GetBoolean(),
+                Lock = json.GetRequiredField("lock", nameof(NEP6Account)).GetBoolean(),
                 Contract = NEP6Contract.FromJson((JObject)json["contract"]!),
                 Extra = json["extra"]
             };

@@ -101,19 +101,14 @@ namespace Neo.Wallets.NEP6
         [MemberNotNull(nameof(version))]
         private void LoadFromJson(JObject wallet, out ScryptParameters scrypt, out Dictionary<UInt160, NEP6Account> accounts, out JToken? extra)
         {
-            version = Version.Parse(GetRequiredField(wallet, "version", nameof(NEP6Wallet)).AsString());
+            version = Version.Parse(wallet.GetRequiredField("version", nameof(NEP6Wallet)).AsString());
             name = wallet["name"]?.AsString();
-            scrypt = ScryptParameters.FromJson((JObject)GetRequiredField(wallet, "scrypt", nameof(NEP6Wallet)));
-            accounts = ((JArray)GetRequiredField(wallet, "accounts", nameof(NEP6Wallet))).Select(p => NEP6Account.FromJson((JObject)p!, this)).ToDictionary(p => p.ScriptHash);
+            scrypt = ScryptParameters.FromJson((JObject)wallet.GetRequiredField("scrypt", nameof(NEP6Wallet)));
+            accounts = ((JArray)wallet.GetRequiredField("accounts", nameof(NEP6Wallet))).Select(p => NEP6Account.FromJson((JObject)p!, this)).ToDictionary(p => p.ScriptHash);
             extra = wallet["extra"];
             if (password != null)
                 if (!VerifyPasswordInternal(password.GetClearText()))
                     throw new InvalidOperationException("Incorrect password provided for NEP6 wallet. Please verify the password and try again.");
-        }
-
-        internal static JToken GetRequiredField(JObject json, string name, string type)
-        {
-            return json[name] ?? throw new FormatException($"Field '{name}' in {type} is missing or null");
         }
 
         private void AddAccount(NEP6Account account)
