@@ -6,6 +6,7 @@ on:
   pull_request:
   merge_group:
     types: [checks_requested]
+  workflow_dispatch:
 
 env:
   DOTNET_VERSION: 10.0.x
@@ -78,10 +79,7 @@ jobs:
         show: "all"
 
   PublishMyGet:
-    if: >
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/master-n3' &&
-      startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: [Test]
     runs-on: ubuntu-latest
     steps:
@@ -103,10 +101,7 @@ jobs:
         MYGET_TOKEN: ${{ secrets.MYGET_TOKEN }}
         
   Release:
-    if: >
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/master-n3' &&
-      startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: Test
     runs-on: ubuntu-latest
     steps:
