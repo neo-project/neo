@@ -32,7 +32,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// A script loaded through System.Runtime.LoadScript.
         /// </summary>
-        LoadedScript = 2,
+        LoadedScript = Dynamic | 2,
 
         /// <summary>
         /// A call to a native contract. May be combined with Dynamic.

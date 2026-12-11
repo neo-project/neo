@@ -284,7 +284,7 @@ namespace Neo.SmartContract
             {
                 p.CallingContext = CurrentContext;
                 p.CallFlags = callFlags & state.CallFlags & CallFlags.ReadOnly;
-                p.CallType = ExecutionContextCallType.Dynamic | ExecutionContextCallType.LoadedScript;
+                p.CallType = ExecutionContextCallType.LoadedScript;
             });
 
             for (int i = args.Count - 1; i >= 0; i--)

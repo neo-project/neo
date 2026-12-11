@@ -139,8 +139,9 @@ namespace Neo.UnitTests.SmartContract
         {
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
             engine.RuntimeLoadScript([(byte)OpCode.RET], CallFlags.ReadOnly, new Array());
-            Assert.AreEqual(ExecutionContextCallType.Dynamic | ExecutionContextCallType.LoadedScript,
-                engine.CurrentContext!.GetState<ExecutionContextState>().CallType);
+            var callType = engine.CurrentContext!.GetState<ExecutionContextState>().CallType;
+            Assert.AreEqual(ExecutionContextCallType.LoadedScript, callType);
+            Assert.IsTrue(callType.HasFlag(ExecutionContextCallType.Dynamic));
         }
 
         [TestMethod]
