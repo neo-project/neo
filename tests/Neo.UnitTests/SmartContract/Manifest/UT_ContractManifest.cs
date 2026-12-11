@@ -80,6 +80,20 @@ namespace Neo.UnitTests.SmartContract.Manifest
         }
 
         [TestMethod]
+        [DataRow("name")]
+        [DataRow("abi")]
+        [DataRow("trusts")]
+        [DataRow("features")]
+        public void ParseFromJson_MissingRequiredField(string field)
+        {
+            var json = TestUtils.CreateDefaultManifest().ToJson();
+            json.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => ContractManifest.Parse(json.ToString()));
+            Assert.Contains($"'{field}'", ex.Message);
+        }
+
+        [TestMethod]
         public void ParseFromJson_Permissions()
         {
             var json = """

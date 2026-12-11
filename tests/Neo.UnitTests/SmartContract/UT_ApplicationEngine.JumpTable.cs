@@ -117,7 +117,7 @@ namespace Neo.UnitTests.SmartContract
                 const uint GorgonEnable = 20u;
                 // Hardfork heights:
                 // Echidna at 10, Gorgon at 20
-                //  - index=5 => pre-Echidna (NotEchidnaJumpTable)
+                //  - index=5 => pre-Echidna (NotGorgonJumpTable)
                 //  - index=15 => Echidna enabled, Gorgon NOT enabled (NotGorgonJumpTable)
                 //  - index=30 => Gorgon enabled (DefaultJumpTable)
                 var settings = ProtocolSettings.Default with
@@ -157,7 +157,7 @@ namespace Neo.UnitTests.SmartContract
             const uint GorgonEnable = 20u;
             // Hardfork heights:
             // Echidna at 10, Gorgon at 20
-            //  - index=5 => pre-Echidna (NotEchidnaJumpTable)
+            //  - index=5 => pre-Echidna (NotGorgonJumpTable)
             //  - index=15 => Echidna enabled, Gorgon NOT enabled (NotGorgonJumpTable)
             //  - index=30 => Gorgon enabled (DefaultJumpTable)
             var settings = ProtocolSettings.Default with
@@ -405,7 +405,11 @@ namespace Neo.UnitTests.SmartContract
             else if (scenario == "invalidFlags")
                 Assert.Contains("Cannot call this SYSCALL", engine.FaultException.GetBaseException().Message);
             else
+            {
                 Assert.AreEqual(token.Hash, engine.CurrentScriptHash);
+                Assert.AreEqual(scenario == "native" ? ExecutionContextCallType.NativeContract : ExecutionContextCallType.None,
+                    engine.CurrentContext!.GetState<ExecutionContextState>().CallType);
+            }
         }
 
         private static byte[] BuildHasKeyLargeIndexScript()
