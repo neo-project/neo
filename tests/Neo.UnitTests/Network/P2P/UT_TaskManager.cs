@@ -692,6 +692,35 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void InvalidWitness_OffendingReceiptBeforeHealthy_DoesNotConsumeRetryMarker()
+        {
+            using var neoSystem = TestBlockchain.GetSystem();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
+            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            var invalidPeer = RegisterPeer(taskManager, currentHeight);
+            GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // Request blocks from the other peer, not headers.
+            var healthyPeer = RegisterPeer(taskManager, currentHeight + 10);
+            var healthySession = GetSessions(taskManager)[healthyPeer.Ref];
+            var block = CreateBlock(currentHeight + 1);
+
+            // The verdict reaches the task manager before either receipt: the offending peer is closed.
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, invalidPeer.Ref), healthyPeer.Ref);
+            invalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            // The offending peer's queued receipt arrives before its termination is processed. It must not
+            // consume the retry marker, so the healthy peer's later receipt is still answered with a repeat.
+            taskManager.Receive(block, invalidPeer.Ref);
+            taskManager.Receive(block, healthyPeer.Ref);
+
+            var repeat = healthyPeer.FishForMessage(m => m is RemoteNode.ExpectRepeat, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)repeat).Hash);
+            ExpectBlockRequest(healthyPeer, block.Index);
+            Assert.IsFalse(healthySession.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            Sys.Stop(taskManager);
+        }
+
+        [TestMethod]
         public void PersistCompleted_WithMatchingHash_RemovesTrackedBlock()
         {
             using var neoSystem = TestBlockchain.GetSystem();
