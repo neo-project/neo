@@ -95,9 +95,9 @@ namespace Neo.UnitTests.Cryptography.ECC
             var testCruve = constructor.Invoke([
                 BigInteger.Parse("00FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFF0", NumberStyles.AllowHexSpecifier),
                 BigInteger.Parse("00FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFF00", NumberStyles.AllowHexSpecifier),
-                BigInteger.Parse("005AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", NumberStyles.AllowHexSpecifier),
+                BigInteger.One,
                 BigInteger.Parse("00FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", NumberStyles.AllowHexSpecifier),
-                ("04" + "6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296" + "4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5").HexToBytes(),
+                ("04" + new string('0', 127) + "1").HexToBytes(), // (0, 1) lies on the test curve with B = 1.
                 "secp256k1"]) as ECCurve;
             element = new ECFieldElement(new BigInteger(200), testCruve);
             Assert.IsNull(element.Sqrt());
@@ -199,6 +199,46 @@ namespace Neo.UnitTests.Cryptography.ECC
             var zeroSqrt = zero.Sqrt();
             Assert.IsNotNull(zeroSqrt);
             Assert.AreEqual(BigInteger.Zero, zeroSqrt.Value);
+        }
+
+        [TestMethod]
+        [DataRow(17, 3, 1, 1)]
+        [DataRow(17, 3, 1, 2)]
+        [DataRow(17, 3, 1, 7)]
+        [DataRow(17, 3, 1, 8)]
+        [DataRow(17, 3, 1, 15)]
+        [DataRow(17, 3, 1, 16)]
+        [DataRow(17, 3, 1, 100)]
+        [DataRow(17, 5, 7, 33)]
+        [DataRow(17, 5, 7, 64)]
+        public void TestFastLucasSequence(int p, int P, int Q, int k)
+        {
+            var result = ECFieldElement.FastLucasSequence(new BigInteger(p), new BigInteger(P), new BigInteger(Q), new BigInteger(k));
+            Assert.HasCount(2, result);
+
+            var (expectedU, expectedV) = NaiveLucasSequence(p, P, Q, k);
+            Assert.AreEqual(expectedU, result[0]);
+            Assert.AreEqual(expectedV, result[1]);
+        }
+
+        private static (BigInteger U, BigInteger V) NaiveLucasSequence(BigInteger p, BigInteger P, BigInteger Q, BigInteger k)
+        {
+            BigInteger u0 = 0, u1 = 1;
+            BigInteger v0 = 2, v1 = P;
+
+            if (k == 0) return (u0, v0.Mod(p));
+
+            for (BigInteger i = 1; i < k; i++)
+            {
+                var u2 = (P * u1 - Q * u0).Mod(p);
+                var v2 = (P * v1 - Q * v0).Mod(p);
+                u0 = u1;
+                u1 = u2;
+                v0 = v1;
+                v1 = v2;
+            }
+
+            return (u1.Mod(p), v1.Mod(p));
         }
     }
 }

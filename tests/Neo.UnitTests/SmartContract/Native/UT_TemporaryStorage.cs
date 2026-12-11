@@ -83,6 +83,15 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.Integer) { Value = now + maxTTL + 1 });
             });
 
+            // put: validTill already expired
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            {
+                CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = value1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = persistingBlock.Timestamp - 1 });
+            });
+
             // put: key size exceeds MaxStorageKeySize.
             Assert.ThrowsExactly<InvalidOperationException>(() =>
             {
@@ -92,11 +101,20 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.Integer) { Value = now + maxTTL });
             });
 
+            // put: good, validTill equals to the current timesamp
+            Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
+                new ContractParameter(ContractParameterType.ByteArray) { Value = value1 },
+                new ContractParameter(ContractParameterType.Integer) { Value = persistingBlock.Timestamp }));
+            var ret = CallFromContract(snapshot, persistingBlock, caller, "getExpiration",
+                new ContractParameter(ContractParameterType.ByteArray) { Value = key1 });
+            Assert.AreEqual(persistingBlock.Timestamp, ret?.GetInteger());
+
             // put: good.
             Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
                 new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
                 new ContractParameter(ContractParameterType.ByteArray) { Value = value1 },
-                new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)validTill1 }));
+                new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)validTill1 })); // record already exists; and validTill value should be updated.
             Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
                 new ContractParameter(ContractParameterType.ByteArray) { Value = key2 },
                 new ContractParameter(ContractParameterType.ByteArray) { Value = value2 },
@@ -121,7 +139,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)validTill1 }));
 
             // get AA: good.
-            var ret = CallFromContract(snapshot, persistingBlock, caller, "get",
+            ret = CallFromContract(snapshot, persistingBlock, caller, "get",
                 new ContractParameter(ContractParameterType.ByteArray) { Value = key1 });
             Assert.IsInstanceOfType<ByteString>(ret);
             Assert.AreSequenceEqual(value1, ret.GetSpan().ToArray());
@@ -168,9 +186,9 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsInstanceOfType<InteropInterface>(engine.ResultStack[0]);
             var iter = engine.ResultStack[0].GetInterface<object>() as StorageIterator;
             Assert.IsTrue(iter.Next());
-            Assert.AreSequenceEqual(key1, iter.Value().GetSpan().ToArray());
+            Assert.AreSequenceEqual(key1, iter.Value(out _).GetSpan().ToArray());
             Assert.IsTrue(iter.Next());
-            Assert.AreSequenceEqual(key2, iter.Value().GetSpan().ToArray());
+            Assert.AreSequenceEqual(key2, iter.Value(out _).GetSpan().ToArray());
             Assert.IsFalse(iter.Next());
 
             // find AA-prefixed values: OK, remove prefix.
@@ -186,14 +204,30 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsInstanceOfType<InteropInterface>(engine2.ResultStack[0]);
             iter = engine2.ResultStack[0].GetInterface<object>() as StorageIterator;
             Assert.IsTrue(iter.Next());
-            Assert.AreSequenceEqual(new byte[] { 0x01 }, ((Struct)iter.Value())[0].GetSpan().ToArray());
-            Assert.AreSequenceEqual(value1, ((Struct)iter.Value())[1].GetSpan().ToArray());
+            Assert.AreSequenceEqual(new byte[] { 0x01 }, ((Struct)iter.Value(out _))[0].GetSpan().ToArray());
+            Assert.AreSequenceEqual(value1, ((Struct)iter.Value(out _))[1].GetSpan().ToArray());
             Assert.IsTrue(iter.Next());
-            Assert.AreSequenceEqual(new byte[] { 0x02 }, ((Struct)iter.Value())[0].GetSpan().ToArray());
-            Assert.AreSequenceEqual(value2, ((Struct)iter.Value())[1].GetSpan().ToArray());
+            Assert.AreSequenceEqual(new byte[] { 0x02 }, ((Struct)iter.Value(out _))[0].GetSpan().ToArray());
+            Assert.AreSequenceEqual(value2, ((Struct)iter.Value(out _))[1].GetSpan().ToArray());
             Assert.IsFalse(iter.Next());
 
-            // renew: good.
+            // renew: validTill already expired
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            {
+                CallFromContract(snapshot, persistingBlock, caller, "renew",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = persistingBlock.Timestamp - 1 });
+            });
+
+            // renew: good, renew to the current timestamp (newTimestamp < oldTimestamp)
+            Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "renew",
+                new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
+                new ContractParameter(ContractParameterType.Integer) { Value = persistingBlock.Timestamp }));
+            ret = CallFromContract(snapshot, persistingBlock, caller, "getExpiration",
+                new ContractParameter(ContractParameterType.ByteArray) { Value = key1 });
+            Assert.AreEqual(new BigInteger(persistingBlock.Timestamp), ret?.GetInteger());
+
+            // renew: good, renew to the larger timestamp (newTimestamp > oldTimestamp)
             Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "renew",
                 new ContractParameter(ContractParameterType.ByteArray) { Value = key1 },
                 new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)validTillRenewed })!);
@@ -220,6 +254,66 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = CallFromContract(snapshot, persistingBlock, caller, "getExpiration",
                 new ContractParameter(ContractParameterType.ByteArray) { Value = key1 });
             Assert.AreEqual(BigInteger.Zero, ret?.GetInteger());
+        }
+
+        [TestMethod]
+        public void Test_PutGetRenewDelete_LargeKey()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var caller = NativeContract.GAS.Hash;
+
+            var maxTTL = (ulong)NativeContract.Policy.Call(snapshot, "getTemporaryStorageMaxTTL").GetInteger();
+            ulong now = 1;
+            var persistingBlock = CreatePersistingBlock(snapshot, now);
+
+            // Ensure large keys are properly handled by put (overwrite scenario), renew and delete.
+            foreach (int keyLen in new[] {
+                52, // last length fitting default 64-byte KeyBuilder.
+                53, // first length overflowing 64-byte KeyBuilder.
+                ApplicationEngine.MaxStorageKeySize // max allowed length.
+            })
+            {
+                byte[] keyRenew = new byte[keyLen];
+                keyRenew[0] = (byte)keyLen;
+                keyRenew[1] = 0x01;
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyRenew },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[0] },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)now }));
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "renew",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyRenew },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)(now + maxTTL / 2) }));
+                Assert.AreEqual(new BigInteger(now + maxTTL / 2), CallFromContract(snapshot, persistingBlock, caller, "getExpiration",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyRenew })?.GetInteger());
+
+                byte[] keyOverwrite = new byte[keyLen];
+                keyOverwrite[0] = (byte)keyLen;
+                keyOverwrite[1] = 0x02;
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyOverwrite },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[0] },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)now }));
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyOverwrite },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[] { 0x01 } },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)(now + maxTTL) }));
+                var val = CallFromContract(snapshot, persistingBlock, caller, "get",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyOverwrite });
+                Assert.IsInstanceOfType<ByteString>(val);
+                Assert.AreSequenceEqual(new byte[] { 0x01 }, val.GetSpan().ToArray());
+
+                byte[] keyDelete = new byte[keyLen];
+                keyDelete[0] = (byte)keyLen;
+                keyDelete[1] = 0x03;
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyDelete },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[0] },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)now }));
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "delete",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyDelete }));
+                Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "get",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = keyDelete }));
+            }
         }
 
         [TestMethod]
@@ -323,7 +417,7 @@ namespace Neo.UnitTests.SmartContract.Native
 
             List<byte[]> values = [];
             while (iter.Next())
-                values.Add(iter.Value().GetSpan().ToArray());
+                values.Add(iter.Value(out _).GetSpan().ToArray());
             Assert.AreEqual(freshCount, values.Count);
         }
 
@@ -348,8 +442,15 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.ByteArray) { Value = value },
                     new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)now + 2 * timePerBlock + i }));
             }
+            // Put large key to the storage.
+            byte[] largeKey = new byte[ApplicationEngine.MaxStorageKeySize];
+            largeKey[0] = 3 * count + 1;
+            Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "put",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = largeKey },
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = value },
+                    new ContractParameter(ContractParameterType.Integer) { Value = (BigInteger)now + 1 }));
 
-            // Check all values are retrievable at the current timestamp.
+            // Check all values (including large key) are retrievable at the current timestamp.
             for (int i = 0; i < 3 * count; i++)
             {
                 var ret = CallFromContract(snapshot, persistingBlock, caller, "get",
@@ -357,8 +458,12 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.IsInstanceOfType<ByteString>(ret);
                 Assert.AreSequenceEqual(value, ret.GetSpan().ToArray());
             }
+            var retLarge = CallFromContract(snapshot, persistingBlock, caller, "get",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = largeKey });
+            Assert.IsInstanceOfType<ByteString>(retLarge);
+            Assert.AreSequenceEqual(value, retLarge.GetSpan().ToArray());
 
-            // Run persist at (now + 2 * TimePerBlock + 2 * maxCleanupBatchSize). 2/3 of all items should be marked as stale and removed.
+            // Run persist at (now + 2 * TimePerBlock + 2 * maxCleanupBatchSize). 2/3 of all items plus large key should be marked as stale and removed.
             var script = new ScriptBuilder();
             script.EmitSysCall(ApplicationEngine.System_Contract_NativePostPersist);
 
@@ -380,6 +485,10 @@ namespace Neo.UnitTests.SmartContract.Native
                 var entry = engine.SnapshotCache.TryGet(key);
                 Assert.IsNull(entry);
             }
+            Assert.IsInstanceOfType<Null>(CallFromContract(snapshot, persistingBlock, caller, "get",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = largeKey }));
+            Assert.IsNull(engine.SnapshotCache.TryGet(new KeyBuilder(NativeContract.TemporaryStorage.Id, prefixRecord, 8 + ApplicationEngine.MaxStorageKeySize).AddLittleEndian(NativeContract.GAS.Id).Add(largeKey)));
+
             // Ensure the rest 1/3 of items are still retrievable.
             for (int i = 2 * count; i < 3 * count; i++)
             {
@@ -410,7 +519,7 @@ namespace Neo.UnitTests.SmartContract.Native
             var persistingBlock = CreatePersistingBlock(snapshot, 0);
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, persistingBlock, TestProtocolSettings.Default, TestGas);
 
-            var actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, lifetime, out var _);
+            var actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, 0, lifetime);
             Assert.AreEqual(expectedPrice, actualPrice);
         }
 
@@ -423,18 +532,138 @@ namespace Neo.UnitTests.SmartContract.Native
 
             byte[] key = new byte[1 + 4 + ApplicationEngine.MaxStorageKeySize];
             byte[] value = new byte[8 + ApplicationEngine.MaxStorageValueSize];
-            var actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, 0, out var _); // TTL: 0
+            var actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, 0, 0); // TTL: 0
             Assert.AreEqual(656_120_000, actualPrice);
-            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, PolicyContract.MaxTemporaryStorageMaxTTL / 10, out var _); // TTL: 10% of a year
+            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, PolicyContract.MaxTemporaryStorageMaxTTL / 10, 0); // TTL: 10% of a year
             Assert.AreEqual(656_120_000, actualPrice);
-            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, PolicyContract.MaxTemporaryStorageMaxTTL / 2, out var _); // TTL: 1/2 of a year
+            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, PolicyContract.MaxTemporaryStorageMaxTTL / 2, 0); // TTL: 1/2 of a year
             Assert.AreEqual(3_280_600_000, actualPrice);
-            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, PolicyContract.MaxTemporaryStorageMaxTTL, out var _); // TTL: year
+            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, PolicyContract.MaxTemporaryStorageMaxTTL, 0); // TTL: year
             Assert.AreEqual(6_561_200_000, actualPrice);
-            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, PolicyContract.MaxTemporaryStorageMaxTTL + 1, out var _); // TTL: >year
+            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, PolicyContract.MaxTemporaryStorageMaxTTL + 1, 0); // TTL: >year
             Assert.AreEqual(6_561_200_000, actualPrice);
-            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, key, value, ulong.MaxValue, out var _); // TTL: max
+            actualPrice = NativeContract.TemporaryStorage.CalculateStoragePrice(engine, null, key, value, ulong.MaxValue, 0); // TTL: max
             Assert.AreEqual(6_561_200_000, actualPrice);
+        }
+
+        [TestMethod]
+        public void Test_CalculateStoragePrice_EdgeCases()
+        {
+            const ulong timestamp = 1_000_000;
+            var snapshot = _snapshotCache.CloneCache();
+            var persistingBlock = CreatePersistingBlock(snapshot, timestamp);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, persistingBlock, TestProtocolSettings.Default, TestGas);
+
+            byte[] key = [0x00];
+            long price = NativeContract.Policy.GetStoragePrice(snapshot);
+            Assert.IsPositive(price);
+            ulong ttl = PolicyContract.MaxTemporaryStorageMaxTTL;
+            Assert.IsPositive(ttl);
+
+            // Existing record layout: 8 bytes of validTill + user value.
+            static StorageItem MakeRecord(ulong validTill, int valueLen)
+            {
+                byte[] recordValue = new byte[8 + valueLen];
+                BinaryPrimitives.WriteUInt64BigEndian(recordValue, validTill);
+
+                var item = new StorageItem { Value = recordValue };
+                return item;
+            }
+            long Calc(StorageItem record, byte[] k, byte[] v, ulong oldLifetime, ulong newLifetime)
+                => NativeContract.TemporaryStorage.CalculateStoragePrice(engine, record, k, v, oldLifetime, newLifetime);
+
+            var record = MakeRecord(timestamp + 1, 16); // not expired, 16 bytes of value.
+            byte[] value = new byte[16];
+
+            // Old part only (same value size): (16-1)/4+1 = 4 bytes charged for the whole TTL.
+            Assert.AreEqual(4 * price, Calc(record, key, value, ttl, 0));
+
+            // New part only: key and value are charged as for a new record for the whole TTL.
+            Assert.AreEqual(17 * price, Calc(record, key, value, 0, ttl));
+
+            // Both parts, half of TTL each.
+            Assert.AreEqual(4 * price / 2 + 17 * price / 2, Calc(record, key, value, ttl / 2, ttl / 2));
+
+            // Both parts, third of TTL each.
+            Assert.AreEqual(4 * price / 3 + 17 * price / 3, Calc(record, key, value, ttl / 3, ttl / 3));
+
+            // Minimum is the sum of the minimums of both parts.
+            Assert.AreEqual(4 * price / 10 + 17 * price / 10, Calc(record, key, value, 1, 1));
+
+            // Old part only with the minimal lifetime: 10% of the old price.
+            Assert.AreEqual(4 * price / 10, Calc(record, key, value, 1, 0));
+
+            // New part only with the minimal lifetime: 10% of the new price.
+            Assert.AreEqual(17 * price / 10, Calc(record, key, value, 0, 1));
+
+            // Both lifetimes are zero: the record is treated as newly-added and the minimal fee is charged.
+            Assert.AreEqual(17 * price / 10, Calc(null, key, value, 0, 0));
+
+            // Both lifetimes are zero: the record is treated as existing and the minimal fee is charged.
+            Assert.AreEqual(4 * price / 10, Calc(record, key, value, 0, 0));
+
+            // Lifetimes exceeding the max TTL are capped for each part independently.
+            Assert.AreEqual(4 * price, Calc(record, key, value, ttl * 2, 0));
+            Assert.AreEqual(17 * price, Calc(record, key, value, 0, ttl * 2));
+            Assert.AreEqual(4 * price + 17 * price, Calc(record, key, value, ulong.MaxValue, ulong.MaxValue));
+
+            // Value is bigger than the old one: old part is (16-1)/4+1 + (32-16) = 20 bytes, new part is 1+32 bytes.
+            byte[] bigValue = new byte[32];
+            Assert.AreEqual(20 * price, Calc(record, key, bigValue, ttl, 0));
+            Assert.AreEqual(33 * price, Calc(record, key, bigValue, 0, ttl));
+            Assert.AreEqual(53 * price, Calc(record, key, bigValue, ttl, ttl));
+
+            // Value is smaller than the old one: old part is (3-1)/4+1 = 1 byte, new part is 1+3 bytes.
+            byte[] smallValue = new byte[3];
+            Assert.AreEqual(1 * price, Calc(record, key, smallValue, ttl, 0));
+            Assert.AreEqual(4 * price, Calc(record, key, smallValue, 0, ttl));
+
+            // Value size is not a multiple of 4: (5-1)/4+1 = 2 bytes.
+            Assert.AreEqual(2 * price, Calc(record, key, new byte[5], ttl, 0));
+
+            // Empty value: the old part is free, the new part charges the key only.
+            byte[] emptyValue = [];
+            Assert.AreEqual(0L, Calc(record, key, emptyValue, ttl, 0));
+            Assert.AreEqual(1 * price, Calc(record, key, emptyValue, 0, ttl));
+            Assert.AreEqual(1 * price, Calc(record, key, emptyValue, ttl, ttl));
+            Assert.AreEqual(0L, Calc(record, key, emptyValue, 0, 0)); // for the existing record.
+            Assert.AreEqual(1 * price / 10, Calc(null, key, emptyValue, 0, 0)); // for the new record.
+
+            // Longer key is charged for the new part only.
+            byte[] longKey = new byte[ApplicationEngine.MaxStorageKeySize];
+            Assert.AreEqual(4 * price, Calc(record, longKey, value, ttl, 0));
+            Assert.AreEqual((longKey.Length + value.Length) * price, Calc(record, longKey, value, 0, ttl));
+
+            // Existing record with the empty value: nothing is charged at the "old" rate, so the whole value is charged.
+            var emptyRecord = MakeRecord(timestamp + 1, 0);
+            Assert.AreEqual(16 * price, Calc(emptyRecord, key, value, ttl, 0));
+            Assert.AreEqual(17 * price, Calc(emptyRecord, key, value, 0, ttl));
+
+            // The record is still traceable if validTill equals the current block timestamp.
+            Assert.AreEqual(4 * price, Calc(MakeRecord(timestamp, 16), key, value, ttl, 0));
+
+            // Expired record is treated as a missing one even for the "old" part.
+            var expired = MakeRecord(timestamp - 1, 16);
+            Assert.AreEqual(17 * price, Calc(expired, key, value, ttl, 0));
+            Assert.AreEqual(17 * price, Calc(expired, key, value, 0, ttl));
+            Assert.AreEqual(17 * price / 2, Calc(expired, key, value, ttl / 2, 0));
+
+            // Missing record is treated as a new one for the "old" part as well.
+            Assert.AreEqual(17 * price, Calc(null, key, value, ttl, 0));
+            Assert.AreEqual(17 * price, Calc(null, key, value, 0, ttl));
+            Assert.AreEqual(2 * 17 * price, Calc(null, key, value, ttl, ttl));
+
+            // Long oldLifetime with zero extension: full old price sohuld be charged.
+            Assert.AreEqual(4 * price, Calc(MakeRecord(timestamp + ttl, value.Length), key, value, ttl, 0));
+
+            // Long oldLifetime with short extension: full old price plus minimal new price sohuld be charged.
+            Assert.AreEqual(4 * price + 17 * price / 10, Calc(MakeRecord(timestamp + ttl, value.Length), key, value, ttl, 1));
+
+            // Put: zero old period with zero extension: minimal new price should be charged.
+            Assert.AreEqual(17 * price / 10, Calc(null, key, value, 0, 0));
+
+            // Renew: zero old period with zero extension.
+            Assert.AreEqual(4 * price / 10, Calc(MakeRecord(timestamp, value.Length), key, value, 0, 0));
         }
 
         private static StackItem CallFromContract(DataCache snapshot, Block persistingBlock, UInt160 caller, string method, params ContractParameter[] args)

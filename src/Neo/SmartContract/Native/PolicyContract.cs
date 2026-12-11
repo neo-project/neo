@@ -18,6 +18,7 @@ using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Manifest;
 using Neo.VM.Types;
 using System;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
@@ -103,6 +104,11 @@ namespace Neo.SmartContract.Native
         private const byte Prefix_MaxValidUntilBlockIncrement = 22;
         private const byte Prefix_MaxTraceableBlocks = 23;
         private const byte Prefix_TempStorageMaxTTL = 24;
+        /// <summary>
+        /// Storage prefix for committee-activated hardfork heights.
+        /// Key: raw case-sensitive hardfork name (e.g. <c>Iara</c>). Value: activation block height.
+        /// </summary>
+        private const byte Prefix_Hardfork = 25;
 
         private readonly StorageKey _feePerByte;
         private readonly StorageKey _execFeeFactor;
@@ -119,6 +125,9 @@ namespace Neo.SmartContract.Native
         private const string MillisecondsPerBlockChangedEventName = "MillisecondsPerBlockChanged";
         private const string RecoveredFundEventName = "RecoveredFund";
         private const string WhitelistChangedEventName = "WhitelistFeeChanged";
+        private const string HardforkActivationScheduledEventName = "HardforkActivationScheduled";
+        private const string AccountBlockedEventName = "AccountBlocked";
+        private const string AccountUnblockedEventName = "AccountUnblocked";
 
         [ContractEvent(Hardfork.HF_Echidna, 0, name: MillisecondsPerBlockChangedEventName,
             "old", ContractParameterType.Integer,
@@ -131,6 +140,12 @@ namespace Neo.SmartContract.Native
             "fee", ContractParameterType.Any
         )]
         [ContractEvent(Hardfork.HF_Faun, 2, name: RecoveredFundEventName, "account", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_Huyao, 3, name: HardforkActivationScheduledEventName,
+            "hardfork", ContractParameterType.String,
+            "activationHeight", ContractParameterType.Integer
+        )]
+        [ContractEvent(Hardfork.HF_Iara, 4, name: AccountBlockedEventName, "account", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_Iara, 5, name: AccountUnblockedEventName, "account", ContractParameterType.Hash160)]
         internal PolicyContract() : base()
         {
             _feePerByte = CreateStorageKey(Prefix_FeePerByte);
@@ -177,6 +192,17 @@ namespace Neo.SmartContract.Native
             if (hardfork == Hardfork.HF_Huyao)
             {
                 engine.SnapshotCache.Add(_tempStorageMaxTTL, new StorageItem(MaxTemporaryStorageMaxTTL));
+
+                // Persist config-managed A–H activation heights so later checks can use Policy storage.
+                foreach (Hardfork hf in Enum.GetValues<Hardfork>())
+                {
+                    if (hf > ProtocolSettings.LastConfigManagedHardfork)
+                        break;
+                    if (!engine.ProtocolSettings.Hardforks.TryGetValue(hf, out var height))
+                        continue;
+                    var key = CreateHardforkKey(hf);
+                    engine.SnapshotCache.Add(key, new StorageItem(height));
+                }
             }
             return ContractTask.CompletedTask;
         }
@@ -222,7 +248,22 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public BigInteger GetExecPicoFeeFactor(ApplicationEngine engine)
         {
-            return (BigInteger)engine.SnapshotCache[_execFeeFactor];
+            return GetExecFeeFactorWithDecimals(engine.ProtocolSettings, engine.SnapshotCache, engine.GetPersistingIndex());
+        }
+
+        /// <summary>
+        /// Gets the execution fee factor with the decimals defined in <see cref="ApplicationEngine.FeeFactor"/>.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used to check hardfork activation.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="index">The block index used to check hardfork activation.</param>
+        /// <returns>The execution fee factor multiplied by <see cref="ApplicationEngine.FeeFactor"/>.</returns>
+        public BigInteger GetExecFeeFactorWithDecimals(ProtocolSettings settings, IReadOnlyStore snapshot, uint index)
+        {
+            if (settings.IsHardforkEnabled(Hardfork.HF_Faun, index))
+                return (BigInteger)snapshot[_execFeeFactor];
+
+            return (BigInteger)snapshot[_execFeeFactor] * ApplicationEngine.FeeFactor;
         }
 
         /// <summary>
@@ -356,11 +397,9 @@ namespace Neo.SmartContract.Native
         /// <param name="contractHash">The contract to set the whitelist</param>
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         private void RemoveWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount)
         {
-            if (!CheckCommittee(engine)) throw new InvalidOperationException("Invalid committee signature");
-
             // Validate methods
             var contract = ContractManagement.GetContract(engine.SnapshotCache, contractHash)
                     ?? throw new InvalidOperationException("Is not a valid contract");
@@ -411,12 +450,10 @@ namespace Neo.SmartContract.Native
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
         /// <param name="fixedFee">Fixed execution fee</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         internal void SetWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount, long fixedFee)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(fixedFee, nameof(fixedFee));
-
-            if (!CheckCommittee(engine)) throw new InvalidOperationException("Invalid committee signature");
 
             // Validate methods
             var contract = ContractManagement.GetContract(engine.SnapshotCache, contractHash)
@@ -449,12 +486,11 @@ namespace Neo.SmartContract.Native
         /// <param name="value">The block generation time in milliseconds. Must be between 1 and MaxBlockGenTime.</param>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the provided value is outside the allowed range.</exception>
         /// <exception cref="InvalidOperationException">Thrown when the caller is not a committee member.</exception>
-        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
-        public void SetMillisecondsPerBlock(ApplicationEngine engine, uint value)
+        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        internal void SetMillisecondsPerBlock(ApplicationEngine engine, uint value)
         {
             if (value == 0 || value > MaxMillisecondsPerBlock)
                 throw new ArgumentOutOfRangeException(nameof(value), $"MillisecondsPerBlock must be between [1, {MaxMillisecondsPerBlock}], got {value}");
-            AssertCommittee(engine);
 
             var oldTime = GetMillisecondsPerBlock(engine.SnapshotCache);
             engine.SnapshotCache.GetAndChange(_millisecondsPerBlock)!.Set(value);
@@ -466,39 +502,39 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the fee for attribute before Echidna hardfork. NotaryAssisted attribute type not supported.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type excluding <see cref="TransactionAttributeType.NotaryAssisted"/></param>
         /// <param name="value">Attribute fee value</param>
         /// <returns>The fee for attribute.</returns>
-        [ContractMethod(true, Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee")]
-        private void SetAttributeFeeV0(ApplicationEngine engine, byte attributeType, uint value)
+        [ContractMethod(true, Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee", CommitteeOnly = true)]
+        private void SetAttributeFeeV0(DataCache snapshot, byte attributeType, uint value)
         {
-            SetAttributeFee(engine, attributeType, value, false);
+            SetAttributeFee(snapshot, attributeType, value, false);
         }
 
         /// <summary>
         /// Sets the fee for attribute after Echidna hardfork. NotaryAssisted attribute type supported.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type excluding <see cref="TransactionAttributeType.NotaryAssisted"/></param>
         /// <param name="value">Attribute fee value</param>
         /// <returns>The fee for attribute.</returns>
-        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee")]
-        private void SetAttributeFeeV1(ApplicationEngine engine, byte attributeType, uint value)
+        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "setAttributeFee", CommitteeOnly = true)]
+        private void SetAttributeFeeV1(DataCache snapshot, byte attributeType, uint value)
         {
-            SetAttributeFee(engine, attributeType, value, true);
+            SetAttributeFee(snapshot, attributeType, value, true);
         }
 
         /// <summary>
         /// Generic handler for SetAttributeFeeV0 and SetAttributeFeeV1 that
         /// gets the fee for attribute.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="attributeType">Attribute type</param>
         /// <param name="value">Attribute fee value</param>
         /// <param name="allowNotaryAssisted">Whether to support <see cref="TransactionAttributeType.NotaryAssisted"/> attribute type.</param>
         /// <returns>The fee for attribute.</returns>
-        private void SetAttributeFee(ApplicationEngine engine, byte attributeType, uint value, bool allowNotaryAssisted)
+        private void SetAttributeFee(DataCache snapshot, byte attributeType, uint value, bool allowNotaryAssisted)
         {
             if (!Enum.IsDefined(typeof(TransactionAttributeType), attributeType) ||
                 (!allowNotaryAssisted && attributeType == (byte)(TransactionAttributeType.NotaryAssisted)))
@@ -509,22 +545,19 @@ namespace Neo.SmartContract.Native
             if (value > MaxAttributeFee)
                 throw new ArgumentOutOfRangeException(nameof(value), $"AttributeFee must be less than {MaxAttributeFee}");
 
-            AssertCommittee(engine);
-
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_AttributeFee, attributeType), () => new StorageItem(DefaultAttributeFee)).Set(value);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_AttributeFee, attributeType), () => new StorageItem(DefaultAttributeFee)).Set(value);
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetFeePerByte(ApplicationEngine engine, long value)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetFeePerByte(DataCache snapshot, long value)
         {
             if (value < 0 || value > 1_00000000)
                 throw new ArgumentOutOfRangeException(nameof(value), $"FeePerByte must be between [0, 100000000], got {value}");
-            AssertCommittee(engine);
 
-            engine.SnapshotCache.GetAndChange(_feePerByte)!.Set(value);
+            snapshot.GetAndChange(_feePerByte)!.Set(value);
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetExecFeeFactor(ApplicationEngine engine, ulong value)
         {
             // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
@@ -533,70 +566,60 @@ namespace Neo.SmartContract.Native
             if (value == 0 || value > maxValue)
                 throw new ArgumentOutOfRangeException(nameof(value), $"ExecFeeFactor must be between [1, {maxValue}], got {value}");
 
-            AssertCommittee(engine);
             engine.SnapshotCache.GetAndChange(_execFeeFactor)!.Set(value);
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetStoragePrice(ApplicationEngine engine, uint value)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetStoragePrice(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxStoragePrice)
                 throw new ArgumentOutOfRangeException(nameof(value), $"StoragePrice must be between [1, {MaxStoragePrice}], got {value}");
-            AssertCommittee(engine);
 
-            engine.SnapshotCache.GetAndChange(_storagePrice)!.Set(value);
+            snapshot.GetAndChange(_storagePrice)!.Set(value);
         }
 
-        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetMaxValidUntilBlockIncrement(ApplicationEngine engine, uint value)
+        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetMaxValidUntilBlockIncrement(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxMaxValidUntilBlockIncrement)
                 throw new ArgumentOutOfRangeException(nameof(value), $"MaxValidUntilBlockIncrement must be between [1, {MaxMaxValidUntilBlockIncrement}], got {value}");
-            var mtb = GetMaxTraceableBlocks(engine.SnapshotCache);
+            var mtb = GetMaxTraceableBlocks(snapshot);
             if (value >= mtb)
                 throw new InvalidOperationException($"MaxValidUntilBlockIncrement must be lower than MaxTraceableBlocks ({value} vs {mtb})");
-            AssertCommittee(engine);
-
-            engine.SnapshotCache.GetAndChange(_maxValidUntilBlockIncrement)!.Set(value);
+            snapshot.GetAndChange(_maxValidUntilBlockIncrement)!.Set(value);
         }
 
         /// <summary>
         /// Sets the length of the chain accessible to smart contracts.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">MaxTraceableBlocks value.</param>
-        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetMaxTraceableBlocks(ApplicationEngine engine, uint value)
+        [ContractMethod(Hardfork.HF_Echidna, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetMaxTraceableBlocks(DataCache snapshot, uint value)
         {
             if (value == 0 || value > MaxMaxTraceableBlocks)
                 throw new ArgumentOutOfRangeException(nameof(value), $"MaxTraceableBlocks must be between [1, {MaxMaxTraceableBlocks}], got {value}");
 
-            var oldVal = GetMaxTraceableBlocks(engine.SnapshotCache);
+            var oldVal = GetMaxTraceableBlocks(snapshot);
             if (value > oldVal)
                 throw new InvalidOperationException($"MaxTraceableBlocks can not be increased (old {oldVal}, new {value})");
 
-            var mVUBIncrement = GetMaxValidUntilBlockIncrement(engine.SnapshotCache);
+            var mVUBIncrement = GetMaxValidUntilBlockIncrement(snapshot);
             if (value <= mVUBIncrement)
                 throw new InvalidOperationException($"MaxTraceableBlocks must be larger than MaxValidUntilBlockIncrement ({value} vs {mVUBIncrement})");
 
-            AssertCommittee(engine);
-
-            engine.SnapshotCache.GetAndChange(_maxTraceableBlocks)!.Set(value);
+            snapshot.GetAndChange(_maxTraceableBlocks)!.Set(value);
         }
 
-        [ContractMethod(true, Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "blockAccount")]
+        [ContractMethod(true, Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "blockAccount", CommitteeOnly = true)]
         private async ContractTask<bool> BlockAccountV0(ApplicationEngine engine, UInt160 account)
         {
-            AssertCommittee(engine);
-
             return await BlockAccountInternal(engine, account);
         }
 
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, Name = "blockAccount")]
+        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, Name = "blockAccount", CommitteeOnly = true)]
         private async ContractTask<bool> BlockAccountV1(ApplicationEngine engine, UInt160 account)
         {
-            AssertCommittee(engine);
-
             return await BlockAccountInternal(engine, account);
         }
 
@@ -609,25 +632,41 @@ namespace Neo.SmartContract.Native
             if (engine.SnapshotCache.Contains(key)) return false;
 
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
-                await NEO.VoteInternal(engine, account, null);
+                await NEO.VoteInternal(engine, account, null,
+                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
                 : new StorageItem([]));
 
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
+                engine.SendNotification(Hash, AccountBlockedEventName, [new ByteString(account.ToArray())]);
+
             return true;
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private bool UnblockAccount(ApplicationEngine engine, UInt160 account)
+        [ContractMethod(true, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "unblockAccount", CommitteeOnly = true)]
+        private bool UnblockAccountV0(DataCache snapshot, UInt160 account)
         {
-            AssertCommittee(engine);
+            return UnblockAccountInternal(snapshot, account);
+        }
 
+        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, Name = "unblockAccount", CommitteeOnly = true)]
+        private bool UnblockAccountV1(ApplicationEngine engine, UInt160 account)
+        {
+            if (!UnblockAccountInternal(engine.SnapshotCache, account)) return false;
+
+            engine.SendNotification(Hash, AccountUnblockedEventName, [new ByteString(account.ToArray())]);
+            return true;
+        }
+
+        private bool UnblockAccountInternal(DataCache snapshot, UInt160 account)
+        {
             var key = CreateStorageKey(Prefix_BlockedAccount, account);
-            if (!engine.SnapshotCache.Contains(key)) return false;
+            if (!snapshot.Contains(key)) return false;
 
-            engine.SnapshotCache.Delete(key);
+            snapshot.Delete(key);
             return true;
         }
 
@@ -706,6 +745,88 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the block height at which a hardfork was activated via committee transaction,
+        /// or <see langword="null"/> if the hardfork is unknown or not scheduled on-chain.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hardfork">The raw hardfork name (e.g. <c>Iara</c>).</param>
+        [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
+        public BigInteger? GetHardforkActivationHeight(IReadOnlyStore snapshot, string hardfork)
+        {
+            if (!Hardforks.TryParseExact(hardfork, out var hf))
+                return null;
+            if (!TryGetActivationHeightFromStorage(snapshot, hf, out var height))
+                return null;
+            return height;
+        }
+
+        /// <summary>
+        /// Activates a hardfork via committee-signed transaction. Activation takes effect
+        /// since activationDelay blocks after the persisting block that includes this call.
+        /// If the specified hardfork is already scheduled, it reschedules the activation
+        /// height.
+        /// </summary>
+        /// <remarks>
+        /// Introduced with <see cref="Hardfork.HF_Huyao"/>. Hardforks up to and including
+        /// Huyao remain configuration-based; only later hardforks may be activated this way.
+        /// Unknown hardfork names throw <see cref="UnknownHardforkException"/> after the
+        /// committee check so outdated nodes stop following the chain until they upgrade.
+        /// </remarks>
+        /// <param name="engine">The execution engine.</param>
+        /// <param name="hardfork">The raw hardfork name to activate (e.g. <c>Iara</c>).</param>
+        /// <param name="activationDelay">The number of blocks to pass before the hardfork activation.</param>
+        [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        private void ActivateHardfork(ApplicationEngine engine, string hardfork, uint activationDelay)
+        {
+            if (activationDelay < 1)
+                throw new ArgumentOutOfRangeException(nameof(activationDelay), "Hardfork activation delay should be positive.");
+
+            if (!Hardforks.TryParseExact(hardfork, out var hf))
+                throw new UnknownHardforkException(hardfork);
+
+            // Config-managed hardforks (through Huyao) cannot be activated via Policy.
+            if (hf <= ProtocolSettings.LastConfigManagedHardfork)
+                throw new InvalidOperationException(
+                    $"Hardfork {hardfork} must be activated via ProtocolSettings configuration, not Policy.");
+
+            if (engine.PersistingBlock is null)
+                throw new InvalidOperationException("Cannot activate hardfork without a persisting block.");
+
+            var activationHeight = checked(engine.PersistingBlock.Index + activationDelay);
+            if (TryGetActivationHeightFromStorage(engine.SnapshotCache, hf, out var existingHeight))
+            {
+                // Already active at or before this block, or no-op reschedule to the same height.
+                if (existingHeight <= engine.PersistingBlock.Index || existingHeight == activationHeight)
+                    throw new InvalidOperationException($"Hardfork {hardfork} is already scheduled at {existingHeight}.");
+            }
+
+            // Ensure the new activation height is aligned with other scheduled hardfork heights.
+            bool ancestorScheduled = false;
+            foreach (var (otherKey, value) in engine.SnapshotCache.Find(CreateStorageKey(Prefix_Hardfork), SeekDirection.Forward))
+            {
+                var other = otherKey.Key[1..].Span.ToStrictUtf8String();
+                if (!Hardforks.TryParseExact(other, out var otherHF))
+                    throw new InvalidOperationException($"An unknown hardfork {other} is found in the Policy storage.");
+
+                var otherHeight = (uint)(BigInteger)value;
+                if ((otherHF < hf && otherHeight > activationHeight) || (otherHF > hf && otherHeight < activationHeight))
+                    throw new InvalidOperationException($"Hardfork {hardfork} scheduled at {activationHeight} conflicts with hardfork {Hardforks.GetName(otherHF)} scheduled at {otherHeight}.");
+
+                if (otherHF == hf - 1)
+                    ancestorScheduled = true;
+            }
+
+            // Ensure continuity is preserved: the previous hardfork must be scheduled and must have lower height.
+            if (!ancestorScheduled)
+                throw new InvalidOperationException($"Hardfork-ancestor is not scheduled yet.");
+
+            engine.SnapshotCache.GetAndChange(CreateHardforkKey(hf), () => new StorageItem()).Set(activationHeight);
+
+            engine.SendNotification(Hash, HardforkActivationScheduledEventName,
+                [hardfork, activationHeight]);
+        }
+
+        /// <summary>
         /// Gets the maximum allowed TTL value for key-value records in the native TemporaryStorage contract.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
@@ -719,17 +840,77 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the maximum allowed TTL value for key-value records in the native TemporaryStorage contract.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">TemporaryStorageMaxTTL value.</param>
-        [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetTemporaryStorageMaxTTL(ApplicationEngine engine, ulong value)
+        [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetTemporaryStorageMaxTTL(DataCache snapshot, ulong value)
         {
             if (value > MaxTemporaryStorageMaxTTL)
                 throw new ArgumentOutOfRangeException(nameof(value), $"TemporaryStorageMaxTTL must be between [0, {MaxTemporaryStorageMaxTTL}], got {value}");
 
-            AssertCommittee(engine);
-
-            engine.SnapshotCache.GetAndChange(_tempStorageMaxTTL)!.Set(value);
+            snapshot.GetAndChange(_tempStorageMaxTTL)!.Set(value);
         }
+
+        /// <summary>
+        /// Tries to read the on-chain activation height for a hardfork.
+        /// </summary>
+        public bool TryGetActivationHeightFromStorage(IReadOnlyStore snapshot, Hardfork hardfork, out uint height)
+        {
+            var key = CreateHardforkKey(hardfork);
+            if (!snapshot.TryGet(key, out var item))
+            {
+                height = 0;
+                return false;
+            }
+
+            height = (uint)(BigInteger)item;
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves the activation height for a hardfork from settings and native Policy storage.
+        /// </summary>
+        /// <remarks>
+        /// After Huyao is enabled, A–H heights come from Policy (copied at Huyao
+        /// initialize). Until then they come from
+        /// <see cref="ProtocolSettings.Hardforks"/>. Later forks are always Policy-only.
+        /// </remarks>
+        /// <returns><see langword="true"/> if an activation height is defined.</returns>
+        public static bool TryGetActivationHeight(ProtocolSettings settings, IReadOnlyStore snapshot, Hardfork hardfork, uint currentIndex, out uint height)
+        {
+            if (hardfork > ProtocolSettings.LastConfigManagedHardfork)
+            {
+                if (Policy.TryGetActivationHeightFromStorage(snapshot, hardfork, out height))
+                    return true;
+                height = 0;
+                return false;
+            }
+
+            // At LastConfigManagedHardfork height we still can't fully rely on Policy storage because Policy has ID -7 and hence,
+            // Policy storage initialization is performed after previous 6 natives initialisation. If any of them need to use
+            // TryGetActivationHeight then they'll get an outdated info if we rely on Policy storage here. Hence, require
+            // LastConfigManagedHardfork to be enabled at the previous block (currentIndex-1) to be sure that Policy storage
+            // initialisation is completed.
+            if (currentIndex > 0 && settings.IsHardforkEnabled(ProtocolSettings.LastConfigManagedHardfork, currentIndex - 1))
+                return Policy.TryGetActivationHeightFromStorage(snapshot, hardfork, out height);
+
+            // If hardfork is not set in the configuration (with EnsureOmmitedHardforks applied over it), it is treated as disabled.
+            return settings.Hardforks.TryGetValue(hardfork, out height);
+        }
+
+        /// <summary>
+        /// Combined hardfork check: Policy storage for A–H once Huyao is enabled,
+        /// and for all later forks; otherwise <see cref="ProtocolSettings.Hardforks"/>.
+        /// </summary>
+        public static bool IsHardforkEnabled(ProtocolSettings settings, IReadOnlyStore snapshot, Hardfork hardfork, uint index)
+        {
+            if (!TryGetActivationHeight(settings, snapshot, hardfork, index, out var height))
+                return false;
+
+            return index >= height;
+        }
+
+        private StorageKey CreateHardforkKey(Hardfork hardfork)
+            => CreateStorageKey(Prefix_Hardfork, Hardforks.GetName(hardfork).ToStrictUtf8Bytes());
     }
 }

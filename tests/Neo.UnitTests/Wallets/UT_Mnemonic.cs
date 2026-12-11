@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Wallets;
 using System;
 using System.Globalization;
+using System.Text;
 
 namespace Neo.UnitTests.Wallets
 {
@@ -268,6 +269,63 @@ namespace Neo.UnitTests.Wallets
             Assert.AreEqual(expectedMnemonic, mnemonic.ToString());
             Assert.AreEqual(expectedMnemonic, Mnemonic.Parse(expectedMnemonic).ToString());
             Assert.AreSequenceEqual(seed, mnemonic.DeriveSeed(passphrase));
+        }
+
+        [TestMethod]
+        public void Parse_RoundTrip_AllCultures()
+        {
+            // Shared words such as English/French "abandon" live at different
+            // indices. Parse must use the selected wordlist, not a merged map.
+            byte[] entropy = Convert.FromHexString("00000000000000000000000000000000");
+            string[] cultures = ["en", "fr", "es", "it", "cs", "pt", "zh", "ja", "ko", "zh-Hant"];
+            foreach (var name in cultures)
+            {
+                var created = Mnemonic.Create(entropy, new CultureInfo(name));
+                var parsed = Mnemonic.Parse(created.ToString());
+                Assert.AreEqual(created.ToString(), parsed.ToString(), name);
+                Assert.AreSequenceEqual(created.DeriveSeed(), parsed.DeriveSeed());
+            }
+        }
+
+        [TestMethod]
+        public void Parse_ComposedForm_Succeeds()
+        {
+            // The wordlists are stored in NFKD, as BIP-39 requires, but a phrase typed on a
+            // keyboard is usually composed (NFC): "á" as U+00E1, Hangul as precomposed syllables.
+            byte[] entropy = Convert.FromHexString("9e885d952ad362caeb4efe34a8e91bd2");
+            string[] cultures = ["es", "fr", "ja", "ko"];
+            foreach (var name in cultures)
+            {
+                var created = Mnemonic.Create(entropy, new CultureInfo(name));
+                string composed = created.ToString().Normalize(NormalizationForm.FormC);
+                Assert.AreNotEqual(created.ToString(), composed, name);
+                var parsed = Mnemonic.Parse(composed);
+                Assert.AreEqual(created.ToString(), parsed.ToString(), name);
+                Assert.AreSequenceEqual(created.DeriveSeed(), parsed.DeriveSeed());
+            }
+        }
+
+        [TestMethod]
+        public void Parse_EnglishMnemonicOfFrenchSharedWords_Succeeds()
+        {
+            // All 12 words exist in both the English and French lists, at different indexes.
+            // The entropy is valid English and invalid French, so Parse must accept it.
+            byte[] entropy = Convert.FromHexString("19649487be13dfe8369b8a56187d3910");
+            const string phrase = "bonus caution capable label digital village surprise image figure sentence exact capable";
+            Mnemonic created = Mnemonic.Create(entropy, new CultureInfo("en"));
+            Assert.AreEqual(phrase, created.ToString());
+
+            Mnemonic parsed = Mnemonic.Parse(phrase);
+            Assert.AreEqual(phrase, parsed.ToString());
+        }
+
+        [TestMethod]
+        public void Parse_SharedWordsWithBadChecksum_Throws()
+        {
+            // "abandon" is in both English and French. Twelve of them fail every checksum,
+            // so a miss on the earlier wordlist must still reject the phrase.
+            const string phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+            Assert.ThrowsExactly<ArgumentException>(() => Mnemonic.Parse(phrase));
         }
     }
 }
