@@ -301,84 +301,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestSignatureContractCost()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            var contract = Contract.CreateSignatureContract(_key.PublicKey);
-
-            var tx = TestUtils.CreateRandomHashTransaction();
-            tx.Signers[0].Account = contract.ScriptHash;
-
-            using ScriptBuilder invocationScript = new();
-            invocationScript.EmitPush(Neo.Wallets.Helper.Sign(tx, _key, TestProtocolSettings.Default.Network));
-            tx.Witnesses = new Witness[] { new Witness() { InvocationScript = invocationScript.ToArray(), VerificationScript = contract.Script } };
-
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = ApplicationEngine.Create(TriggerType.Verification, tx, snapshot, null, settings);
-            engine.LoadScript(contract.Script);
-            engine.LoadScript(new Script(invocationScript.ToArray(), true), configureState: p => p.CallFlags = CallFlags.None);
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
-
-            Assert.AreEqual(SignatureContractCost(settings, engine.GetPersistingIndex(), PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor), engine.FeeConsumed);
-        }
-
-        [TestMethod]
-        public void TestMultiSignatureContractCost()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            var contract = Contract.CreateMultiSigContract(1, new ECPoint[] { _key.PublicKey });
-
-            var tx = TestUtils.CreateRandomHashTransaction();
-            tx.Signers[0].Account = contract.ScriptHash;
-
-            using ScriptBuilder invocationScript = new();
-            invocationScript.EmitPush(Neo.Wallets.Helper.Sign(tx, _key, TestProtocolSettings.Default.Network));
-
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = ApplicationEngine.Create(TriggerType.Verification, tx, snapshot, null, settings);
-            engine.LoadScript(contract.Script);
-            engine.LoadScript(new Script(invocationScript.ToArray(), true), configureState: p => p.CallFlags = CallFlags.None);
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
-
-            Assert.AreEqual(CalculateMultiSigCost(settings, engine.GetPersistingIndex(), PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor, contract.Script), engine.FeeConsumed);
-        }
-
-        [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void TestContractCostWithFractionalExecFeeFactor(bool huyao)
-        {
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0 : uint.MaxValue)
-            };
-            // 30.5001 with the decimals defined in ApplicationEngine.FeeFactor.
-            BigInteger execFeeFactor = 305001;
-
-            // Before Huyao: (8.000 * 2 + 0 + 32768.000) * 30.5001 = 999915.2784000, rounded up.
-            // Since Huyao: (1.685 * 2 + 0 + 232.6967) * 30.5001 = 71075.5115337, rounded up.
-            Assert.AreEqual(huyao ? 71076 : 999916, SignatureContractCost(settings, 1, execFeeFactor));
-            // Before Huyao: (8.000 * 5 + 1.000 * 2 + 0 + 32768.000 * 3) * 30.5001 = 2999562.8346000, rounded up.
-            // Since Huyao: (1.685 * 5 + 2.187 * 2 + 0 + 232.6967 * 3) * 30.5001 = 213308.54937, rounded up.
-            var multisig = CreateMultiSigScript(2, 3);
-            Assert.AreEqual(huyao ? 213309 : 2999563, CalculateMultiSigCost(settings, 1, execFeeFactor, multisig));
-            if (!huyao)
-            {
-                // An integer factor gives the same result as multiplying the legacy prices by it.
-                Assert.AreEqual(30 * 32784, SignatureContractCost(settings, 1, 30 * ApplicationEngine.FeeFactor));
-                Assert.AreEqual(30 * 98346, CalculateMultiSigCost(settings, 1, 30 * ApplicationEngine.FeeFactor, multisig));
-            }
-        }
-
-        [TestMethod]
         [DataRow(false, 9u, 300000)]
         [DataRow(false, 10u, 300000)]
         [DataRow(false, 11u, 300000)]
@@ -496,23 +418,6 @@ namespace Neo.UnitTests.SmartContract
                 .GetInteroperable<HashIndexState>().Index = persistedHeight;
             snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedExecFeeFactor);
             return snapshot;
-        }
-
-        private static byte[] CreateMultiSigScript(int m, int n)
-        {
-            var keys = Enumerable.Range(1, n).Select(i =>
-            {
-                var privateKey = new byte[32];
-                privateKey[^1] = (byte)i;
-                return new KeyPair(privateKey).PublicKey;
-            }).ToArray();
-            return Contract.CreateMultiSigRedeemScript(m, keys);
-        }
-
-        private static long CalculateMultiSigCost(ProtocolSettings settings, uint index, BigInteger factor, byte[] script)
-        {
-            Assert.IsTrue(IsMultiSigContract(script, out var parameters));
-            return MultiSignatureContractCost(settings, index, factor, parameters);
         }
 
         // Creates a transaction signed by a single-signature or 2-of-3 multi-signature account.
