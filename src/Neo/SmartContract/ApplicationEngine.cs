@@ -37,7 +37,6 @@ namespace Neo.SmartContract
     public partial class ApplicationEngine : ExecutionEngine
     {
         protected static readonly JumpTable DefaultJumpTable = ComposeDefaultJumpTable();
-        protected static readonly JumpTable NotEchidnaJumpTable = ComposeNotEchidnaJumpTable();
         protected static readonly JumpTable NotGorgonJumpTable = ComposeNotGorgonJumpTable();
         protected static readonly JumpTable NotHuyaoJumpTable = ComposeNotHuyaoJumpTable();
 
@@ -267,7 +266,6 @@ namespace Neo.SmartContract
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
 
             var persistingIndex = GetPersistingIndex();
-
             if (snapshotCache is null || persistingIndex == 0)
             {
                 // Policy storage isn't available yet (genesis or no snapshot): fall back to the defaults.
@@ -332,15 +330,6 @@ namespace Neo.SmartContract
             return table;
         }
 
-        public static JumpTable ComposeNotEchidnaJumpTable()
-        {
-            var table = ComposeNotGorgonJumpTable();
-
-            table[OpCode.SUBSTR] = VulnerableSubStr;
-
-            return table;
-        }
-
         public static JumpTable ComposeNotGorgonJumpTable()
         {
             var table = ComposeNotHuyaoJumpTable();
@@ -362,10 +351,28 @@ namespace Neo.SmartContract
         {
             var table = ComposeDefaultJumpTable();
 
+            table[OpCode.CALLA] = CallA_BeforeHuyao;
+            table[OpCode.EQUAL] = Equal_BeforeHuyao;
+            table[OpCode.NOTEQUAL] = NotEqual_BeforeHuyao;
+
             // Before https://github.com/neo-project/neo-vm/pull/606
             table[OpCode.SETITEM] = SetItem_Before606;
+            // Before https://github.com/neo-project/neo-vm/pull/575
+            table[OpCode.ROLL] = Roll_Before575;
 
             return table;
+        }
+
+        private static void Roll_Before575(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
+        {
+            var stack = engine.CurrentContext!.EvaluationStack;
+            if (stack.Count == 1 && stack.Peek().GetInteger().IsZero)
+            {
+                engine.Pop();
+                return;
+            }
+
+            DefaultJumpTable.Roll(engine, instruction, ref runStats);
         }
 
         private static void Remove_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
@@ -459,19 +466,13 @@ namespace Neo.SmartContract
             }
         }
 
-        private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
+        private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats _)
         {
-            var value = engine.PopNoRef();
-            var nClonedItems = 0;
-            var (r1, r2) = (engine.ReferenceCounter.Count, engine.ReferenceCounter.Count);
+            var value = engine.Pop();
             if (value is Struct s)
             {
-                engine.ReferenceCounter.RemoveStackReference(value);
-                r2 = engine.ReferenceCounter.Count;
-                value = s.Clone(engine.Limits, out nClonedItems);
-                engine.ReferenceCounter.AddStackReference(value);
+                value = s.Clone(engine.Limits, out var _);
             }
-            var r3 = engine.ReferenceCounter.Count;
             var key = engine.Pop<PrimitiveType>();
             var x = engine.Pop();
             switch (x)
@@ -481,19 +482,15 @@ namespace Neo.SmartContract
                         var index = key.GetInteger();
                         if (index < 0 || index >= array.Count)
                         {
-                            engine.ReferenceCounter.RemoveStackReference(value);
-                            var r4 = engine.ReferenceCounter.Count;
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int refsDelta);
-                            runStats.CollectRefDelta((r1 - r2) + (r3 - r2) + (r3 - r4) + refsDelta);
-                            runStats.CollectClonedItems(nClonedItems);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
                             return;
                         }
                         var i = (int)index;
                         if (array.IsStackReferenced)
                             engine.ReferenceCounter.RemoveStackReference(array[i]);
-                        else
-                            engine.ReferenceCounter.RemoveStackReference(value);
                         array[i] = value;
+                        if (array.IsStackReferenced)
+                            engine.ReferenceCounter.AddStackReference(value);
                         break;
                     }
                 case Map map:
@@ -508,22 +505,17 @@ namespace Neo.SmartContract
                             {
                                 engine.ReferenceCounter.AddStackReference(key);
                             }
+                            engine.ReferenceCounter.AddStackReference(value);
                         }
-                        else
-                            engine.ReferenceCounter.RemoveStackReference(value);
                         map[key] = value;
                         break;
                     }
                 case Buffer buffer:
                     {
-                        engine.ReferenceCounter.RemoveStackReference(value);
                         var index = key.GetInteger();
                         if (index < 0 || index >= buffer.Size)
                         {
-                            var r4 = engine.ReferenceCounter.Count;
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int refsDelta);
-                            runStats.CollectRefDelta((r1 - r2) + (r3 - r2) + (r3 - r4) + refsDelta);
-                            runStats.CollectClonedItems(nClonedItems);
+                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
                             return;
                         }
                         if (value is not PrimitiveType p)
@@ -537,8 +529,6 @@ namespace Neo.SmartContract
                 default:
                     throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
             }
-            runStats.CollectRefDelta((r1 - r2) + (r3 - r2) + (r3 - engine.ReferenceCounter.Count));
-            runStats.CollectClonedItems(nClonedItems);
         }
 
         private static void PickItem_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats _)
@@ -835,7 +825,7 @@ namespace Neo.SmartContract
         protected override void ContextUnloaded(ExecutionContext context)
         {
             base.ContextUnloaded(context);
-            if (context.Script != CurrentContext?.Script)
+            if (!ReferenceEquals(context.Script, CurrentContext?.Script))
             {
                 ExecutionContextState state = context.GetState<ExecutionContextState>();
                 if (UncaughtException is null)
@@ -905,14 +895,7 @@ namespace Neo.SmartContract
             }
             else
             {
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                {
-                    jumpTable = NotEchidnaJumpTable;
-                }
-                else
-                {
-                    jumpTable = NotGorgonJumpTable;
-                }
+                jumpTable = NotGorgonJumpTable;
             }
 
             var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable)
@@ -920,33 +903,6 @@ namespace Neo.SmartContract
 
             InstanceHandler?.Invoke(engine);
             return engine;
-        }
-
-        /// <summary>
-        /// Extracts a substring from the specified buffer and pushes it onto the evaluation stack.
-        /// <see cref="OpCode.SUBSTR"/>
-        /// </summary>
-        /// <param name="engine">The execution engine.</param>
-        /// <param name="instruction">The instruction being executed.</param>
-        /// <param name="_">The opcode parameters for dynamic pricing (unused).</param>
-        /// <remarks>Pop 3, Push 1</remarks>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void VulnerableSubStr(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var count = (int)engine.Pop().GetInteger();
-            if (count < 0)
-                throw new InvalidOperationException($"The count can not be negative for {nameof(OpCode.SUBSTR)}, count: {count}.");
-            var index = (int)engine.Pop().GetInteger();
-            if (index < 0)
-                throw new InvalidOperationException($"The index can not be negative for {nameof(OpCode.SUBSTR)}, index: {index}.");
-            var x = engine.Pop().GetSpan();
-            // Note: here it's the main change
-            if (index + count > x.Length)
-                throw new InvalidOperationException($"The index + count is out of range for {nameof(OpCode.SUBSTR)}, index: {index}, count: {count}, {index + count}/[0, {x.Length}].");
-
-            Buffer result = new(count);
-            x.Slice(index, count).CopyTo(result.InnerBuffer.Span);
-            engine.Push(result);
         }
 
         /// <summary>
@@ -991,7 +947,7 @@ namespace Neo.SmartContract
         {
             // Set default execution context state
             var state = context.GetState<ExecutionContextState>();
-            state.ScriptHash ??= ((ReadOnlyMemory<byte>)context.Script).Span.ToScriptHash();
+            state.ScriptHash ??= context.Script.ToScriptHash();
             invocationCounter.TryAdd(state.ScriptHash, 1);
             base.LoadContext(context);
             Diagnostic?.ContextLoaded(context);

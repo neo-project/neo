@@ -422,7 +422,7 @@ namespace Neo.UnitTests.Network.P2P
             session.IndexTasks.Add(blockB.Index, TimeProvider.Current.UtcNow);
             peer.Send(taskManager, blockB);
 
-            peer.FishForMessage(m => m is Tcp.Abort, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            peer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             Sys.Stop(taskManager);
         }
@@ -440,11 +440,11 @@ namespace Neo.UnitTests.Network.P2P
             var block = CreateBlock(currentHeight + 1);
 
             session.IndexTasks.Add(block.Index, TimeProvider.Current.UtcNow);
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
-            // Deliver the same block again for the same index.
+            // Deliver the same block again for the same index after the first task is completed.
             session.IndexTasks.Add(block.Index, TimeProvider.Current.UtcNow);
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsTrue(session.ReceivedBlockHashes.TryGetValue(block.Index, out var storedHash));
             Assert.AreEqual(block.Hash, storedHash);
@@ -526,7 +526,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsFalse(GetGlobalIndexTasks(taskManager).ContainsKey(index), "An unsolicited in-window block must still complete global index bookkeeping so the height can be retried.");
 
             unsolicitedPeer.Send(taskManager, new Blockchain.RelayResult(block, VerifyResult.Invalid));
-            unsolicitedPeer.FishForMessage(m => m is Tcp.Abort, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            unsolicitedPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // skip GetHeaders
 
@@ -562,7 +562,7 @@ namespace Neo.UnitTests.Network.P2P
 
             taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid), peer.Ref);
 
-            peer.FishForMessage(m => m is Tcp.Abort, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            peer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             Sys.Stop(taskManager);
         }
@@ -587,7 +587,7 @@ namespace Neo.UnitTests.Network.P2P
 
             taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid), peer.Ref);
 
-            peer.FishForMessage(m => m is Tcp.Abort, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            peer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             Sys.Stop(taskManager);
         }
@@ -637,7 +637,7 @@ namespace Neo.UnitTests.Network.P2P
 
             taskManager.Receive(new Blockchain.PersistCompleted(persistedBlock), peer.Ref);
 
-            peer.FishForMessage(m => m is Tcp.Abort, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            peer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             Sys.Stop(taskManager);
         }
@@ -1201,14 +1201,14 @@ namespace Neo.UnitTests.Network.P2P
                 session.IndexTasks[key] = TimeProvider.Current.UtcNow.AddMinutes(-5);
         }
 
-        // X holds [h+1, h+4] and never answers, Q holds [h+5, h+150] and delivers all of it.
+        // X holds [h+1, h+4] and never answers. Q requests up to its session limit and receives [h+5, h+150].
         private (Akka.TestKit.TestProbe x, Akka.TestKit.TestProbe q) SetupGapScenario(Akka.TestKit.TestActorRef<TaskManager> taskManager, uint height)
         {
             GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // Isolate index scheduling from header requests.
             var x = RegisterPeer(taskManager, height + 4);
             Assert.AreEqual(4, ExpectBlockRequest(x, height + 1).Count);
             var q = RegisterPeer(taskManager, height + 150);
-            Assert.AreEqual(146, ExpectBlockRequest(q, height + 5).Count);
+            Assert.AreEqual(TaskSession.MaxTasks, ExpectBlockRequest(q, height + 5).Count);
 
             for (uint i = 5; i <= 150; i++)
                 q.Send(taskManager, CreateBlock(height + i));
