@@ -126,6 +126,8 @@ namespace Neo.SmartContract.Native
         private const string RecoveredFundEventName = "RecoveredFund";
         private const string WhitelistChangedEventName = "WhitelistFeeChanged";
         private const string HardforkActivationScheduledEventName = "HardforkActivationScheduled";
+        private const string AccountBlockedEventName = "AccountBlocked";
+        private const string AccountUnblockedEventName = "AccountUnblocked";
 
         [ContractEvent(Hardfork.HF_Echidna, 0, name: MillisecondsPerBlockChangedEventName,
             "old", ContractParameterType.Integer,
@@ -142,6 +144,8 @@ namespace Neo.SmartContract.Native
             "hardfork", ContractParameterType.String,
             "activationHeight", ContractParameterType.Integer
         )]
+        [ContractEvent(Hardfork.HF_Iara, 4, name: AccountBlockedEventName, "account", ContractParameterType.Hash160)]
+        [ContractEvent(Hardfork.HF_Iara, 5, name: AccountUnblockedEventName, "account", ContractParameterType.Hash160)]
         internal PolicyContract() : base()
         {
             _feePerByte = CreateStorageKey(Prefix_FeePerByte);
@@ -654,11 +658,28 @@ namespace Neo.SmartContract.Native
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
                 : new StorageItem([]));
 
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
+                engine.SendNotification(Hash, AccountBlockedEventName, [new ByteString(account.ToArray())]);
+
             return true;
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private bool UnblockAccount(ApplicationEngine engine, UInt160 account)
+        [ContractMethod(true, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, Name = "unblockAccount")]
+        private bool UnblockAccountV0(ApplicationEngine engine, UInt160 account)
+        {
+            return UnblockAccountInternal(engine, account);
+        }
+
+        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, Name = "unblockAccount")]
+        private bool UnblockAccountV1(ApplicationEngine engine, UInt160 account)
+        {
+            if (!UnblockAccountInternal(engine, account)) return false;
+
+            engine.SendNotification(Hash, AccountUnblockedEventName, [new ByteString(account.ToArray())]);
+            return true;
+        }
+
+        private bool UnblockAccountInternal(ApplicationEngine engine, UInt160 account)
         {
             AssertCommittee(engine);
 
