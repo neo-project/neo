@@ -30,19 +30,5 @@ namespace Neo
         /// A strict UTF8 encoding used in NEO system.
         /// </summary>
         public static Encoding StrictUTF8 => StringExtensions.StrictUTF8;
-
-        /// <summary>
-        /// Writes a log.
-        /// </summary>
-        /// <param name="source">The source of the log. Used to identify the producer of the log.</param>
-        /// <param name="level">The level of the log.</param>
-        /// <param name="message">The message of the log.</param>
-        [Obsolete("Use Logs.GetLogger(source) instead.")]
-        public static void Log(string source, LogLevel level, object message)
-        {
-            if ((int)level < (int)LogLevel) return;
-
-            Logging?.Invoke(source, level, message);
-        }
     }
 }

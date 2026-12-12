@@ -61,20 +61,6 @@ namespace Neo.Cryptography
         /// </summary>
         /// <param name="message">The message to be signed.</param>
         /// <param name="priKey">The private key to be used.</param>
-        /// <param name="ecCurve">The <see cref="ECC.ECCurve"/> curve of the signature.</param>
-        /// <param name="hasher">The hash algorithm to hash the message.</param>
-        /// <returns>The ECDSA signature for the specified message.</returns>
-        [Obsolete("Use Sign(byte[], byte[], ECC.ECCurve, HashAlgorithm) instead")]
-        public static byte[] Sign(byte[] message, byte[] priKey, ECC.ECCurve ecCurve, Hasher hasher)
-        {
-            return Sign(message, priKey, ecCurve, (HashAlgorithm)hasher);
-        }
-
-        /// <summary>
-        /// Signs the specified message using the ECDSA algorithm and specified hash algorithm.
-        /// </summary>
-        /// <param name="message">The message to be signed.</param>
-        /// <param name="priKey">The private key to be used.</param>
         /// <param name="ecCurve">The <see cref="ECC.ECCurve"/> curve of the signature, default is <see cref="ECC.ECCurve.Secp256r1"/>.</param>
         /// <param name="hashAlgorithm">The hash algorithm to hash the message, default is SHA256.</param>
         /// <returns>The ECDSA signature for the specified message.</returns>
@@ -145,20 +131,6 @@ namespace Neo.Cryptography
             });
 
             return SignWithECDsa(ecdsa, message, hashAlgorithm);
-        }
-
-        /// <summary>
-        /// Verifies that a digital signature is appropriate for the provided key, message and hash algorithm.
-        /// </summary>
-        /// <param name="message">The signed message.</param>
-        /// <param name="signature">The signature to be verified.</param>
-        /// <param name="pubkey">The public key to be used.</param>
-        /// <param name="hasher">The hash algorithm to be used to hash the message.</param>
-        /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
-        [Obsolete("Use VerifySignature(ReadOnlySpan<byte>, ReadOnlySpan<byte>, ECC.ECPoint, HashAlgorithm) instead")]
-        public static bool VerifySignature(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ECPoint pubkey, Hasher hasher)
-        {
-            return VerifySignature(message, signature, pubkey, (HashAlgorithm)hasher);
         }
 
         /// <summary>
@@ -308,21 +280,6 @@ namespace Neo.Cryptography
         public static bool VerifySignature(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, KeyPair key, HashAlgorithm hashAlgorithm = HashAlgorithm.SHA256)
         {
             return VerifySignature(message, signature, key.PublicKey, hashAlgorithm);
-        }
-
-        /// <summary>
-        /// Verifies that a digital signature is appropriate for the provided key, curve, message and hasher.
-        /// </summary>
-        /// <param name="message">The signed message.</param>
-        /// <param name="signature">The signature to be verified.</param>
-        /// <param name="pubkey">The public key to be used.</param>
-        /// <param name="curve">The curve to be used by the ECDSA algorithm.</param>
-        /// <param name="hasher">The hash algorithm to be used hash the message, the default is SHA256.</param>
-        /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
-        [Obsolete("Use VerifySignature(ReadOnlySpan<byte>, ReadOnlySpan<byte>, ReadOnlySpan<byte>, ECC.ECCurve, HashAlgorithm) instead")]
-        public static bool VerifySignature(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> pubkey, ECC.ECCurve curve, Hasher hasher)
-        {
-            return VerifySignature(message, signature, ECPoint.DecodePoint(pubkey, curve), (HashAlgorithm)hasher);
         }
 
         /// <summary>
