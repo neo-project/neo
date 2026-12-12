@@ -125,7 +125,7 @@ namespace Neo.Network.P2P.Payloads
         {
             _hash = null;
             Version = reader.ReadUInt32();
-            if (Version > 0) throw new FormatException($"`version`({Version}) in Header must be 0");
+            if (Version > 1) throw new FormatException($"`version`({Version}) in Header must be 0 or 1");
             PrevHash = reader.ReadSerializable<UInt256>();
             MerkleRoot = reader.ReadSerializable<UInt256>();
             Timestamp = reader.ReadUInt64();
@@ -200,29 +200,217 @@ namespace Neo.Network.P2P.Payloads
             return json;
         }
 
+        /// <summary>
+        /// Verifies the header against the state, which has to hold the block before it.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <returns><see langword="true"/> if the header is valid; otherwise, <see langword="false"/>.</returns>
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            if (PrimaryIndex >= settings.ValidatorsCount)
-                return false;
             TrimmedBlock? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash);
             if (prev is null) return false;
-            if (prev.Index + 1 != Index) return false;
-            if (prev.Hash != PrevHash) return false;
-            if (prev.Header.Timestamp >= Timestamp) return false;
-            if (!this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false)) return false;
-            return true;
+            if (!VerifyUnsigned(settings, prev.Header)) return false;
+            return VerifyWitness(settings, snapshot, prev.Header, null);
         }
 
+        /// <summary>
+        /// Verifies the header against a cache of headers that holds the header of the block before it,
+        /// which is not persisted yet.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="headerCache">The cache holding the header of the block before this one.</param>
+        /// <returns><see langword="true"/> if the header is valid; otherwise, <see langword="false"/>.</returns>
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
             Header? prev = headerCache.Last;
             if (prev is null) return Verify(settings, snapshot);
-            if (PrimaryIndex >= settings.ValidatorsCount)
-                return false;
+            if (!VerifyUnsigned(settings, prev)) return false;
+            return VerifyWitness(settings, snapshot, prev, headerCache);
+        }
+
+        /// <summary>
+        /// Verifies the witness of this header against the header of the block before it, which is held
+        /// by the cache of headers or persisted.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="headerCache">The cache holding the header of the block before this one, when it is not persisted.</param>
+        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
+        internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
+        {
+            Header? prev = headerCache[Index - 1];
+            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null || prev.Hash != PrevHash) return false;
+            return VerifyWitness(settings, snapshot, prev, headerCache);
+        }
+
+        /// <summary>
+        /// Whether the unsigned part of this header is valid against the header of the block before it.
+        /// </summary>
+        private bool VerifyUnsigned(ProtocolSettings settings, Header prev)
+        {
+            if (PrimaryIndex >= settings.ValidatorsCount) return false;
+            // From the height the rule starts on, blocks are of version 1: the version does not go back.
+            if (Version < prev.Version) return false;
             if (prev.Hash != PrevHash) return false;
             if (prev.Index + 1 != Index) return false;
             if (prev.Timestamp >= Timestamp) return false;
-            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether this header is invalid by its witness alone: its unsigned part is valid against the
+        /// header of the block before it, but the witness does not verify. The hash of a block leaves the
+        /// witness out, so such a failure is the one of the copy that carries this witness alone.
+        /// </summary>
+        internal bool IsWitnessInvalid(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
+        {
+            Header? prev = headerCache.Last;
+            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) return false;
+            if (!VerifyUnsigned(settings, prev)) return false;
+            return !VerifyWitness(settings, snapshot, prev, headerCache);
+        }
+
+        /// <summary>
+        /// Verifies the witness of this header against the header of the block before it.
+        /// </summary>
+        /// <remarks>
+        /// A version 0 header carries the verification script of its witness, as it always did. A version 1
+        /// header leaves it out when the consensus nodes of this block are the ones of the block before it:
+        /// the script is then the one the last header before it that carries one carries, which the next
+        /// consensus of the header before this one stands for. It carries the script when they are not, and
+        /// the first version 1 block carries it too, so that the chain never has to look for a script that
+        /// is not there. The form is decided by the headers alone, the same way whether the block before
+        /// this one is persisted or only held by the cache of headers.
+        /// </remarks>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used for the verification.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="prev">The header of the block before this one.</param>
+        /// <param name="headerCache">The cache holding the headers before this one, when they are not persisted.</param>
+        /// <returns><see langword="true"/> if the witness is verified; otherwise, <see langword="false"/>.</returns>
+        private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache)
+        {
+            if (Version == 0)
+                // With the block before it held by the cache of headers only, the witness is verified
+                // against the next consensus of that header, the way a version 0 header always was.
+                return headerCache is null
+                    ? this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false)
+                    : this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+
+            Header? prevPrev = headerCache?[Index - 2];
+            if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
+                prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
+
+            // The first version 1 block carries the script, and so does the first block signed by a new
+            // validator set: the consensus nodes of the block before it are not the ones of the block before that.
+            bool carriesTheScript = prev.Version == 0
+                || (prevPrev is not null && prevPrev.NextConsensus != prev.NextConsensus);
+            if (carriesTheScript)
+            {
+                if (Witness.VerificationScript.IsEmpty) return false;
+                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+            }
+
+            // Every other version 1 block leaves the script out: it is verified with the script the chain
+            // carries for it, the one of the last header before it that carries one.
+            if (!Witness.VerificationScript.IsEmpty) return false;
+            byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
+            if (script is null) return false;
+            Witness witness = new()
+            {
+                InvocationScript = Witness.InvocationScript,
+                VerificationScript = script
+            };
+            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
+        }
+
+        /// <summary>
+        /// The verification script a header of the chain carried, by the script hash it stands for.
+        /// </summary>
+        private static readonly object s_scriptLock = new();
+        private static (UInt160 Hash, byte[] Script)? s_script;
+
+        /// <summary>
+        /// Gets the verification script the headers of the chain carry for the header after the given
+        /// one: the script of the last header before it that carries one. A header leaves the script out
+        /// only when the consensus nodes are the ones of the block before it, so the script is the one
+        /// the next consensus of the given header stands for, or the chain is not consistent.
+        /// </summary>
+        /// <remarks>
+        /// The headers the cache holds are not persisted yet, so they are looked through first. The last persisted
+        /// header that carries the script is recorded in the state, so the persisted ones are not walked through;
+        /// they are only when the state records none, as a state built without the record.
+        /// </remarks>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="headerCache">The cache holding the headers before the given one, when they are not persisted.</param>
+        /// <param name="header">The header of the block before the one to verify.</param>
+        /// <returns>The verification script, or <see langword="null"/> when the headers before it carry none for it.</returns>
+        private static byte[]? FindVerificationScript(DataCache snapshot, HeaderCache? headerCache, Header header)
+        {
+            lock (s_scriptLock)
+            {
+                if (s_script is { } cached && cached.Hash == header.NextConsensus) return cached.Script;
+            }
+            Header? current = header;
+            while (current is not null)
+            {
+                if (!current.Witness.VerificationScript.IsEmpty)
+                    return ScriptFor(current, header.NextConsensus);
+                if (current.PrevHash == UInt256.Zero) return null;
+                Header? parent = headerCache?[current.Index - 1];
+                if (parent is not null && parent.Hash == current.PrevHash)
+                {
+                    current = parent;
+                    continue;
+                }
+
+                // The headers before this one are persisted.
+                Header? recorded = NativeContract.Ledger.GetLastHeaderWithScript(snapshot);
+                return recorded is not null
+                    ? ScriptFor(recorded, header.NextConsensus)
+                    : FindPersistedVerificationScript(snapshot, current.PrevHash, header.NextConsensus);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Walks back through the persisted headers, from the given one, for the verification script
+        /// the script hash stands for.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The hash of the first header to look at.</param>
+        /// <param name="scriptHash">The script hash the verification script stands for.</param>
+        /// <returns>The verification script, or <see langword="null"/> when no header carries one for it.</returns>
+        private static byte[]? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
+        {
+            for (Header? current = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash)?.Header; current is not null; current = NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header)
+            {
+                if (!current.Witness.VerificationScript.IsEmpty)
+                    return ScriptFor(current, scriptHash);
+                if (current.PrevHash == UInt256.Zero) return null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Gets the verification script the header carries when it stands for the script hash, and
+        /// remembers it for the headers that follow.
+        /// </summary>
+        /// <param name="header">The header carrying the verification script.</param>
+        /// <param name="scriptHash">The script hash the verification script has to stand for.</param>
+        /// <returns>The verification script, or <see langword="null"/> when the script stands for another hash.</returns>
+        private static byte[]? ScriptFor(Header header, UInt160 scriptHash)
+        {
+            byte[] script = header.Witness.VerificationScript.ToArray();
+            if (script.ToScriptHash() != scriptHash) return null;
+            lock (s_scriptLock)
+            {
+                s_script = (scriptHash, script);
+            }
+            return script;
         }
 
         public Header Clone()

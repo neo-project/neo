@@ -81,12 +81,13 @@ namespace Neo.Ledger
         /// </summary>
         /// <param name="Inventory">The <see cref="IInventory"/> that is relayed.</param>
         /// <param name="Result">The result.</param>
-        public record RelayResult(IInventory Inventory, VerifyResult Result);
+        /// <param name="Source">The node the inventory came from, when the result is to be applied to it alone: a block is invalid by its witness only, which its hash leaves out, and the other nodes that sent a block with the same hash are not at fault.</param>
+        public record RelayResult(IInventory Inventory, VerifyResult Result, IActorRef? Source = null);
 
         internal record Initialize;
         private class UnverifiedBlocksList
         {
-            public List<Block> Blocks { get; } = [];
+            public List<(Block Block, IActorRef? Source)> Blocks { get; } = [];
             public HashSet<IActorRef> Nodes { get; } = [];
         }
 
@@ -95,6 +96,11 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
+        /// <summary>
+        /// The number of copies kept for a block hash while the node waits for the block before it. The
+        /// hash of a block leaves its witness out, so nodes can send the same block with different witnesses.
+        /// </summary>
+        private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
@@ -139,7 +145,7 @@ namespace Neo.Ledger
             Sender.Tell(new ImportCompleted());
         }
 
-        private void AddUnverifiedBlockToCache(Block block)
+        private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
         {
             // Check if any block proposal for height `block.Index` exists
             if (!_blockCacheUnverified.TryGetValue(block.Index, out var list))
@@ -151,13 +157,20 @@ namespace Neo.Ledger
             else
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
+                var knownHash = false;
+                var copies = 0;
                 foreach (var unverifiedBlock in list.Blocks)
                 {
-                    if (block.Hash == unverifiedBlock.Hash)
+                    if (block.Hash != unverifiedBlock.Block.Hash) continue;
+                    knownHash = true;
+                    // The hash of a block leaves its witness out, so the nodes can send the same block with
+                    // different witnesses: a copy of each witness is kept, up to a bound, so that the copy
+                    // the chain requires is not dropped for the one that came first.
+                    if (unverifiedBlock.Block.Witness.Equals(block.Witness) || ++copies >= MaxParkedCopiesPerHash)
                         return;
                 }
 
-                if (!list.Nodes.Add(Sender))
+                if (!knownHash && !list.Nodes.Add(Sender))
                 {
                     // Same index with different hash
                     Sender.Tell(new Connection.Close { Abort = true });
@@ -165,7 +178,7 @@ namespace Neo.Ledger
                 }
             }
 
-            list.Blocks.Add(block);
+            list.Blocks.Add((block, source));
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -202,44 +215,53 @@ namespace Neo.Ledger
 
         private void OnInventory(IInventory inventory, bool relay = true)
         {
-            var result = inventory switch
+            var (result, witnessSource) = inventory switch
             {
                 Block block => OnNewBlock(block),
-                Transaction transaction => OnNewTransaction(transaction),
-                ExtensiblePayload payload => OnNewExtensiblePayload(payload),
+                Transaction transaction => (OnNewTransaction(transaction), (IActorRef?)null),
+                ExtensiblePayload payload => (OnNewExtensiblePayload(payload), (IActorRef?)null),
                 _ => throw new NotSupportedException()
             };
             if (result == VerifyResult.Succeed && relay)
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
-            SendRelayResult(inventory, result);
+            SendRelayResult(inventory, result, witnessSource);
         }
 
-        private VerifyResult OnNewBlock(Block block)
+        /// <returns>The result, and when the witness of the block is what makes it invalid, the node the block came from.</returns>
+        private (VerifyResult Result, IActorRef? WitnessSource) OnNewBlock(Block block)
         {
-            if (!block.TryGetHash(out var blockHash)) return VerifyResult.Invalid;
+            if (!block.TryGetHash(out var blockHash)) return (VerifyResult.Invalid, null);
 
             var snapshot = _system.StoreView;
             var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             var headerHeight = _system.HeaderCache.Last?.Index ?? currentHeight;
+            IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
-                return VerifyResult.AlreadyExists;
+                return (VerifyResult.AlreadyExists, null);
             if (block.Index - 1 > headerHeight)
             {
-                AddUnverifiedBlockToCache(block);
-                return VerifyResult.UnableToVerify;
+                AddUnverifiedBlockToCache(block, source);
+                return (VerifyResult.UnableToVerify, null);
             }
             if (block.Index == headerHeight + 1)
             {
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    return VerifyResult.Invalid;
+                    // The hash of a block leaves its witness out, so a failure of the witness is the one
+                    // of this copy alone: it is reported against the node that sent it.
+                    return (VerifyResult.Invalid, block.Header.IsWitnessInvalid(_system.Settings, snapshot, _system.HeaderCache) ? source : null);
             }
             else
             {
                 var header = _system.HeaderCache[block.Index];
                 if (header == null || !blockHash.Equals(header.Hash))
-                    return VerifyResult.Invalid;
+                    return (VerifyResult.Invalid, null);
+                // The hash of a block leaves its witness out. The header was verified with the witness it
+                // came with, so the block is taken as it is with that very witness; with another one, the
+                // witness of the block is verified here, and a failure is the one of this copy alone.
+                if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
+                    return (VerifyResult.Invalid, source);
             }
             _blockCache.TryAdd(blockHash, block);
             if (block.Index == currentHeight + 1)
@@ -275,8 +297,10 @@ namespace Neo.Ledger
                 var nextIndex = blocksToPersistList[^1].Index + 1;
                 if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
-                    foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
-                        Self.Tell(unverifiedBlock, ActorRefs.NoSender);
+                    // The block is replayed as the node that sent it, so that a failure of its witness
+                    // alone is still reported against it.
+                    foreach (var (unverifiedBlock, blockSource) in unverifiedBlocks.Blocks)
+                        Self.Tell(unverifiedBlock, blockSource ?? ActorRefs.NoSender);
                 }
             }
             else
@@ -286,7 +310,7 @@ namespace Neo.Ledger
                 if (block.Index == headerHeight + 1)
                     _system.HeaderCache.Add(block.Header);
             }
-            return VerifyResult.Succeed;
+            return (VerifyResult.Succeed, null);
         }
 
         private void OnNewHeaders(Header[] headers)
@@ -546,9 +570,9 @@ namespace Neo.Ledger
             return Akka.Actor.Props.Create(() => new Blockchain(system)).WithMailbox("blockchain-mailbox");
         }
 
-        private void SendRelayResult(IInventory inventory, VerifyResult result)
+        private void SendRelayResult(IInventory inventory, VerifyResult result, IActorRef? source = null)
         {
-            RelayResult rr = new(inventory, result);
+            RelayResult rr = new(inventory, result, source);
             Sender.Tell(rr);
 
             if (rr.Inventory is ExtensiblePayload && result != VerifyResult.Succeed)
