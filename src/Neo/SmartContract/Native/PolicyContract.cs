@@ -289,6 +289,17 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the stored block interval, or the configured interval before Policy initializes it.
+        /// </summary>
+        internal uint GetMillisecondsPerBlockOrDefault(IReadOnlyStore? snapshot, ProtocolSettings settings)
+        {
+            if (snapshot is null || !snapshot.TryGet(_millisecondsPerBlock, out var item))
+                return settings.MillisecondsPerBlock;
+
+            return (uint)(BigInteger)item;
+        }
+
+        /// <summary>
         /// Gets the upper increment size of blockchain height (in blocks) exceeding
         /// that a transaction should fail validation.
         /// </summary>
@@ -309,6 +320,17 @@ namespace Neo.SmartContract.Native
         public uint GetMaxTraceableBlocks(IReadOnlyStore snapshot)
         {
             return (uint)(BigInteger)snapshot[_maxTraceableBlocks];
+        }
+
+        /// <summary>
+        /// Gets the stored traceable-block limit, or the configured limit before Policy initializes it.
+        /// </summary>
+        internal uint GetMaxTraceableBlocksOrDefault(IReadOnlyStore? snapshot, ProtocolSettings settings)
+        {
+            if (snapshot is null || !snapshot.TryGet(_maxTraceableBlocks, out var item))
+                return settings.MaxTraceableBlocks;
+
+            return (uint)(BigInteger)item;
         }
 
         /// <summary>
