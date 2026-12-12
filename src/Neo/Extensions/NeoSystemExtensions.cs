@@ -66,17 +66,6 @@ namespace Neo
         {
             try
             {
-                // Note (#4815): Remove the HF_Echidna split here. The old false path
-                // returned settings.MaxValidUntilBlockIncrement; both full replays only
-                // reached the Policy path (MainNet T:15553803; TestNet T:21698756).
-                // This preserves the observed chain replay, while direct calls against
-                // earlier snapshots can still differ. The catch below handles genesis.
-                /* Previous code:
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return settings.MaxValidUntilBlockIncrement;
-                return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
-                */
                 return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
             }
             catch (KeyNotFoundException)
@@ -108,17 +97,6 @@ namespace Neo
         {
             try
             {
-                // Note (#4815): Remove the HF_Echidna split here. The old false path
-                // returned settings.MaxTraceableBlocks; both full replays only reached
-                // the Policy path (MainNet T:15553803; TestNet T:21698756).
-                // Direct calls against earlier snapshots can still differ; the catch
-                // below retains the genesis fallback when Policy storage is absent.
-                /* Previous code:
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return settings.MaxTraceableBlocks;
-                return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
-                */
                 return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
             }
             catch (KeyNotFoundException)
