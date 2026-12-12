@@ -156,6 +156,24 @@ namespace Neo.UnitTests.Wallets.NEP6
         }
 
         [TestMethod]
+        [DataRow("version")]
+        [DataRow("scrypt")]
+        [DataRow("accounts")]
+        public void TestConstructorWithJObject_MissingRequiredField(string field)
+        {
+            JObject wallet = new();
+            wallet["name"] = "test";
+            wallet["version"] = Version.Parse("1.0").ToString();
+            wallet["scrypt"] = ScryptParameters.Default.ToJson();
+            wallet["accounts"] = new JArray();
+            wallet["extra"] = new JObject();
+            wallet.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => new NEP6Wallet(null, "123", TestProtocolSettings.Default, wallet));
+            Assert.Contains($"'{field}'", ex.Message);
+        }
+
+        [TestMethod]
         public void TestGetName()
         {
             Assert.AreEqual("noname", uut.Name);
