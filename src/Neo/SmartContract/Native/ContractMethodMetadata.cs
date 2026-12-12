@@ -36,6 +36,7 @@ namespace Neo.SmartContract.Native
         public long CpuFee { get; }
         public long StorageFee { get; }
         public CallFlags RequiredCallFlags { get; }
+        public bool CommitteeOnly { get; }
         public ContractMethodDescriptor Descriptor { get; }
         public Hardfork? ActiveIn { get; init; } = null;
         public Hardfork? DeprecatedIn { get; init; } = null;
@@ -64,6 +65,7 @@ namespace Neo.SmartContract.Native
             CpuFee = attribute.CpuFee;
             StorageFee = attribute.StorageFee;
             RequiredCallFlags = attribute.RequiredCallFlags;
+            CommitteeOnly = attribute.CommitteeOnly;
             ActiveIn = attribute.ActiveIn;
             DeprecatedIn = attribute.DeprecatedIn;
             Descriptor = new ContractMethodDescriptor
