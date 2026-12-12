@@ -387,14 +387,8 @@ namespace Neo.UnitTests.SmartContract.Native
             // "abcbbbd"
             count = engine.ResultStack.Pop<Integer>();
             Assert.AreEqual(7, count.GetInteger());
-        }
 
-        [TestMethod]
-        public void StrLen()
-        {
-            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
-
-            using var script = new ScriptBuilder();
+            script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "🦆");
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "ã");
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "a");
