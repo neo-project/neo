@@ -358,21 +358,13 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
+            long remainingVerificationGas = MaxVerificationGas;
             for (int i = 0; i < hashes.Length; i++)
             {
-                if (IsSignatureContract(Witnesses[i].VerificationScript.Span) && IsSingleSignatureInvocationScript(Witnesses[i].InvocationScript, out var _))
-                    netFeeDatoshi -= SignatureContractCost(settings, height + 1, execFeeFactor);
-                else if (IsMultiSigContract(Witnesses[i].VerificationScript.Span, out var parameters) && IsMultiSignatureInvocationScript(parameters.M, Witnesses[i].InvocationScript, out var _))
-                {
-                    netFeeDatoshi -= MultiSignatureContractCost(settings, height + 1, execFeeFactor, parameters);
-                }
-                else
-                {
-                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out long fee))
-                        return VerifyResult.Invalid;
-                    netFeeDatoshi -= fee;
-                }
+                if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], remainingVerificationGas, out long fee))
+                    return VerifyResult.Invalid;
+                remainingVerificationGas -= fee;
+                netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
             return VerifyResult.Succeed;

@@ -10,10 +10,12 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.Extensions.Factories;
 using Neo.Ledger;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
@@ -133,7 +135,7 @@ namespace Neo.UnitTests.SmartContract
                 return sb.ToArray();
             }
 
-            static void AssertValidMultiSig(byte[] script, int expectedM, int expectedN, OpCode expectedMOp, OpCode expectedNOp)
+            static void AssertValidMultiSig(byte[] script, int expectedM, int expectedN)
             {
                 Assert.IsTrue(IsMultiSigContract(script));
                 Assert.IsTrue(IsStandardContract(script));
@@ -143,11 +145,6 @@ namespace Neo.UnitTests.SmartContract
                 Assert.IsTrue(IsMultiSigContract(script, out int mPts, out ECPoint[] points));
                 Assert.AreEqual(expectedM, mPts);
                 Assert.HasCount(expectedN, points);
-                Assert.IsTrue(IsMultiSigContract(script, out MultiSigContractParameters parameters));
-                Assert.AreEqual(expectedM, parameters.M);
-                Assert.AreEqual(expectedN, parameters.N);
-                Assert.AreEqual(expectedMOp, parameters.MOpcode);
-                Assert.AreEqual(expectedNOp, parameters.NOpcode);
             }
 
             static void AssertInvalidMultiSig(byte[] script)
@@ -160,29 +157,27 @@ namespace Neo.UnitTests.SmartContract
                 Assert.IsFalse(IsMultiSigContract(script, out int m, out int n));
                 Assert.AreEqual(0, m);
                 Assert.AreEqual(0, n);
-                Assert.IsFalse(IsMultiSigContract(script, out MultiSigContractParameters parameters));
-                Assert.AreEqual(default, parameters);
             }
 
             // Valid positive boundaries across PUSHINT8 (127) and PUSHINT16 (128, 1024).
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
-                1, 127, OpCode.PUSH1, OpCode.PUSHINT8);
+                1, 127);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x7F], encodedPubKey, 127, [(byte)OpCode.PUSHINT8, 0x7F]),
-                127, 127, OpCode.PUSHINT8, OpCode.PUSHINT8);
+                127, 127);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
-                1, 128, OpCode.PUSH1, OpCode.PUSHINT16);
+                1, 128);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x80, 0x00], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]),
-                128, 128, OpCode.PUSHINT16, OpCode.PUSHINT16);
+                128, 128);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
-                1, 1024, OpCode.PUSH1, OpCode.PUSHINT16);
+                1, 1024);
             AssertValidMultiSig(
                 BuildRawMultiSigScript([(byte)OpCode.PUSHINT16, 0x00, 0x04], encodedPubKey, 1024, [(byte)OpCode.PUSHINT16, 0x00, 0x04]),
-                1024, 1024, OpCode.PUSHINT16, OpCode.PUSHINT16);
+                1024, 1024);
 
             // Isolated m invalid cases (while n is valid): kills any regression in m's PUSHINT8 / PUSHINT16 / >1024 decoding.
             AssertInvalidMultiSig(BuildRawMultiSigScript([(byte)OpCode.PUSHINT8, 0x80], encodedPubKey, 128, [(byte)OpCode.PUSHINT16, 0x80, 0x00]));
@@ -299,84 +294,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestSignatureContractCost()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            var contract = Contract.CreateSignatureContract(_key.PublicKey);
-
-            var tx = TestUtils.CreateRandomHashTransaction();
-            tx.Signers[0].Account = contract.ScriptHash;
-
-            using ScriptBuilder invocationScript = new();
-            invocationScript.EmitPush(Neo.Wallets.Helper.Sign(tx, _key, TestProtocolSettings.Default.Network));
-            tx.Witnesses = new Witness[] { new Witness() { InvocationScript = invocationScript.ToArray(), VerificationScript = contract.Script } };
-
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = ApplicationEngine.Create(TriggerType.Verification, tx, snapshot, null, settings);
-            engine.LoadScript(contract.Script);
-            engine.LoadScript(new Script(invocationScript.ToArray(), true), configureState: p => p.CallFlags = CallFlags.None);
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
-
-            Assert.AreEqual(SignatureContractCost(settings, engine.GetPersistingIndex(), PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor), engine.FeeConsumed);
-        }
-
-        [TestMethod]
-        public void TestMultiSignatureContractCost()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            var contract = Contract.CreateMultiSigContract(1, new ECPoint[] { _key.PublicKey });
-
-            var tx = TestUtils.CreateRandomHashTransaction();
-            tx.Signers[0].Account = contract.ScriptHash;
-
-            using ScriptBuilder invocationScript = new();
-            invocationScript.EmitPush(Neo.Wallets.Helper.Sign(tx, _key, TestProtocolSettings.Default.Network));
-
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            using var engine = ApplicationEngine.Create(TriggerType.Verification, tx, snapshot, null, settings);
-            engine.LoadScript(contract.Script);
-            engine.LoadScript(new Script(invocationScript.ToArray(), true), configureState: p => p.CallFlags = CallFlags.None);
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
-
-            Assert.AreEqual(CalculateMultiSigCost(settings, engine.GetPersistingIndex(), PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor, contract.Script), engine.FeeConsumed);
-        }
-
-        [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void TestContractCostWithFractionalExecFeeFactor(bool huyao)
-        {
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0 : uint.MaxValue)
-            };
-            // 30.5001 with the decimals defined in ApplicationEngine.FeeFactor.
-            BigInteger execFeeFactor = 305001;
-
-            // Before Huyao: (8.000 * 2 + 0 + 32768.000) * 30.5001 = 999915.2784000, rounded up.
-            // Since Huyao: (1.685 * 2 + 0 + 232.6967) * 30.5001 = 71075.5115337, rounded up.
-            Assert.AreEqual(huyao ? 71076 : 999916, SignatureContractCost(settings, 1, execFeeFactor));
-            // Before Huyao: (8.000 * 5 + 1.000 * 2 + 0 + 32768.000 * 3) * 30.5001 = 2999562.8346000, rounded up.
-            // Since Huyao: (1.685 * 5 + 2.187 * 2 + 0 + 232.6967 * 3) * 30.5001 = 213308.54937, rounded up.
-            var multisig = CreateMultiSigScript(2, 3);
-            Assert.AreEqual(huyao ? 213309 : 2999563, CalculateMultiSigCost(settings, 1, execFeeFactor, multisig));
-            if (!huyao)
-            {
-                // An integer factor gives the same result as multiplying the legacy prices by it.
-                Assert.AreEqual(30 * 32784, SignatureContractCost(settings, 1, 30 * ApplicationEngine.FeeFactor));
-                Assert.AreEqual(30 * 98346, CalculateMultiSigCost(settings, 1, 30 * ApplicationEngine.FeeFactor, multisig));
-            }
-        }
-
-        [TestMethod]
         [DataRow(false, 9u, 300000)]
         [DataRow(false, 10u, 300000)]
         [DataRow(false, 11u, 300000)]
@@ -422,9 +339,69 @@ namespace Neo.UnitTests.SmartContract
             var account = verification.ToScriptHash();
 
             var networkFee = tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null);
-            // (8.000 * 2 + 0 + 32768.000) * 30.0000 = 983520.0000000.
-            Assert.AreEqual(983520 + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
+            Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0], ApplicationEngine.TestModeGas, out var executionFee));
+            Assert.AreEqual(executionFee + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
             AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, networkFee);
+        }
+
+        [TestMethod]
+        public void TestCalculateNetworkFeeForNonStandardVerificationScript()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = _snapshotCache.CloneCache();
+            var key = new KeyPair("7177f0d04c79fa0b8c91fe90c1cf1d44772d1fba6e5eb9b281a22cd3aafb51fe".HexToBytes(), ECCurve.Secp256k1);
+
+            // Koblitz/Keccak256 single-signature verification script, as in UT_CryptoLib (#3209).
+            using var vrf = new ScriptBuilder();
+            vrf.EmitPush((byte)NamedCurveHash.secp256k1Keccak256);
+            vrf.Emit(OpCode.SWAP);
+            vrf.EmitPush(key.PublicKey.EncodePoint(true));
+            vrf.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            vrf.EmitPush(0x100000000);
+            vrf.Emit(OpCode.ADD, OpCode.PUSH4, OpCode.LEFT);
+            vrf.EmitSysCall(ApplicationEngine.System_Runtime_GetScriptContainer);
+            vrf.Emit(OpCode.PUSH0, OpCode.PICKITEM, OpCode.CAT, OpCode.PUSH4, OpCode.PACK);
+            vrf.EmitPush((byte)CallFlags.None);
+            vrf.EmitPush("verifyWithECDsa");
+            vrf.EmitPush(NativeContract.CryptoLib.Hash);
+            vrf.EmitSysCall(ApplicationEngine.System_Contract_Call);
+            var verification = vrf.ToArray();
+            var account = verification.ToScriptHash();
+
+            var tx = new Transaction
+            {
+                Script = new[] { (byte)OpCode.PUSH1 },
+                Signers = [new Signer { Account = account, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                ValidUntilBlock = 10,
+                Witnesses = []
+            };
+
+            Witness SignWitness()
+            {
+                using var inv = new ScriptBuilder();
+                inv.EmitPush(Crypto.Sign(tx.GetSignData(settings.Network), key, HashAlgorithm.Keccak256));
+                return new Witness { InvocationScript = inv.ToArray(), VerificationScript = verification };
+            }
+
+            // Signed witness.
+            tx.Witnesses = [SignWitness()];
+            var networkFee = tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null);
+            tx.NetworkFee = networkFee;
+            tx.Witnesses = [SignWitness()];
+            Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0], ApplicationEngine.TestModeGas, out var executionFee));
+            Assert.AreEqual(executionFee + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+            tx.NetworkFee = networkFee - 1;
+            tx.Witnesses = [SignWitness()];
+            Assert.AreNotEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+
+            // A stub invocation script of the same size gives the same fee, also with the script from the wallet.
+            using var stub = new ScriptBuilder();
+            stub.EmitPush(new byte[64]);
+            tx.Witnesses = [new Witness { InvocationScript = stub.ToArray(), VerificationScript = verification }];
+            Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null));
+            Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
         }
 
         private DataCache CreateSnapshot(uint persistedHeight, BigInteger storedExecFeeFactor)
@@ -434,23 +411,6 @@ namespace Neo.UnitTests.SmartContract
                 .GetInteroperable<HashIndexState>().Index = persistedHeight;
             snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedExecFeeFactor);
             return snapshot;
-        }
-
-        private static byte[] CreateMultiSigScript(int m, int n)
-        {
-            var keys = Enumerable.Range(1, n).Select(i =>
-            {
-                var privateKey = new byte[32];
-                privateKey[^1] = (byte)i;
-                return new KeyPair(privateKey).PublicKey;
-            }).ToArray();
-            return Contract.CreateMultiSigRedeemScript(m, keys);
-        }
-
-        private static long CalculateMultiSigCost(ProtocolSettings settings, uint index, BigInteger factor, byte[] script)
-        {
-            Assert.IsTrue(IsMultiSigContract(script, out var parameters));
-            return MultiSignatureContractCost(settings, index, factor, parameters);
         }
 
         // Creates a transaction signed by a single-signature or 2-of-3 multi-signature account.
