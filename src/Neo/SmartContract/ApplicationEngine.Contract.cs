@@ -108,8 +108,7 @@ namespace Neo.SmartContract
             if (md is null) throw new InvalidOperationException($"Method \"{method}\" with {args.Count} parameter(s) doesn't exist in the contract {contractHash}.");
             bool hasReturnValue = md.ReturnType != ContractParameterType.Void;
 
-            ExecutionContext context = CallContractInternal(contract, md, callFlags, hasReturnValue, args);
-            context.GetState<ExecutionContextState>().IsDynamicCall = true;
+            CallContractInternal(contract, md, callFlags, hasReturnValue, args, ExecutionContextCallType.Dynamic);
         }
 
         private void AddContractCallFee(ContractState? contract)
@@ -177,7 +176,7 @@ namespace Neo.SmartContract
         /// <param name="pubKeys">The public keys of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
-        internal protected UInt160 CreateMultisigAccount(int m, byte[][] pubKeys)
+        internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] byte[][] pubKeys)
         {
             if (!(1 <= m && m <= pubKeys.Length && pubKeys.Length <= 1024))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
