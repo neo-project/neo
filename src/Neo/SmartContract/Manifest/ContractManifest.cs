@@ -14,6 +14,7 @@ using Neo.Json;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Array = Neo.VM.Types.Array;
 
@@ -109,29 +110,31 @@ namespace Neo.SmartContract.Manifest
         /// </summary>
         /// <param name="json">The manifest represented by a JSON object.</param>
         /// <returns>The converted manifest.</returns>
-        public static ContractManifest FromJson(JObject json)
+        public static ContractManifest FromJson(JObject json) => FromJson(json, null);
+
+        private static ContractManifest FromJson(JObject json, IEqualityComparer<ContractPermissionDescriptor>? descriptorComparer)
         {
             ContractManifest manifest = new()
             {
-                Name = json["name"]!.GetString(),
+                Name = json.GetRequiredField("name", nameof(ContractManifest)).GetString(),
                 Groups = ((JArray?)json["groups"])?.Select(u => ContractGroup.FromJson((JObject)u!)).ToArray() ?? [],
                 SupportedStandards = ((JArray?)json["supportedstandards"])?.Select(u => u!.GetString()).ToArray() ?? [],
-                Abi = ContractAbi.FromJson((JObject)json["abi"]!),
+                Abi = ContractAbi.FromJson((JObject)json.GetRequiredField("abi", nameof(ContractManifest))),
                 Permissions = ((JArray?)json["permissions"])?.Select(u => ContractPermission.FromJson((JObject)u!)).ToArray() ?? [],
-                Trusts = WildcardContainer<ContractPermissionDescriptor>.FromJson(json["trusts"]!, u => ContractPermissionDescriptor.FromJson((JString)u)),
+                Trusts = WildcardContainer<ContractPermissionDescriptor>.FromJson(json.GetRequiredField("trusts", nameof(ContractManifest)), u => ContractPermissionDescriptor.FromJson((JString)u)),
                 Extra = (JObject?)json["extra"]
             };
 
             if (string.IsNullOrEmpty(manifest.Name))
                 throw new FormatException("Name in ContractManifest is empty");
             _ = manifest.Groups.ToDictionary(p => p.PubKey);
-            if (json["features"] is not JObject features || features.Count != 0)
+            if (json.GetRequiredField("features", nameof(ContractManifest)) is not JObject { Count: 0 })
                 throw new FormatException("Features field must be empty");
             if (manifest.SupportedStandards.Any(string.IsNullOrEmpty))
                 throw new FormatException("SupportedStandards in ContractManifest has empty string");
             _ = manifest.SupportedStandards.ToDictionary(p => p);
-            _ = manifest.Permissions.ToDictionary(p => p.Contract);
-            _ = manifest.Trusts.ToDictionary(p => p);
+            _ = manifest.Permissions.ToDictionary(p => p.Contract, descriptorComparer);
+            _ = manifest.Trusts.ToDictionary(p => p, descriptorComparer);
             return manifest;
         }
 
@@ -140,11 +143,13 @@ namespace Neo.SmartContract.Manifest
         /// </summary>
         /// <param name="json">The byte array containing JSON data.</param>
         /// <returns>The parsed manifest.</returns>
-        public static ContractManifest Parse(ReadOnlySpan<byte> json)
+        public static ContractManifest Parse(ReadOnlySpan<byte> json) => Parse(json, null);
+
+        internal static ContractManifest Parse(ReadOnlySpan<byte> json, IEqualityComparer<ContractPermissionDescriptor>? descriptorComparer)
         {
             if (json.Length > MaxLength)
                 throw new ArgumentException($"JSON content length {json.Length} exceeds maximum allowed size of {MaxLength} bytes", nameof(json));
-            return FromJson((JObject)JToken.Parse(json)!);
+            return FromJson((JObject)JToken.Parse(json)!, descriptorComparer);
         }
 
         /// <summary>

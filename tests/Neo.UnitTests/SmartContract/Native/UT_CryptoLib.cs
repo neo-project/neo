@@ -18,6 +18,7 @@ using Neo.Json;
 using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
@@ -101,6 +102,29 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(VMState.HALT, engine.Execute());
             var result = engine.ResultStack.Pop();
             Assert.AreEqual(s_g2Hex, result.GetInterface<G2Affine>().ToCompressed().ToHexString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestG2Identity(bool iara)
+        {
+            byte[] identity = new byte[96];
+            identity[0] = 0xc0;
+
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
+                    new StorageItem(0u));
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", identity);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(iara ? VMState.HALT : VMState.FAULT, engine.Execute());
+            if (iara)
+                Assert.AreSequenceEqual(identity, engine.ResultStack.Pop().GetInterface<G2Affine>().ToCompressed());
         }
 
         [TestMethod]
@@ -1117,11 +1141,10 @@ namespace Neo.UnitTests.SmartContract.Native
 
             var sign = Crypto.Sign(message, key, HashAlgorithm.SHA256);
 
-            // IndexOutOfRangeException, but should be FormatException
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, null!, sign, NamedCurveHash.secp256r1SHA256));
+            // Empty public keys are invalid EC point encodings.
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, null!, sign, NamedCurveHash.secp256r1SHA256));
 
-            // IndexOutOfRangeException, but should be FormatException
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, NamedCurveHash.secp256r1SHA256));
 
             // KeyNotFoundException, but should be ArgumentException
             Assert.ThrowsExactly<NotSupportedException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, (NamedCurveHash)99));

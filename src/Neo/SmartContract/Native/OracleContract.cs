@@ -55,9 +55,9 @@ namespace Neo.SmartContract.Native
 
         public override ImmutableHashSet<Hardfork?> Activations => [null, Hardfork.HF_Faun]; // Active from begining, but supported standards update at Faun.
 
-        protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, uint blockHeight, ContractManifest manifest)
+        protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)
         {
-            if (hfChecker(Hardfork.HF_Faun, blockHeight))
+            if (hfChecker(settings, snapshot, Hardfork.HF_Faun, blockHeight))
             {
                 manifest.SupportedStandards = ["NEP-30"];
             }
@@ -66,15 +66,14 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the price for an Oracle request. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to check witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="price">The price for an Oracle request.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetPrice(ApplicationEngine engine, long price)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetPrice(DataCache snapshot, long price)
         {
             if (price <= 0) throw new ArgumentOutOfRangeException(nameof(price), "Price must be positive");
-            AssertCommittee(engine);
 
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Price))!.Set(price);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_Price))!.Set(price);
         }
 
         /// <summary>
@@ -103,6 +102,13 @@ namespace Neo.SmartContract.Native
             if (response == null) throw new ArgumentException("Oracle response not found");
             OracleRequest? request = GetRequest(engine.SnapshotCache, response.Id);
             if (request == null) throw new ArgumentException("Oracle request not found");
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
+            {
+                var original = Ledger.GetTransaction(engine.SnapshotCache, request.OriginalTxid)
+                    ?? throw new InvalidOperationException("Original Oracle request transaction not found");
+                if (original.Signers.Any(p => Policy.IsBlocked(engine.SnapshotCache, p.Account)))
+                    throw new InvalidOperationException("An original Oracle request signer is blocked");
+            }
             engine.SendNotification(Hash, "OracleResponse", new Array() { response.Id, request.OriginalTxid.ToArray() });
             StackItem userData = BinarySerializer.Deserialize(request.UserData, engine.Limits);
             return engine.CallFromNativeContractAsync(Hash, request.CallbackContract, request.CallbackMethod, request.Url, userData, (int)response.Code, response.Result);

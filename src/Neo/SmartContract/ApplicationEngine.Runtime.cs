@@ -104,10 +104,31 @@ namespace Neo.SmartContract
         public static readonly InteropDescriptor System_Runtime_LoadScript = Register("System.Runtime.LoadScript", nameof(RuntimeLoadScript), 1 << 15, CallFlags.AllowCall);
 
         /// <summary>
+        /// The price of System.Runtime.LoadScript per script byte since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long LoadScriptPricePerByte = 187;
+
+        /// <summary>
+        /// The base price of System.Runtime.LoadScript since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long LoadScriptBasePrice = 700000;
+
+        /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Runtime.CheckWitness.
         /// Determines whether the specified account has witnessed the current transaction.
         /// </summary>
         public static readonly InteropDescriptor System_Runtime_CheckWitness = Register("System.Runtime.CheckWitness", nameof(CheckWitness), 1 << 10, CallFlags.None);
+
+        /// <summary>
+        /// The price of System.Runtime.CheckWitness per checked witness rule since Huyao hardfork,
+        /// in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long CheckWitnessPricePerRule = 297286;
+
+        /// <summary>
+        /// The base price of System.Runtime.CheckWitness since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long CheckWitnessBasePrice = 1035000;
 
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Runtime.GetInvocationCounter.
@@ -149,6 +170,16 @@ namespace Neo.SmartContract
         /// Gets the notifications sent by the specified contract during the execution.
         /// </summary>
         public static readonly InteropDescriptor System_Runtime_GetNotifications = Register("System.Runtime.GetNotifications", nameof(GetNotifications), 1 << 12, CallFlags.None);
+        /// <summary>
+        /// The price of System.Runtime.GetNotifications per notification since Huyao hardfork,
+        /// in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long GetNotificationsPricePerNotification = 6926;
+
+        /// <summary>
+        /// The base price of System.Runtime.GetNotifications since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long GetNotificationsBasePrice = 205000;
 
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Runtime.GasLeft.
@@ -166,7 +197,18 @@ namespace Neo.SmartContract
         /// The <see cref="InteropDescriptor"/> of System.Runtime.CurrentSigners.
         /// Get the Signers of the current transaction.
         /// </summary>
-        public static readonly InteropDescriptor System_Runtime_CurrentSigners = Register("System.Runtime.CurrentSigners", nameof(GetCurrentSigners), 1 << 4, CallFlags.None);
+        public static readonly InteropDescriptor System_Runtime_CurrentSigners = Register("System.Runtime.CurrentSigners", nameof(RuntimeCurrentSigners), 1 << 4, CallFlags.None);
+
+        /// <summary>
+        /// The price of System.Runtime.CurrentSigners per reference pushed onto the stack since Huyao hardfork,
+        /// in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long CurrentSignersPricePerRef = 2892;
+
+        /// <summary>
+        /// The base price of System.Runtime.CurrentSigners since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// </summary>
+        private const long CurrentSignersBasePrice = 18429;
 
         /// <summary>
         /// The implementation of System.Runtime.Platform.
@@ -230,17 +272,19 @@ namespace Neo.SmartContract
         /// The implementation of System.Runtime.LoadScript.
         /// Loads a script at rumtime.
         /// </summary>
+        [InteropPrice(Hardfork.HF_Huyao, LoadScriptBasePrice)]
         protected internal void RuntimeLoadScript(byte[] script, CallFlags callFlags, Array args)
         {
             if ((callFlags & ~CallFlags.All) != 0)
                 throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
-
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
             ExecutionContextState state = CurrentContext!.GetState<ExecutionContextState>();
             ExecutionContext context = LoadScript(new Script(script, true), configureState: p =>
             {
                 p.CallingContext = CurrentContext;
                 p.CallFlags = callFlags & state.CallFlags & CallFlags.ReadOnly;
-                p.IsDynamicCall = true;
+                p.CallType = ExecutionContextCallType.LoadedScript;
             });
 
             for (int i = args.Count - 1; i >= 0; i--)
@@ -253,6 +297,7 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="hashOrPubkey">The hash or public key of the account.</param>
         /// <returns><see langword="true"/> if the account has witnessed the current transaction; otherwise, <see langword="false"/>.</returns>
+        [InteropPrice(Hardfork.HF_Huyao, CheckWitnessBasePrice)]
         protected internal bool CheckWitness(byte[] hashOrPubkey)
         {
             UInt160 hash = hashOrPubkey.Length switch
@@ -261,7 +306,10 @@ namespace Neo.SmartContract
                 33 => Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(hashOrPubkey, ECCurve.Secp256r1)).ToScriptHash(),
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
-            return CheckWitnessInternal(hash);
+            var result = CheckWitnessInternal(hash, out var rulesCount);
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
+            return result;
         }
 
         /// <summary>
@@ -271,6 +319,18 @@ namespace Neo.SmartContract
         /// <returns><see langword="true"/> if the account has witnessed the current transaction; otherwise, <see langword="false"/>.</returns>
         protected internal bool CheckWitnessInternal(UInt160 hash)
         {
+            return CheckWitnessInternal(hash, out _);
+        }
+
+        /// <summary>
+        /// Determines whether the specified account has witnessed the current transaction.
+        /// </summary>
+        /// <param name="hash">The hash of the account.</param>
+        /// <param name="rulesCount">The number of checked <see cref="Signer.Rules"/>.</param>
+        /// <returns><see langword="true"/> if the account has witnessed the current transaction; otherwise, <see langword="false"/>.</returns>
+        private bool CheckWitnessInternal(UInt160 hash, out int rulesCount)
+        {
+            rulesCount = 0;
             if (hash.Equals(CallingScriptHash)) return true;
 
             if (ScriptContainer is Transaction tx)
@@ -288,10 +348,22 @@ namespace Neo.SmartContract
                 }
                 Signer? signer = signers.FirstOrDefault(p => p.Account.Equals(hash));
                 if (signer is null) return false;
-                foreach (WitnessRule rule in signer.GetAllRules())
+                foreach (WitnessRule rule in signer.GetScopeRules())
                 {
                     if (rule.Condition.Match(this))
                         return rule.Action == WitnessRuleAction.Allow;
+                }
+                if (signer.Scopes.HasFlag(WitnessScope.WitnessRules))
+                {
+                    for (int i = 0; i < signer.Rules!.Length; i++)
+                    {
+                        if (signer.Rules[i].Condition.Match(this))
+                        {
+                            rulesCount = i + 1;
+                            return signer.Rules[i].Action == WitnessRuleAction.Allow;
+                        }
+                    }
+                    rulesCount = signer.Rules.Length;
                 }
                 return false;
             }
@@ -374,7 +446,7 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="eventName">The name of the event.</param>
         /// <param name="state">The arguments of the event.</param>
-        [InteropPrice(Hardfork.HF_Huyao, 0)]
+        [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
@@ -405,10 +477,7 @@ namespace Neo.SmartContract
             BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
-            {
-                var price = NotifyPricePerItem * count + NotifyBasePrice;
-                AddFemtoGas(price * _execFeeFactor, false);
-            }
+                AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
 
         protected internal void RuntimeNotifyV1(byte[] eventName, Array state)
@@ -447,7 +516,11 @@ namespace Neo.SmartContract
             // Restrict the number of notifications for Application executions. Do not check
             // persisting triggers to avoid native persist failure. Do not check verification
             // trigger since verification context is loaded with ReadOnly flag.
-            if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
+            // Note (#4815): Keep the pre-Echidna path. On Mainnet at block 288842,
+            // tx 0x61995cd2ea03a6e3b3b5a9910cb56f54b4c7fa5fecf42e1369620c6dc0fa37d5
+            // HALTs with 2000 notifications and persisted changes. Applying this cap
+            // before Echidna makes it FAULT at 512 notifications and drops those changes.
+            if (Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount && IsHardforkEnabled(Hardfork.HF_Echidna))
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
             }
@@ -463,6 +536,7 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="hash">The hash of the specified contract. It can be set to <see langword="null"/> to get all notifications.</param>
         /// <returns>The notifications sent during the execution.</returns>
+        [InteropPrice(Hardfork.HF_Huyao, GetNotificationsBasePrice)]
         protected internal Array GetNotifications(UInt160? hash)
         {
             IEnumerable<NotifyEventArgs> notifications = Notifications;
@@ -470,6 +544,8 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
             foreach (var notify in array)
             {
@@ -501,6 +577,22 @@ namespace Neo.SmartContract
                 return tx.Signers;
 
             return null;
+        }
+
+        /// <summary>
+        /// The implementation of System.Runtime.CurrentSigners.
+        /// Pushes the Signers of the current transaction, or null if is not related to a transaction execution.
+        /// </summary>
+        [InteropPrice(Hardfork.HF_Huyao, CurrentSignersBasePrice)]
+        protected internal void RuntimeCurrentSigners()
+        {
+            var r = ReferenceCounter.Count;
+            Push(Convert(GetCurrentSigners()));
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+            {
+                var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
+                AddFemtoGas(price * _execFeeFactor, false);
+            }
         }
 
         private static bool CheckItemType(StackItem item, ContractParameterType type)
