@@ -38,6 +38,79 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestDesignateAsRole_CommitteeCheckedBeforeDecoding()
+        {
+            var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var snapshot = system.GetTestSnapshotCache(false);
+            var nodes = Enumerable.Range(0, 64)
+                .Select(_ => new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[33] })
+                .ToList();
+
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.RoleManagement.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(),
+                    new Block { Header = (Header)RuntimeHelpers.GetUninitializedObject(typeof(Header)), Transactions = [] },
+                    "designateAsRole",
+                    new ContractParameter(ContractParameterType.Integer) { Value = new BigInteger((int)Role.Oracle) },
+                    new ContractParameter(ContractParameterType.Array) { Value = nodes }));
+
+            Assert.Contains("Invalid committee signature", error.Message);
+        }
+
+        [TestMethod]
+        public void TestDesignateAsRole_LengthCheckedBeforeDecoding()
+        {
+            var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var snapshot = system.GetTestSnapshotCache(false);
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            var nodes = Enumerable.Range(0, 33)
+                .Select(_ => new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[33] })
+                .ToList();
+
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.RoleManagement.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committee),
+                    new Block { Header = (Header)RuntimeHelpers.GetUninitializedObject(typeof(Header)), Transactions = [] },
+                    "designateAsRole",
+                    new ContractParameter(ContractParameterType.Integer) { Value = new BigInteger((int)Role.Oracle) },
+                    new ContractParameter(ContractParameterType.Array) { Value = nodes }));
+
+            Assert.Contains("maximum array length", error.Message);
+        }
+
+        [TestMethod]
+        public void TestDesignateAsRole_InvalidPointWithinLimitStillRejected()
+        {
+            var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var snapshot = system.GetTestSnapshotCache(false);
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            var nodes = new List<ContractParameter>
+            {
+                new(ContractParameterType.ByteArray) { Value = new byte[33] }
+            };
+
+            Assert.ThrowsExactly<FormatException>(() =>
+                NativeContract.RoleManagement.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committee),
+                    new Block { Header = (Header)RuntimeHelpers.GetUninitializedObject(typeof(Header)), Transactions = [] },
+                    "designateAsRole",
+                    new ContractParameter(ContractParameterType.Integer) { Value = new BigInteger((int)Role.Oracle) },
+                    new ContractParameter(ContractParameterType.Array) { Value = nodes }));
+        }
+
+        [TestMethod]
+        public void TestDesignateAsRole_LegacyIntegerCountIsAccepted()
+        {
+            var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var snapshot = system.GetTestSnapshotCache(false);
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+
+            Assert.ThrowsExactly<ArgumentException>(() =>
+                NativeContract.RoleManagement.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committee),
+                    new Block { Header = (Header)RuntimeHelpers.GetUninitializedObject(typeof(Header)), Transactions = [] },
+                    "designateAsRole",
+                    new ContractParameter(ContractParameterType.Integer) { Value = new BigInteger((int)Role.Oracle) },
+                    new ContractParameter(ContractParameterType.Integer) { Value = BigInteger.Zero }));
+        }
+
+        [TestMethod]
         public void TestSetAndGet()
         {
             var privateKey1 = new byte[32];
