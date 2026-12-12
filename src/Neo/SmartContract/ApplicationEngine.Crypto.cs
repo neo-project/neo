@@ -93,9 +93,9 @@ namespace Neo.SmartContract
             }
             for (int i = 0, j = 0; i < m && j < n;)
             {
-                var ok = decodedPubkeys is not null ? Crypto.VerifySignature(message, signatures[i], decodedPubkeys[j])
-                    : Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1);
-                if (ok)
+                if (decodedPubkeys is not null
+                    ? Crypto.VerifySignature(message, signatures[i], decodedPubkeys[j])
+                    : Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1))
                     i++;
                 j++;
                 if (m - i > n - j)
