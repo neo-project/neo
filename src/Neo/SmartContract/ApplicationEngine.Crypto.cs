@@ -49,11 +49,11 @@ namespace Neo.SmartContract
         /// <param name="signature">The signature of the current script container.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
-        protected internal bool CheckSig(byte[] pubkey, byte[] signature)
+        protected internal bool CheckSig(ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
         {
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
-                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
-            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
+                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature.Span, pubkey.Span, ECCurve.Secp256r1);
+            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature.Span, pubkey.Span, ECCurve.Secp256r1);
         }
 
         /// <summary>
@@ -63,7 +63,7 @@ namespace Neo.SmartContract
         /// <param name="pubkeys">The public keys of the account.</param>
         /// <param name="signatures">The signatures of the current script container.</param>
         /// <returns><see langword="true"/> if the signatures are valid; otherwise, <see langword="false"/>.</returns>
-        protected internal bool CheckMultisig(byte[][] pubkeys, byte[][] signatures)
+        protected internal bool CheckMultisig(ReadOnlyMemory<byte>[] pubkeys, ReadOnlyMemory<byte>[] signatures)
         {
             var message = ScriptContainer!.GetSignData(ProtocolSettings.Network);
             int m = signatures.Length, n = pubkeys.Length;
@@ -77,7 +77,9 @@ namespace Neo.SmartContract
             var isGorgon = IsHardforkEnabled(Hardfork.HF_Gorgon);
             for (int i = 0, j = 0; i < m && j < n;)
             {
-                var ok = isGorgon ? Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1) : Crypto.VerifySignatureV0(message, signatures[i], pubkeys[j], ECCurve.Secp256r1);
+                var ok = isGorgon
+                    ? Crypto.VerifySignature(message, signatures[i].Span, pubkeys[j].Span, ECCurve.Secp256r1)
+                    : Crypto.VerifySignatureV0(message, signatures[i].Span, pubkeys[j].Span, ECCurve.Secp256r1);
                 if (ok)
                     i++;
                 j++;

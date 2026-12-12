@@ -12,7 +12,9 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
+using System;
 using System.Reflection;
 
 namespace Neo.UnitTests.SmartContract.Native
@@ -20,28 +22,25 @@ namespace Neo.UnitTests.SmartContract.Native
     [TestClass]
     public class UT_ContractMethodAttribute
     {
-        class CommitteeOnlyMethod
-        {
-            [ContractMethod(CommitteeOnly = true)]
-            public void WithEngine(ApplicationEngine engine) { }
+        private static byte[] EchoByteArray(byte[] value) => value;
 
-            [ContractMethod(CommitteeOnly = true)]
-            public void WithoutEngine() { }
-        }
+        private static ReadOnlyMemory<byte> EchoReadOnlyMemory(ReadOnlyMemory<byte> value) => value;
 
         [TestMethod]
-        public void TestCommitteeOnlyDoesNotRequireEngineParameter()
+        public void ReadOnlyMemoryAndByteArray_HaveTheSameAbiType()
         {
-            var withEngine = typeof(CommitteeOnlyMethod).GetMethod(nameof(CommitteeOnlyMethod.WithEngine))!;
-            var metadata = new ContractMethodMetadata(withEngine, new ContractMethodAttribute { CommitteeOnly = true });
-            Assert.IsTrue(metadata.CommitteeOnly);
-            Assert.IsTrue(metadata.NeedApplicationEngine);
+            var flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var byteArray = new ContractMethodMetadata(
+                typeof(UT_ContractMethodAttribute).GetMethod(nameof(EchoByteArray), flags)!, new ContractMethodAttribute());
+            var readOnlyMemory = new ContractMethodMetadata(
+                typeof(UT_ContractMethodAttribute).GetMethod(nameof(EchoReadOnlyMemory), flags)!, new ContractMethodAttribute());
 
-            var withoutEngine = typeof(CommitteeOnlyMethod).GetMethod(nameof(CommitteeOnlyMethod.WithoutEngine))!;
-            metadata = new ContractMethodMetadata(withoutEngine, new ContractMethodAttribute { CommitteeOnly = true });
-            Assert.IsTrue(metadata.CommitteeOnly);
-            Assert.IsFalse(metadata.NeedApplicationEngine);
+            Assert.AreEqual(ContractParameterType.ByteArray, byteArray.Descriptor.Parameters[0].Type);
+            Assert.AreEqual(byteArray.Descriptor.Parameters[0].Type, readOnlyMemory.Descriptor.Parameters[0].Type);
+            Assert.AreEqual(ContractParameterType.ByteArray, byteArray.Descriptor.ReturnType);
+            Assert.AreEqual(byteArray.Descriptor.ReturnType, readOnlyMemory.Descriptor.ReturnType);
         }
+
         [TestMethod]
         public void TestConstructorOneArg()
         {

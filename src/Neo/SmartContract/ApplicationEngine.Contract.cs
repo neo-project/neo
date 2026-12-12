@@ -155,7 +155,7 @@ namespace Neo.SmartContract
         /// <param name="pubKey">The public key of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
-        internal protected UInt160 CreateStandardAccount(ECPoint pubKey)
+        internal protected UInt160 CreateStandardAccount(ReadOnlyMemory<byte> pubKey)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
@@ -165,7 +165,7 @@ namespace Neo.SmartContract
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
             }
-            return Contract.CreateSignatureRedeemScript(pubKey).ToScriptHash();
+            return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1)).ToScriptHash();
         }
 
         /// <summary>
@@ -176,7 +176,7 @@ namespace Neo.SmartContract
         /// <param name="pubKeys">The public keys of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
-        internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] byte[][] pubKeys)
+        internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] ReadOnlyMemory<byte>[] pubKeys)
         {
             if (!(1 <= m && m <= pubKeys.Length && pubKeys.Length <= 1024))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
@@ -198,11 +198,11 @@ namespace Neo.SmartContract
             return Contract.CreateMultiSigRedeemScript(m, points).ToScriptHash();
         }
 
-        private static ECPoint[] DecodePublicKeys(byte[][] pubKeys)
+        private static ECPoint[] DecodePublicKeys(ReadOnlyMemory<byte>[] pubKeys)
         {
             ECPoint[] points = new ECPoint[pubKeys.Length];
             for (int i = 0; i < points.Length; i++)
-                points[i] = ECPoint.DecodePoint(pubKeys[i], ECCurve.Secp256r1);
+                points[i] = ECPoint.DecodePoint(pubKeys[i].Span, ECCurve.Secp256r1);
             return points;
         }
 
