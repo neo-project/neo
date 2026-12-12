@@ -225,6 +225,53 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void RelayResult_PreservesTwoArgumentConstructorAndDeconstruction()
+        {
+            var result = new Blockchain.RelayResult(_system.GenesisBlock, VerifyResult.AlreadyExists);
+            var (inventory, status) = result;
+            Assert.AreSame(_system.GenesisBlock, inventory);
+            Assert.AreEqual(VerifyResult.AlreadyExists, status);
+            Assert.IsNull(result.Source);
+        }
+
+        [TestMethod]
+        public void VerifyWitnesses_UsesTheConsensusAtTheBlockHeight()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var keyBytes = new byte[32];
+                keyBytes[0] = 0x43;
+                var nextKey = new KeyPair(keyBytes);
+                var nextConsensus = Contract.CreateMultiSigContract(1, [nextKey.PublicKey]);
+
+                Block Append(Block parent, KeyPair signer, Contract validators, bool carryScript, UInt160 next = null)
+                {
+                    var header = CreateSignedHeader(signer, settings, validators, parent.Index + 1, parent.Hash,
+                        parent.Timestamp + 1000, carryScript, nextConsensus: next);
+                    var block = BlockOf(header);
+                    Assert.IsTrue(header.VerifyWitnesses(settings, system.StoreView, Header.MaxVerificationGas));
+                    Assert.IsTrue(block.VerifyWitnesses(settings, system.StoreView, Header.MaxVerificationGas));
+                    Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, block).Result);
+                    return block;
+                }
+
+                var first = Append(system.GenesisBlock, key, consensus, true);
+                var second = Append(first, key, consensus, false);
+                var third = Append(second, key, consensus, false, nextConsensus.ScriptHash);
+                var fourth = Append(third, nextKey, nextConsensus, true);
+                Append(fourth, nextKey, nextConsensus, false);
+
+                // The ledger now points to the fourth header, but the third still uses the first one's script.
+                Assert.IsTrue(third.VerifyWitnesses(settings, system.StoreView, Header.MaxVerificationGas));
+                Assert.IsTrue(third.Witness.VerificationScript.IsEmpty);
+                Assert.IsFalse(CarryingTheScript(third, consensus.Script).VerifyWitnesses(settings, system.StoreView, Header.MaxVerificationGas));
+                Assert.IsFalse(WithBadSignatures(third).VerifyWitnesses(settings, system.StoreView, Header.MaxVerificationGas));
+            }
+        }
+
+        [TestMethod]
         public void Relay_BlockWithACachedHeader_AndAnotherWitness_IsRejected()
         {
             var sender = CreateTestProbe();

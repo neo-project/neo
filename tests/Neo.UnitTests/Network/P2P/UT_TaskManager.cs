@@ -614,7 +614,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsTrue(otherSession.ReceivedBlockHashes.ContainsKey(block.Index));
             while (other.ReceiveOne(TimeSpan.FromMilliseconds(100), cancellationToken: CancellationToken.None) is not null) { }
 
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, sender.Ref), other.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = sender.Ref }, other.Ref);
 
             sender.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             // The copy kept for the hash is the one that failed, so the other node is asked for the block again.
@@ -648,7 +648,7 @@ namespace Neo.UnitTests.Network.P2P
             var block = CreateBlock(currentHeight + 1);
             Assert.IsFalse(GetSessions(taskManager)[sender.Ref].ReceivedBlockHashes.ContainsKey(block.Index));
 
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, sender.Ref), other.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = sender.Ref }, other.Ref);
 
             sender.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
@@ -678,7 +678,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsFalse(healthySession.ReceivedBlockHashes.ContainsKey(block.Index));
             while (healthyPeer.ReceiveOne(TimeSpan.FromMilliseconds(100), cancellationToken: CancellationToken.None) is not null) { }
 
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, invalidPeer.Ref), healthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = invalidPeer.Ref }, healthyPeer.Ref);
             invalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             // The delayed receipt must trigger a repeat request; otherwise the recorded hash blocks retries.
@@ -704,7 +704,7 @@ namespace Neo.UnitTests.Network.P2P
             var block = CreateBlock(currentHeight + 1);
 
             // The verdict reaches the task manager before either receipt: the offending peer is closed.
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, invalidPeer.Ref), healthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = invalidPeer.Ref }, healthyPeer.Ref);
             invalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             // The offending peer's queued receipt arrives before its termination is processed. It must not
@@ -735,8 +735,8 @@ namespace Neo.UnitTests.Network.P2P
             var block = CreateBlock(currentHeight + 1);
 
             // Both verdicts reach the task manager before any receipt: both offending peers are closed.
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, firstInvalidPeer.Ref), healthyPeer.Ref);
-            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, secondInvalidPeer.Ref), healthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = firstInvalidPeer.Ref }, healthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = secondInvalidPeer.Ref }, healthyPeer.Ref);
             firstInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             secondInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 

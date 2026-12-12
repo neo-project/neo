@@ -81,8 +81,13 @@ namespace Neo.Ledger
         /// </summary>
         /// <param name="Inventory">The <see cref="IInventory"/> that is relayed.</param>
         /// <param name="Result">The result.</param>
-        /// <param name="Source">The node the inventory came from, when the result is to be applied to it alone: a block is invalid by its witness only, which its hash leaves out, and the other nodes that sent a block with the same hash are not at fault.</param>
-        public record RelayResult(IInventory Inventory, VerifyResult Result, IActorRef? Source = null);
+        public record RelayResult(IInventory Inventory, VerifyResult Result)
+        {
+            /// <summary>
+            /// The sending node when a witness failure applies only to its copy of a block.
+            /// </summary>
+            public IActorRef? Source { get; init; }
+        }
 
         internal record Initialize;
         private class UnverifiedBlocksList
@@ -572,7 +577,7 @@ namespace Neo.Ledger
 
         private void SendRelayResult(IInventory inventory, VerifyResult result, IActorRef? source = null)
         {
-            RelayResult rr = new(inventory, result, source);
+            RelayResult rr = new(inventory, result) { Source = source };
             Sender.Tell(rr);
 
             if (rr.Inventory is ExtensiblePayload && result != VerifyResult.Succeed)

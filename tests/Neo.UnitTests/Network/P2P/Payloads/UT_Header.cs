@@ -184,11 +184,9 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(withinLimit.Verify(settings, snapshot, cache));
 
             var aboveGenericLimit = CreateHeader(global::Neo.SmartContract.Helper.MaxVerificationGas + 50000000L);
-            if (!aboveGenericLimit.Witness.VerificationScript.IsEmpty)
-            {
-                Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas));
-                Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas, capGas: false));
-            }
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas));
+            Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas, capGas: false));
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 1, capGas: false));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot, cache));
 
