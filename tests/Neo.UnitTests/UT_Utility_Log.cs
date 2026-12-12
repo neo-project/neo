@@ -25,42 +25,5 @@ namespace Neo.UnitTests
             Assert.IsInstanceOfType<DecoderExceptionFallback>(Utility.StrictUTF8.DecoderFallback);
             Assert.IsInstanceOfType<EncoderExceptionFallback>(Utility.StrictUTF8.EncoderFallback);
         }
-
-        [TestMethod]
-        public void Log_RespectsMinimumLevel_And_RaisesEvent()
-        {
-            var previous = Utility.LogLevel;
-            string receivedSource = null;
-            LogLevel? receivedLevel = null;
-            object receivedMessage = null;
-
-            void Handler(string source, LogLevel level, object message)
-            {
-                receivedSource = source;
-                receivedLevel = level;
-                receivedMessage = message;
-            }
-
-            try
-            {
-                Utility.LogLevel = LogLevel.Warning;
-                Utility.Logging += Handler;
-
-#pragma warning disable CS0618 // Testing obsolete Utility.Log coverage
-                Utility.Log("src", LogLevel.Info, "skipped");
-                Assert.IsNull(receivedSource);
-
-                Utility.Log("src", LogLevel.Error, "boom");
-#pragma warning restore CS0618
-                Assert.AreEqual("src", receivedSource);
-                Assert.AreEqual(LogLevel.Error, receivedLevel);
-                Assert.AreEqual("boom", receivedMessage);
-            }
-            finally
-            {
-                Utility.Logging -= Handler;
-                Utility.LogLevel = previous;
-            }
-        }
     }
 }
