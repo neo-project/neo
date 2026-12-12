@@ -77,6 +77,12 @@ namespace Neo.Json.UnitTests
             Assert.IsFalse(zero != new JNumber());
             Assert.AreEqual(zero.GetNumber(), zero.AsNumber());
             Assert.IsFalse(zero == null);
+            Assert.IsTrue(zero != null);
+            Assert.IsFalse(null == zero);
+            Assert.IsTrue(null != zero);
+            JNumber nullJNumber = null;
+            Assert.IsTrue(nullJNumber == null);
+            Assert.IsFalse(nullJNumber != null);
 
             var jnum = new JNumber(1);
             Assert.IsTrue(jnum.Equals(new JNumber(1)));

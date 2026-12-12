@@ -125,13 +125,14 @@ namespace Neo.Json
             return new JNumber(value);
         }
 
-        public static bool operator ==(JNumber left, JNumber? right)
+        public static bool operator ==(JNumber? left, JNumber? right)
         {
-            if (right is null) return false;
-            return ReferenceEquals(left, right) || left.Value.Equals(right.Value);
+            if (ReferenceEquals(left, right)) return true;
+            if (left is null || right is null) return false;
+            return left.Value.Equals(right.Value);
         }
 
-        public static bool operator !=(JNumber left, JNumber right)
+        public static bool operator !=(JNumber? left, JNumber? right)
         {
             return !(left == right);
         }
