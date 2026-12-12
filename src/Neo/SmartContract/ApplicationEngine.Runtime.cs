@@ -284,7 +284,7 @@ namespace Neo.SmartContract
             {
                 p.CallingContext = CurrentContext;
                 p.CallFlags = callFlags & state.CallFlags & CallFlags.ReadOnly;
-                p.IsDynamicCall = true;
+                p.CallType = ExecutionContextCallType.LoadedScript;
             });
 
             for (int i = args.Count - 1; i >= 0; i--)
@@ -516,7 +516,11 @@ namespace Neo.SmartContract
             // Restrict the number of notifications for Application executions. Do not check
             // persisting triggers to avoid native persist failure. Do not check verification
             // trigger since verification context is loaded with ReadOnly flag.
-            if (IsHardforkEnabled(Hardfork.HF_Echidna) && Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount)
+            // Note (#4815): Keep the pre-Echidna path. On Mainnet at block 288842,
+            // tx 0x61995cd2ea03a6e3b3b5a9910cb56f54b4c7fa5fecf42e1369620c6dc0fa37d5
+            // HALTs with 2000 notifications and persisted changes. Applying this cap
+            // before Echidna makes it FAULT at 512 notifications and drops those changes.
+            if (Trigger == TriggerType.Application && notifications.Count >= MaxNotificationCount && IsHardforkEnabled(Hardfork.HF_Echidna))
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
             }
@@ -545,7 +549,7 @@ namespace Neo.SmartContract
             Array notifyArray = new();
             foreach (var notify in array)
             {
-                notifyArray.Add(notify.ToStackItem(this));
+                notifyArray.Add(notify.ToStackItem());
             }
             return notifyArray;
         }
