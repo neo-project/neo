@@ -66,14 +66,17 @@ namespace Neo
         {
             try
             {
-                // Get the current block height from the blockchain.
+                // Note (#4815): Remove the HF_Echidna split here. The old false path
+                // returned settings.MaxValidUntilBlockIncrement; both full replays only
+                // reached the Policy path (MainNet T:15553803; TestNet T:21698756).
+                // This preserves the observed chain replay, while direct calls against
+                // earlier snapshots can still differ. The catch below handles genesis.
+                /* Previous code:
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Before the Echidna hardfork, use the protocol settings.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return settings.MaxValidUntilBlockIncrement;
-
-                // After the Echidna hardfork, get the current block time from the Policy contract.
+                return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
+                */
                 return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
             }
             catch (KeyNotFoundException)
@@ -105,14 +108,17 @@ namespace Neo
         {
             try
             {
-                // Get the persisted block height from the blockchain.
+                // Note (#4815): Remove the HF_Echidna split here. The old false path
+                // returned settings.MaxTraceableBlocks; both full replays only reached
+                // the Policy path (MainNet T:15553803; TestNet T:21698756).
+                // Direct calls against earlier snapshots can still differ; the catch
+                // below retains the genesis fallback when Policy storage is absent.
+                /* Previous code:
                 var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Use protocol settings configuration if HF_Echidna is not yet enabled.
                 if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
                     return settings.MaxTraceableBlocks;
-
-                // Retrieve MillisecondsPerBlock value from native Policy if HF_Echidna is enabled.
+                return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
+                */
                 return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
             }
             catch (KeyNotFoundException)
