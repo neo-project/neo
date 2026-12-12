@@ -14,6 +14,7 @@ using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
@@ -359,6 +360,30 @@ namespace Neo.UnitTests.SmartContract
             }
 
             Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(100L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(0, VMState.HALT)]
+        [DataRow(-1, VMState.FAULT)]
+        public void InstructionFees_NonPositiveExecFeeFactorSkipsFastPath(int storedFactor, VMState expected)
+        {
+            // Policy rejects a non-positive execution fee factor, so write it to storage directly.
+            var snapshot = _snapshotCache.CloneCache();
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedFactor);
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 100);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP, (byte)OpCode.NOP });
+            Assert.AreEqual(expected, engine.Execute());
+            if (expected == VMState.FAULT)
+                Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException!.Message);
+            else
+                Assert.IsNull(engine.FaultException);
             Assert.AreEqual(0L, engine.FeeConsumed);
             Assert.AreEqual(100L, engine.GasLeft);
         }
