@@ -61,15 +61,13 @@ namespace Neo.SmartContract.Native
                 .FirstOrDefault() ?? [];
         }
 
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
-        private void DesignateAsRole(ApplicationEngine engine, Role role, ECPoint[] nodes)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        private void DesignateAsRole(ApplicationEngine engine, Role role, [MaxArrayLength(32)] ECPoint[] nodes)
         {
             if (nodes.Length == 0 || nodes.Length > 32)
                 throw new ArgumentException($"Nodes count {nodes.Length} must be between 1 and 32", nameof(nodes));
             if (!Enum.IsDefined(typeof(Role), role))
                 throw new ArgumentOutOfRangeException(nameof(role), $"Role {role} is not valid");
-            AssertCommittee(engine);
-
             if (engine.PersistingBlock is null)
                 throw new InvalidOperationException("Persisting block is null");
 
