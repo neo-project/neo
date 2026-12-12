@@ -388,22 +388,22 @@ namespace Neo.UnitTests.SmartContract.Native
             count = engine.ResultStack.Pop<Integer>();
             Assert.AreEqual(7, count.GetInteger());
 
-            script = new ScriptBuilder();
-            script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "🦆");
-            script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "ã");
-            script.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "a");
+            using var script2 = new ScriptBuilder();
+            script2.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "🦆");
+            script2.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "ã");
+            script2.EmitDynamicCall(NativeContract.StdLib.Hash, "strLen", "a");
 
-            foreach (var engine in new List<ApplicationEngine>() {
+            foreach (var engine2 in new List<ApplicationEngine>() {
                 ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default with { Hardforks = TestProtocolSettings.Default.Hardforks.Remove(Hardfork.HF_Huyao)}),
                 ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default with { Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 1)})})
             {
-                engine.LoadScript(script.ToArray());
+                engine2.LoadScript(script2.ToArray());
 
-                Assert.AreEqual(VMState.HALT, engine.Execute());
-                Assert.HasCount(3, engine.ResultStack);
-                Assert.AreEqual(1, engine.ResultStack.Pop().GetInteger());
-                Assert.AreEqual(1, engine.ResultStack.Pop().GetInteger());
-                Assert.AreEqual(1, engine.ResultStack.Pop().GetInteger());
+                Assert.AreEqual(VMState.HALT, engine2.Execute());
+                Assert.HasCount(3, engine2.ResultStack);
+                Assert.AreEqual(1, engine2.ResultStack.Pop().GetInteger());
+                Assert.AreEqual(1, engine2.ResultStack.Pop().GetInteger());
+                Assert.AreEqual(1, engine2.ResultStack.Pop().GetInteger());
             }
         }
 
