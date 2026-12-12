@@ -211,8 +211,8 @@ namespace Neo.UnitTests.SmartContract
             const long gas = 100_000_000;
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, gas: gas);
-            var feeConsumedField = typeof(ApplicationEngine).GetField("_feeConsumed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            feeConsumedField.SetValue(engine, BigInteger.Parse("92233720368547758080000000000000"));
+            var fee = ((BigInteger)long.MaxValue + 1) * ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(fee, false));
 
             Assert.AreEqual(gas, engine.FeeConsumed);
 
@@ -248,9 +248,78 @@ namespace Neo.UnitTests.SmartContract
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFee(excessFee, false));
             Assert.AreEqual("Insufficient GAS.", exception.Message);
 
-            var feeConsumedField = typeof(ApplicationEngine).GetField("_feeConsumed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            Assert.AreEqual(excessFee * ApplicationEngine.OpcodePriceMultiplier, (BigInteger)feeConsumedField.GetValue(engine)!);
             Assert.AreEqual(gas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            // The excess was exactly one picoGAS. Complete the datoshi, then cross the rounding boundary.
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFee(ApplicationEngine.FeeFactor - 1, false));
+            Assert.AreEqual(gas + 1, engine.FeeConsumed);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(gas + 2, engine.FeeConsumed);
+        }
+
+        private ApplicationEngine CreateFeeEngine(bool huyao, long gas)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0u : uint.MaxValue)
+            };
+            return ApplicationEngine.Create(TriggerType.Application, null, null, _system.GenesisBlock, settings, gas);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void InstructionFees_CrossUInt64Boundary(bool huyao)
+        {
+            using var engine = CreateFeeEngine(huyao, long.MaxValue);
+            engine.AddFemtoGas(ulong.MaxValue, false);
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            Assert.AreEqual((long)((BigInteger)ulong.MaxValue / unit) + 1, engine.FeeConsumed);
+
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP, (byte)OpCode.NOP });
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+
+            // NOP costs one execution fee factor on both sides of Huyao.
+            var total = (BigInteger)ulong.MaxValue + 2 * engine.ExecFeePicoFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var expected = (long)((total + unit - 1) / unit);
+            Assert.AreEqual(expected, engine.FeeConsumed);
+            Assert.AreEqual(long.MaxValue - expected, engine.GasLeft);
+
+            engine.AddFemtoGas(long.MaxValue * unit - total, false);
+            Assert.AreEqual(long.MaxValue, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(long.MaxValue, engine.FeeConsumed);
+        }
+
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void InstructionFees_RespectExactBudget(bool huyao, bool excess)
+        {
+            const long gas = 31;
+            using var engine = CreateFeeEngine(huyao, gas);
+            engine.AddFee(1, true);
+            if (excess) engine.AddFemtoGas(1, false);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(excess ? VMState.FAULT : VMState.HALT, engine.Execute());
+            Assert.AreEqual(excess ? gas + 1 : gas, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        public void InstructionFees_NegativeDynamicPriceStillFaults()
+        {
+            using var engine = CreateFeeEngine(true, 100);
+            engine.DynamicPriceTable[OpCode.NOP] = _ => -1;
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(100L, engine.GasLeft);
         }
     }
 }

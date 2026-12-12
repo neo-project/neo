@@ -66,12 +66,17 @@ namespace Neo.SmartContract
         public static OnInstanceHandlerEvent? InstanceHandler;
 
         private static Dictionary<uint, InteropDescriptor>? services;
-        // Total amount of GAS spent to execute.
-        // In the unit of femtoGAS, 1 femtoGAS = 1e-15 GAS
-        private readonly BigInteger _feeAmount;
-        private BigInteger _feeConsumed;
+        // Initial budget in datoshi. All charges and running totals are in femtoGAS.
+        private readonly long _gas;
+        // A zero limit selects the BigInteger accumulator, including for non-positive budgets.
+        private ulong _feeLimit;
+        private ulong _feeConsumed;
+        private BigInteger _wideFeeConsumed;
+        private readonly uint _legacyFeeFactor;
         // Decimals for fee calculation
-        public static readonly BigInteger FeeFactor = 10000;
+        private const int PicoGasPerDatoshi = 10000;
+        private const ulong FemtoGasPerDatoshi = PicoGasPerDatoshi * OpcodePriceMultiplier;
+        public static readonly BigInteger FeeFactor = PicoGasPerDatoshi;
         private Dictionary<Type, object>? states;
         private readonly DataCache originalSnapshotCache;
         private List<NotifyEventArgs>? notifications;
@@ -167,10 +172,14 @@ namespace Neo.SmartContract
         {
             get
             {
-                var consumed = _feeConsumed.DivideCeiling(FeeFactor * OpcodePriceMultiplier);
-                if (consumed > long.MaxValue)
-                    return (long)(_feeAmount / (FeeFactor * OpcodePriceMultiplier));
-                return (long)consumed;
+                if (_feeLimit != 0)
+                {
+                    var (whole, remainder) = ulong.DivRem(_feeConsumed, FemtoGasPerDatoshi);
+                    return (long)whole + (remainder == 0 ? 0 : 1);
+                }
+
+                var consumed = _wideFeeConsumed.DivideCeiling(FemtoGasPerDatoshi);
+                return consumed > long.MaxValue ? _gas : (long)consumed;
             }
         }
 
@@ -188,10 +197,8 @@ namespace Neo.SmartContract
         {
             get
             {
-                if (_feeConsumed >= _feeAmount)
-                    return 0;
-                var left = (_feeAmount - _feeConsumed) / (FeeFactor * OpcodePriceMultiplier);
-                return left > long.MaxValue ? long.MaxValue : (long)left;
+                // The budget is in whole datoshi, so subtracting the rounded-up fee rounds down the balance.
+                return _gas <= 0 ? 0 : Math.Max(0, _gas - FeeConsumed);
             }
         }
 
@@ -260,7 +267,9 @@ namespace Neo.SmartContract
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
-            _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
+            _gas = gas;
+            // Only the fast path is capped. The original budget still applies after promotion.
+            _feeLimit = ulong.CreateSaturating((BigInteger)gas * FemtoGasPerDatoshi);
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
@@ -291,11 +300,22 @@ namespace Neo.SmartContract
             }
 
             if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
+            {
+                var factor = _execFeeFactor * OpcodePriceMultiplier;
+                if (factor > 0 && factor <= uint.MaxValue)
+                    _legacyFeeFactor = (uint)factor;
+
                 _preExecuteInstruction = instruction =>
                 {
                     _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
-                    AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
+                    long price = OpCodePriceTable[(byte)instruction.OpCode];
+                    // Two unsigned 32-bit operands always have an exact 64-bit product.
+                    if (_legacyFeeFactor != 0 && price is >= 0 and <= uint.MaxValue)
+                        AddInstructionFee(_legacyFeeFactor * (ulong)price);
+                    else
+                        AddFee(_execFeeFactor * price, false);
                 };
+            }
             else
             {
                 _preExecuteInstruction = instruction =>
@@ -306,7 +326,10 @@ namespace Neo.SmartContract
                 {
                     var stats = runStats ?? new RunStats();
                     long price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
-                    AddFemtoGas(price, false);
+                    if (price >= 0)
+                        AddInstructionFee((ulong)price);
+                    else
+                        AddFemtoGas(price, false);
                 };
             }
 
@@ -700,6 +723,21 @@ namespace Neo.SmartContract
             AddFemtoGas(gas, applyFactor, respectWhitelist: true);
         }
 
+        private void AddInstructionFee(ulong gas)
+        {
+            if (!_whitelisted && !TryAddFee(gas))
+                AddWideFee(gas);
+        }
+
+        private bool TryAddFee(ulong gas)
+        {
+            if (_feeLimit == 0 || gas > _feeLimit - _feeConsumed)
+                return false;
+
+            _feeConsumed += gas;
+            return true;
+        }
+
         private void AddFemtoGas(BigInteger gas, bool applyFactor, bool respectWhitelist)
         {
             if (gas < 0)
@@ -719,8 +757,20 @@ namespace Neo.SmartContract
                 gas *= FeeFactor;
             }
 
-            _feeConsumed = _feeConsumed + gas;
-            if (_feeConsumed > _feeAmount)
+            if (gas.GetBitLength() > 64 || !TryAddFee((ulong)gas))
+                AddWideFee(gas);
+        }
+
+        private void AddWideFee(BigInteger gas)
+        {
+            // Keep the exact total, including the charge that exceeded the budget.
+            if (_feeLimit != 0)
+            {
+                _wideFeeConsumed = _feeConsumed;
+                _feeLimit = 0;
+            }
+            _wideFeeConsumed += gas;
+            if (_wideFeeConsumed > (BigInteger)_gas * FemtoGasPerDatoshi)
                 throw new InvalidOperationException("Insufficient GAS.");
         }
 
