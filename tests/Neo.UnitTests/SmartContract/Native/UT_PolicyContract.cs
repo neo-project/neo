@@ -1046,6 +1046,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMillisecondsPerBlock");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(3_000, ret.GetInteger());
+            Assert.AreEqual(TimeSpan.FromMilliseconds(3_000), snapshot.GetTimePerBlock(TestProtocolSettings.Default));
         }
 
         [TestMethod]
@@ -1325,6 +1326,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMaxTraceableBlocks");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(5761, ret.GetInteger());
+            Assert.AreEqual(5761u, NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, TestProtocolSettings.Default));
 
             // Larger value should be prohibited.
             Assert.ThrowsExactly<InvalidOperationException>(() =>
