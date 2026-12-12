@@ -314,6 +314,17 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the stored valid-until-block increment, or the configured increment before Policy initializes it.
+        /// </summary>
+        internal uint GetMaxValidUntilBlockIncrementOrDefault(IReadOnlyStore? snapshot, ProtocolSettings settings)
+        {
+            if (snapshot is null || !snapshot.TryGet(_maxValidUntilBlockIncrement, out var item))
+                return settings.MaxValidUntilBlockIncrement;
+
+            return (uint)(BigInteger)item;
+        }
+
+        /// <summary>
         /// Gets the length of the chain accessible to smart contracts.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>

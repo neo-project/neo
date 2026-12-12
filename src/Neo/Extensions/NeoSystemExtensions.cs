@@ -12,7 +12,6 @@
 using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System;
-using System.Collections.Generic;
 
 namespace Neo
 {
@@ -64,15 +63,7 @@ namespace Neo
         /// <returns>MaxValidUntilBlockIncrement value.</returns>
         public static uint GetMaxValidUntilBlockIncrement(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
-            }
-            catch (KeyNotFoundException)
-            {
-                // At the height of 0, the key not yet exists in the storage.
-                return settings.MaxValidUntilBlockIncrement;
-            }
+            return NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, settings);
         }
 
         /// <summary>
