@@ -302,12 +302,6 @@ namespace Neo.SmartContract.Native
             NefFile nef = nefFile.AsSerializable<NefFile>();
             ContractManifest parsedManifest = ContractManifest.Parse(manifest,
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
-            /* Previous HF_Basilisk code:
-            Script script = new(nef.Script, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
-            */
-            // Note (#4815): Paired Mainnet and Testnet replays through HF_Basilisk
-            // found identical persisted state and transaction results with the
-            // post-Basilisk script validation always enabled for deployments.
             Script script = new(nef.Script, true);
             Helper.Check(script, parsedManifest.Abi);
             nef.Script = script;
