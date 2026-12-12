@@ -524,7 +524,7 @@ namespace Neo.SmartContract
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
             }
-            NotifyEventArgs notification = new(ScriptContainer, hash, eventName, (Array)state.DeepCopy(asImmutable: true, out count));
+            NotifyEventArgs notification = new(ScriptContainer, hash, eventName, (Array)state.DeepCopy(out count));
             Notify?.Invoke(this, notification);
             notifications.Add(notification);
             CurrentContext!.GetState<ExecutionContextState>().NotificationCount++;
