@@ -81,6 +81,8 @@ namespace Neo.SmartContract
             [typeof(byte[])] = p => p.IsNull ? null : p.GetSpan().ToArray(),
             [typeof(ReadOnlyMemory<byte>)] = p => p switch
             {
+                // Use byte[]? for parameters that can receive a VM null.
+                Null or null => throw new NullReferenceException(),
                 PrimitiveType primitive => primitive.Memory,
                 Neo.VM.Types.Buffer buffer => (ReadOnlyMemory<byte>)buffer.InnerBuffer,
                 _ => throw new InvalidCastException()

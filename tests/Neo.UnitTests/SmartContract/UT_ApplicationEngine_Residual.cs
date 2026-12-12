@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
+using Neo.Cryptography.ECC;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -62,10 +63,74 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void Convert_ReadOnlyMemory_RejectsOtherStackItemTypes()
+        public void Convert_ReadOnlyMemory_RejectsNullAndOtherStackItemTypes()
         {
             var descriptor = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>));
             Assert.ThrowsExactly<InvalidCastException>(() => descriptor.Converter(new Neo.VM.Types.Array()));
+            Assert.ThrowsExactly<NullReferenceException>(() => descriptor.Converter(StackItem.Null));
+            Assert.ThrowsExactly<NullReferenceException>(() => descriptor.Converter(null!));
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_EmptyPrimitiveMemoryRemainsEmpty()
+        {
+            var memory = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>));
+            var bytes = new InteropParameterDescriptor(typeof(byte[]));
+
+            foreach (PrimitiveType primitive in new PrimitiveType[]
+            {
+                new ByteString(System.Array.Empty<byte>()),
+                (Integer)0
+            })
+            {
+                Assert.IsTrue(((ReadOnlyMemory<byte>)memory.Converter(primitive)!).IsEmpty);
+                Assert.HasCount(0, (byte[])bytes.Converter(primitive)!);
+            }
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_RejectsNullForAffectedSyscalls()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, Nop);
+            (InteropDescriptor Service, int MemoryParameters)[] services =
+            [
+                (ApplicationEngine.System_Crypto_CheckSig, 2),
+                (ApplicationEngine.System_Crypto_CheckMultisig, 2),
+                (ApplicationEngine.System_Contract_CreateStandardAccount, 1),
+                (ApplicationEngine.System_Contract_CreateMultisigAccount, 1)
+            ];
+
+            foreach (var (service, expectedMemoryParameters) in services)
+            {
+                int memoryParameters = 0;
+                foreach (var parameter in service.Parameters)
+                {
+                    if (parameter.Type != typeof(ReadOnlyMemory<byte>) &&
+                        parameter.Type != typeof(ReadOnlyMemory<byte>[]))
+                        continue;
+
+                    memoryParameters++;
+                    Assert.IsFalse(parameter.IsNullable, $"{service.Name}: {parameter.Name}");
+                    Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(StackItem.Null, parameter));
+
+                    if (parameter.IsArray)
+                    {
+                        Assert.IsFalse(parameter.IsElementNullable, $"{service.Name}: {parameter.Name}");
+                        var items = new Neo.VM.Types.Array { StackItem.Null };
+                        Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(items, parameter));
+                    }
+                }
+
+                Assert.AreEqual(expectedMemoryParameters, memoryParameters, service.Name);
+            }
+
+            // These converters returned null before the syscall nullability check.
+            foreach (var type in new[] { typeof(byte[]), typeof(ECPoint) })
+            {
+                var legacy = new InteropParameterDescriptor(type);
+                Assert.IsNull(legacy.Converter(StackItem.Null));
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(StackItem.Null, legacy));
+            }
         }
 
         [TestMethod]
