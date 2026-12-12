@@ -129,9 +129,7 @@ namespace Neo.SmartContract.Native
         /// <returns>Whether the block is traceable.</returns>
         private bool IsTraceableBlock(ApplicationEngine engine, uint index)
         {
-            var mtb = engine.ProtocolSettings.MaxTraceableBlocks;
-            if (engine.IsHardforkEnabled(Hardfork.HF_Echidna))
-                mtb = Policy.GetMaxTraceableBlocks(engine.SnapshotCache);
+            var mtb = Policy.GetMaxTraceableBlocksOrDefault(engine.SnapshotCache, engine.ProtocolSettings);
             return IsTraceableBlock(engine.SnapshotCache, index, mtb);
         }
 
