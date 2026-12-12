@@ -81,8 +81,7 @@ namespace Neo.SmartContract
                 AddFee(CheckSigPrice * n * _execFeeFactor, false);
             for (int i = 0, j = 0; i < m && j < n;)
             {
-                var ok = Crypto.VerifySignature(message, signatures[i].Span, pubkeys[j].Span, ECCurve.Secp256r1);
-                if (ok)
+                if (Crypto.VerifySignature(message, signatures[i].Span, pubkeys[j].Span, ECCurve.Secp256r1))
                     i++;
                 j++;
                 if (m - i > n - j)
