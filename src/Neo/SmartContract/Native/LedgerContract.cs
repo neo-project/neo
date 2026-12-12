@@ -73,10 +73,9 @@ namespace Neo.SmartContract.Native
                 }
             }
 
-            // From Iara on, a header may leave the verification script of its witness out: its witness is then
-            // verified with the script of the last header that carries one. The last persisted header that carries
-            // one is recorded, so that the script is read without walking back through the headers.
-            if (engine.IsHardforkEnabled(Hardfork.HF_Iara) && !engine.PersistingBlock.Header.Witness.VerificationScript.IsEmpty)
+            // Header verification uses the block version even when the local Iara schedule differs.
+            // Keep the last v1 header with a script for subsequent scriptless headers.
+            if (engine.PersistingBlock.Version == 1 && !engine.PersistingBlock.Header.Witness.VerificationScript.IsEmpty)
                 engine.SnapshotCache.GetAndChange(_lastHeaderWithScript, () => new StorageItem())!.Value = engine.PersistingBlock.Hash.ToArray();
 
             engine.SetState(transactions);
@@ -107,7 +106,7 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Gets the header of the last persisted block whose witness carries the verification script.
+        /// Gets the last persisted version 1 header whose witness carries the verification script.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <returns>The header, or <see langword="null"/> when none is recorded.</returns>

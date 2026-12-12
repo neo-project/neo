@@ -30,7 +30,7 @@ namespace Neo.UnitTests.SmartContract.Native
             if (fromIara)
             {
                 // The hardfork is activated the way the governance activation records it.
-                var snapshot = system.GetSnapshotCache();
+                using var snapshot = system.GetSnapshotCache();
                 snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
                 snapshot.Commit();
             }
@@ -47,44 +47,40 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         /// <summary>A block after the current one, whose header carries a script or leaves it out.</summary>
-        private static Block CreateBlock(TestBlockchain.TestNeoSystem system, bool carryScript)
+        private static Block CreateBlock(TestBlockchain.TestNeoSystem system, uint version, bool carryScript)
         {
-            var snapshot = system.GetSnapshotCache();
+            using var snapshot = system.GetSnapshotCache();
             var block = TestUtils.MakeBlock(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 0);
+            block.Header.Version = version;
             if (!carryScript)
                 block.Header.Witness = new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = ReadOnlyMemory<byte>.Empty };
             return block;
         }
 
         [TestMethod]
-        public void LastHeaderWithScript_IsRecordedFromIaraOn()
+        [DataRow(false)]
+        [DataRow(true)]
+        public void LastHeaderWithScript_FollowsHeaderVersion(bool fromIara)
         {
-            foreach (bool fromIara in new[] { true, false })
-            {
-                using var system = CreateChain(fromIara);
+            using var system = CreateChain(fromIara);
+            Assert.IsNull(NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView));
 
-                // Before Iara no header leaves the script out, so none is recorded.
-                var recorded = NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView);
-                Assert.IsNull(recorded);
+            var legacy = CreateBlock(system, version: 0, carryScript: true);
+            Import(system, [legacy]);
+            Assert.IsNull(NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView));
 
-                var carrying = CreateBlock(system, carryScript: true);
-                Import(system, [carrying]);
-                recorded = NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView);
-                Assert.AreEqual(fromIara ? carrying.Hash : null, recorded?.Hash);
+            var first = CreateBlock(system, version: 1, carryScript: true);
+            Import(system, [first]);
+            Assert.AreEqual(first.Hash, NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView)?.Hash);
 
-                // A header that leaves the script out does not change the record.
-                var leavingItOut = CreateBlock(system, carryScript: false);
-                Import(system, [leavingItOut]);
-                Assert.AreEqual(carrying.Index + 1, NativeContract.Ledger.CurrentIndex(system.StoreView));
-                recorded = NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView);
-                Assert.AreEqual(fromIara ? carrying.Hash : null, recorded?.Hash);
+            var scriptless = CreateBlock(system, version: 1, carryScript: false);
+            Import(system, [scriptless]);
+            Assert.AreEqual(scriptless.Index, NativeContract.Ledger.CurrentIndex(system.StoreView));
+            Assert.AreEqual(first.Hash, NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView)?.Hash);
 
-                // The record follows the last header that carries the script.
-                var carryingAgain = CreateBlock(system, carryScript: true);
-                Import(system, [carryingAgain]);
-                recorded = NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView);
-                Assert.AreEqual(fromIara ? carryingAgain.Hash : null, recorded?.Hash);
-            }
+            var next = CreateBlock(system, version: 1, carryScript: true);
+            Import(system, [next]);
+            Assert.AreEqual(next.Hash, NativeContract.Ledger.GetLastHeaderWithScript(system.StoreView)?.Hash);
         }
     }
 }

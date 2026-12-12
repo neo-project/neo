@@ -27,6 +27,8 @@ namespace Neo.Network.P2P.Payloads
     /// </summary>
     public sealed class Header : IEquatable<Header>, IVerifiable
     {
+        internal const long MaxVerificationGas = 3_00000000L;
+
         /// <summary>
         /// The version of the block.
         /// </summary>
@@ -252,7 +254,7 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyUnsigned(ProtocolSettings settings, Header prev)
         {
             if (PrimaryIndex >= settings.ValidatorsCount) return false;
-            // From the height the rule starts on, blocks are of version 1: the version does not go back.
+            // Headers can precede the state that schedules Iara. The version transition is one-way.
             if (Version < prev.Version) return false;
             if (prev.Hash != PrevHash) return false;
             if (prev.Index + 1 != Index) return false;
@@ -297,8 +299,8 @@ namespace Neo.Network.P2P.Payloads
                 // With the block before it held by the cache of headers only, the witness is verified
                 // against the next consensus of that header, the way a version 0 header always was.
                 return headerCache is null
-                    ? this.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false)
-                    : this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+                    ? this.VerifyWitnesses(settings, snapshot, MaxVerificationGas, capGas: false)
+                    : this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, MaxVerificationGas, out _);
 
             Header? prevPrev = headerCache?[Index - 2];
             if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
@@ -311,7 +313,7 @@ namespace Neo.Network.P2P.Payloads
             if (carriesTheScript)
             {
                 if (Witness.VerificationScript.IsEmpty) return false;
-                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, 3_00000000L, out _);
+                return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, MaxVerificationGas, out _);
             }
 
             // Every other version 1 block leaves the script out: it is verified with the script the chain
@@ -324,7 +326,7 @@ namespace Neo.Network.P2P.Payloads
                 InvocationScript = Witness.InvocationScript,
                 VerificationScript = script
             };
-            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, 3_00000000L, out _);
+            return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, MaxVerificationGas, out _);
         }
 
         /// <summary>
