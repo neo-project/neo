@@ -2,7 +2,8 @@ name: Auto-label PRs
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened]
+    types: [opened, reopened]
+    branches: [master, master-n3]
 
 permissions:
   pull-requests: write
@@ -11,18 +12,17 @@ jobs:
   add-label:
     runs-on: ubuntu-latest
     steps:
-      - name: Add N4 label to PRs targeting master
-        if: github.event.pull_request.base.ref == 'master'
-        uses: actions-ecosystem/action-add-labels@v1.1.3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          labels: |
-            N4
+      - name: Add label for the PR base branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          case "$BASE_REF" in
+            master) label=N4 ;;
+            master-n3) label=N3 ;;
+            *) printf 'Unexpected PR base branch: %s\n' "$BASE_REF" >&2; exit 1 ;;
+          esac
 
-      - name: Add N3 label to PRs targeting master-n3
-        if: github.event.pull_request.base.ref == 'master-n3'
-        uses: actions-ecosystem/action-add-labels@v1.1.3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          labels: |
-            N3
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" \
+            --raw-field "labels[]=$label"

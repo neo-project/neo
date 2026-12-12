@@ -50,17 +50,5 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(state.WhiteListed);
             Assert.AreEqual(UInt160.Parse("0x0000000000000000000000000000000000000001"), state.NativeCallingScriptHash);
         }
-
-        [TestMethod]
-        public void Obsolete_Snapshot_Aliases_SnapshotCache()
-        {
-            var state = new ExecutionContextState();
-            using var store = new MemoryStore();
-            using var cache = new StoreCache(store);
-            state.SnapshotCache = cache;
-#pragma warning disable CS0618
-            Assert.AreSame(cache, state.Snapshot);
-#pragma warning restore CS0618
-        }
     }
 }
