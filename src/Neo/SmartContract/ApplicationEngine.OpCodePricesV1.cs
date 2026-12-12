@@ -9,9 +9,11 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Json;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.IO;
 
 namespace Neo.SmartContract
 {
@@ -19,44 +21,53 @@ namespace Neo.SmartContract
     {
         public const int OpcodePriceMultiplier = 1000;
 
+        /// <summary>
+        /// The name of the embedded resource holding the opcode price coefficients used since Huyao hardfork.
+        /// </summary>
+        private const string PricesV1ResourceName = "Neo.SmartContract.OpCodePricesV1.json";
+
+        // Opcode price coefficients used since Huyao hardfork: "static" maps opcode names to fixed
+        // coefficients, "dynamic" holds the weights of the linear dynamic price formulas.
+        private static readonly JObject PricesV1 = LoadPricesV1(typeof(ApplicationEngine).Assembly.GetManifestResourceStream(PricesV1ResourceName));
+
         // Dynamic fee weights
-        private static readonly long[] AppendW = { 97, 192, 2715 };
-        private static readonly long[] AssertW = { 99, 9, 1847 };
-        private static readonly long[] CatW = { 8, 2706 };
-        private static readonly long[] ClearW = { 93, -15, 1515 };
-        private static readonly long[] ClearItemsW = { 103, 1455 };
-        private static readonly long[] ConvertAnyW = { 78, 1610 };
-        private static readonly long[] ConvertArrayOrStructW = { 77, 134, 3218 };
-        private static readonly long[] ConvertByteArrayOrBufferW = { 7, 3417 };
-        private static readonly long[] DropW = { 99, 1486 };
-        private static readonly long[] EndFinallyW = { 93, 1137 };
-        private static readonly long[] HasKeyW = { 99, 2575 };
-        private static readonly long[] InitSlotW = { 67, 160, 1702 };
-        private static readonly long[] IsNullW = { 97, 1236 };
-        private static readonly long[] IsTypeW = { 97, 1154 };
-        private static readonly long[] KeysW = { 96, 167, 2039 };
-        private static readonly long[] MemcpyW = { 1, 3514 };
-        private static readonly long[] NewArrayAnyW = { 126, 2718 };
-        private static readonly long[] NewArrayByteOrIntW = { 134, 2718 };
-        private static readonly long[] NewBufferW = { 6, 2507 };
-        private static readonly long[] PackW = { 173, 2649 };
-        private static readonly long[] PackMapW = { 80, 5281, 3481 };
-        private static readonly long[] PickItemW = { 91, 2751 };
-        private static readonly long[] PopItemW = { 91, 3078 };
-        private static readonly long[] RemoveArrayOrStructW = { 98, 9, 1991 };
-        private static readonly long[] RemoveMapW = { 96, 706, 6776 };
-        private static readonly long[] ReverseItemsArrW = { 98, 19, 2043 };
-        private static readonly long[] ReverseItemsBufW = { 9, 1690 };
-        private static readonly long[] ReverseW = { 19, 1702 };
-        private static readonly long[] RollW = { 5, 1910 };
-        private static readonly long[] SetItemW = { 96, 149, 2390 };
-        private static readonly long[] SizeW = { 100, 2693 };
-        private static readonly long[] StW = { 98, 1599 };
-        private static readonly long[] SubstrW = { 7, 2908 };
-        private static readonly long[] ThrowW = { 84, 1742 };
-        private static readonly long[] UnpackW = { 254, 2604 };
-        private static readonly long[] ValuesW = { 86, 312, 168, 4758 };
-        private static readonly long[] XDropW = { 98, 6, 1791 };
+        private static readonly OpCodePriceWeights AppendW = DynamicWeights("Append");
+        private static readonly OpCodePriceWeights AssertW = DynamicWeights("Assert");
+        private static readonly OpCodePriceWeights CatW = DynamicWeights("Cat");
+        private static readonly OpCodePriceWeights ClearW = DynamicWeights("Clear");
+        private static readonly OpCodePriceWeights ClearItemsW = DynamicWeights("ClearItems");
+        private static readonly OpCodePriceWeights ConvertAnyW = DynamicWeights("ConvertAny");
+        private static readonly OpCodePriceWeights ConvertArrayOrStructW = DynamicWeights("ConvertArrayOrStruct");
+        private static readonly OpCodePriceWeights ConvertByteArrayOrBufferW = DynamicWeights("ConvertByteArrayOrBuffer");
+        private static readonly OpCodePriceWeights DropW = DynamicWeights("Drop");
+        private static readonly OpCodePriceWeights EndFinallyW = DynamicWeights("EndFinally");
+        private static readonly OpCodePriceWeights HasKeyW = DynamicWeights("HasKey");
+        private static readonly OpCodePriceWeights InitSlotW = DynamicWeights("InitSlot");
+        private static readonly OpCodePriceWeights IsNullW = DynamicWeights("IsNull");
+        private static readonly OpCodePriceWeights IsTypeW = DynamicWeights("IsType");
+        private static readonly OpCodePriceWeights KeysW = DynamicWeights("Keys");
+        private static readonly OpCodePriceWeights MemcpyW = DynamicWeights("Memcpy");
+        private static readonly OpCodePriceWeights NewArrayAnyW = DynamicWeights("NewArrayAny");
+        private static readonly OpCodePriceWeights NewArrayByteOrIntW = DynamicWeights("NewArrayByteOrInt");
+        private static readonly OpCodePriceWeights NewBufferW = DynamicWeights("NewBuffer");
+        private static readonly OpCodePriceWeights PackW = DynamicWeights("Pack");
+        private static readonly OpCodePriceWeights PackMapW = DynamicWeights("PackMap");
+        private static readonly OpCodePriceWeights PickItemW = DynamicWeights("PickItem");
+        private static readonly OpCodePriceWeights PopItemW = DynamicWeights("PopItem");
+        private static readonly OpCodePriceWeights RemoveArrayOrStructW = DynamicWeights("RemoveArrayOrStruct");
+        private static readonly OpCodePriceWeights RemoveMapW = DynamicWeights("RemoveMap");
+        private static readonly OpCodePriceWeights ReverseItemsArrW = DynamicWeights("ReverseItemsArr");
+        private static readonly OpCodePriceWeights ReverseItemsBufW = DynamicWeights("ReverseItemsBuf");
+        private static readonly OpCodePriceWeights ReverseW = DynamicWeights("Reverse");
+        private static readonly OpCodePriceWeights RollW = DynamicWeights("Roll");
+        private static readonly OpCodePriceWeights SetItemW = DynamicWeights("SetItem");
+        private static readonly OpCodePriceWeights SizeW = DynamicWeights("Size");
+        private static readonly OpCodePriceWeights StW = DynamicWeights("St");
+        private static readonly OpCodePriceWeights SubstrW = DynamicWeights("Substr");
+        private static readonly OpCodePriceWeights ThrowW = DynamicWeights("Throw");
+        private static readonly OpCodePriceWeights UnpackW = DynamicWeights("Unpack");
+        private static readonly OpCodePriceWeights ValuesW = DynamicWeights("Values");
+        private static readonly OpCodePriceWeights XDropW = DynamicWeights("XDrop");
 
         internal static readonly long[] StaticCoefficients;
 
@@ -146,6 +157,63 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Parses opcode price coefficients in the format of the embedded OpCodePricesV1.json.
+        /// </summary>
+        /// <param name="stream">The JSON data, or <see langword="null"/> if the resource is missing.</param>
+        /// <returns>The parsed JSON object.</returns>
+        internal static JObject LoadPricesV1(Stream? stream)
+        {
+            if (stream is null)
+                throw new InvalidOperationException($"Missing embedded resource {PricesV1ResourceName}.");
+            using (stream)
+            {
+                var buffer = new byte[stream.Length];
+                stream.ReadExactly(buffer);
+                return (JObject)JToken.Parse(buffer)!;
+            }
+        }
+
+        private static OpCodePriceWeights DynamicWeights(string name) => ParseDynamicWeights(PricesV1, name);
+
+        /// <summary>
+        /// Reads the weights of the dynamic price formula <paramref name="name"/> from the "dynamic" section.
+        /// </summary>
+        internal static OpCodePriceWeights ParseDynamicWeights(JObject prices, string name)
+        {
+            if (prices["dynamic"]?[name] is not JObject weights)
+                throw new FormatException($"Missing dynamic price weights {name}.");
+            foreach (var key in weights.Properties.Keys)
+            {
+                if (key is not ("refsDelta" or "length" or "nClonedItems" or "base"))
+                    throw new FormatException($"Unknown term {key} in dynamic price weights {name}.");
+            }
+            if (weights["base"] is not JToken baseWeight)
+                throw new FormatException($"Missing base in dynamic price weights {name}.");
+            return new OpCodePriceWeights(
+                weights["refsDelta"]?.GetInt32() ?? 0,
+                weights["length"]?.GetInt32() ?? 0,
+                weights["nClonedItems"]?.GetInt32() ?? 0,
+                baseWeight.GetInt32());
+        }
+
+        /// <summary>
+        /// Reads the fixed opcode coefficients from the "static" section; opcodes not listed get 0.
+        /// </summary>
+        internal static long[] ParseStaticCoefficients(JObject prices)
+        {
+            if (prices["static"] is not JObject coefficients)
+                throw new FormatException("Missing static opcode prices.");
+            var result = new long[256];
+            foreach (var (name, value) in coefficients.Properties)
+            {
+                if (!Enum.TryParse(name, out OpCode opcode) || opcode.ToString() != name)
+                    throw new FormatException($"Unknown opcode {name} in static opcode prices.");
+                result[(byte)opcode] = value!.GetInt32();
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Gets the price for an opcode since Huyao hardfork, using this instance's <see cref="DynamicPriceTable"/>.
         /// </summary>
         /// <param name="baseFee">The base execution fee, in the unit of picoGAS.</param>
@@ -160,43 +228,43 @@ namespace Neo.SmartContract
             return baseFee * price;
         }
 
-        private static long AppendGas(RunStats args) => AppendW[0] * args.RefsDelta + AppendW[1] * args.NClonedItems + AppendW[2];
-        private static long AssertGas(RunStats args) => AssertW[0] * args.RefsDelta + AssertW[1] * args.Length + AssertW[2];
-        private static long CatGas(RunStats args) => CatW[0] * args.Length + CatW[1];
-        private static long ClearGas(RunStats args) => ClearW[0] * args.RefsDelta + ClearW[1] * args.Length + ClearW[2];
-        private static long ClearItemsGas(RunStats args) => ClearItemsW[0] * args.RefsDelta + ClearItemsW[1];
+        private static long AppendGas(RunStats args) => AppendW.Evaluate(args);
+        private static long AssertGas(RunStats args) => AssertW.Evaluate(args);
+        private static long CatGas(RunStats args) => CatW.Evaluate(args);
+        private static long ClearGas(RunStats args) => ClearW.Evaluate(args);
+        private static long ClearItemsGas(RunStats args) => ClearItemsW.Evaluate(args);
         private static long ConvertGas(RunStats args) => args.Type switch
         {
-            StackItemType.Any => ConvertAnyW[0] * args.RefsDelta + ConvertAnyW[1],
-            StackItemType.Array => ConvertArrayOrStructW[0] * args.RefsDelta + ConvertArrayOrStructW[1] * args.Length + ConvertArrayOrStructW[2],
-            StackItemType.ByteString => ConvertByteArrayOrBufferW[0] * args.Length + ConvertByteArrayOrBufferW[1],
+            StackItemType.Any => ConvertAnyW.Evaluate(args),
+            StackItemType.Array => ConvertArrayOrStructW.Evaluate(args),
+            StackItemType.ByteString => ConvertByteArrayOrBufferW.Evaluate(args),
             _ => throw new InvalidOperationException($"Unsupported type {args.Type} for {OpCode.CONVERT} dynamic pricing."),
         };
-        private static long DropGas(RunStats args) => DropW[0] * args.RefsDelta + DropW[1];
-        private static long EndFinallyGas(RunStats args) => EndFinallyW[0] * args.RefsDelta + EndFinallyW[1];
-        private static long HasKeyGas(RunStats args) => HasKeyW[0] * args.RefsDelta + HasKeyW[1];
-        private static long InitSlotGas(RunStats args) => InitSlotW[0] * args.RefsDelta + InitSlotW[1] * args.Length + InitSlotW[2];
-        private static long IsNullGas(RunStats args) => IsNullW[0] * args.RefsDelta + IsNullW[1];
-        private static long IsTypeGas(RunStats args) => IsTypeW[0] * args.RefsDelta + IsTypeW[1];
-        private static long KeysGas(RunStats args) => KeysW[0] * args.RefsDelta + KeysW[1] * args.Length + KeysW[2];
-        private static long MemcpyGas(RunStats args) => MemcpyW[0] * args.Length + MemcpyW[1];
-        private static long NewArrayGas(RunStats args) => (args.Type == StackItemType.ByteString || args.Type == StackItemType.Integer) ? NewArrayByteOrIntW[0] * args.Length + NewArrayByteOrIntW[1] : NewArrayAnyW[0] * args.Length + NewArrayAnyW[1];
-        private static long NewBufferGas(RunStats args) => NewBufferW[0] * args.Length + NewBufferW[1];
-        private static long PackGas(RunStats args) => PackW[0] * args.Length + PackW[1];
-        private static long PackMapGas(RunStats args) => PackMapW[0] * args.RefsDelta + PackMapW[1] * args.Length + PackMapW[2];
-        private static long PickItemGas(RunStats args) => PickItemW[0] * args.RefsDelta + PickItemW[1];
-        private static long PopItemGas(RunStats args) => PopItemW[0] * args.RefsDelta + PopItemW[1];
-        private static long RemoveGas(RunStats args) => args.Type == StackItemType.Map ? RemoveMapW[0] * args.RefsDelta + RemoveMapW[1] * args.Length + RemoveMapW[2] : RemoveArrayOrStructW[0] * args.RefsDelta + RemoveArrayOrStructW[1] * args.Length + RemoveArrayOrStructW[2];
-        private static long ReverseItemsGas(RunStats args) => args.Type == StackItemType.Buffer ? ReverseItemsBufW[0] * args.Length + ReverseItemsBufW[1] : ReverseItemsArrW[0] * args.RefsDelta + ReverseItemsArrW[1] * args.Length + ReverseItemsArrW[2];
-        private static long ReverseGas(RunStats args) => ReverseW[0] * args.Length + ReverseW[1];
-        private static long RollGas(RunStats args) => RollW[0] * args.Length + RollW[1];
-        private static long SetItemGas(RunStats args) => SetItemW[0] * args.RefsDelta + SetItemW[1] * args.NClonedItems + SetItemW[2];
-        private static long SizeGas(RunStats args) => SizeW[0] * args.RefsDelta + SizeW[1];
-        private static long StGas(RunStats args) => StW[0] * args.RefsDelta + StW[1];
-        private static long SubstrGas(RunStats args) => SubstrW[0] * args.Length + SubstrW[1];
-        private static long ThrowGas(RunStats args) => ThrowW[0] * args.RefsDelta + ThrowW[1];
-        private static long UnpackGas(RunStats args) => UnpackW[0] * args.Length + UnpackW[1];
-        private static long ValuesGas(RunStats args) => ValuesW[0] * args.RefsDelta + ValuesW[1] * args.Length + ValuesW[2] * args.NClonedItems + ValuesW[3];
-        private static long XDropGas(RunStats args) => XDropW[0] * args.RefsDelta + XDropW[1] * args.Length + XDropW[2];
+        private static long DropGas(RunStats args) => DropW.Evaluate(args);
+        private static long EndFinallyGas(RunStats args) => EndFinallyW.Evaluate(args);
+        private static long HasKeyGas(RunStats args) => HasKeyW.Evaluate(args);
+        private static long InitSlotGas(RunStats args) => InitSlotW.Evaluate(args);
+        private static long IsNullGas(RunStats args) => IsNullW.Evaluate(args);
+        private static long IsTypeGas(RunStats args) => IsTypeW.Evaluate(args);
+        private static long KeysGas(RunStats args) => KeysW.Evaluate(args);
+        private static long MemcpyGas(RunStats args) => MemcpyW.Evaluate(args);
+        private static long NewArrayGas(RunStats args) => (args.Type == StackItemType.ByteString || args.Type == StackItemType.Integer) ? NewArrayByteOrIntW.Evaluate(args) : NewArrayAnyW.Evaluate(args);
+        private static long NewBufferGas(RunStats args) => NewBufferW.Evaluate(args);
+        private static long PackGas(RunStats args) => PackW.Evaluate(args);
+        private static long PackMapGas(RunStats args) => PackMapW.Evaluate(args);
+        private static long PickItemGas(RunStats args) => PickItemW.Evaluate(args);
+        private static long PopItemGas(RunStats args) => PopItemW.Evaluate(args);
+        private static long RemoveGas(RunStats args) => args.Type == StackItemType.Map ? RemoveMapW.Evaluate(args) : RemoveArrayOrStructW.Evaluate(args);
+        private static long ReverseItemsGas(RunStats args) => args.Type == StackItemType.Buffer ? ReverseItemsBufW.Evaluate(args) : ReverseItemsArrW.Evaluate(args);
+        private static long ReverseGas(RunStats args) => ReverseW.Evaluate(args);
+        private static long RollGas(RunStats args) => RollW.Evaluate(args);
+        private static long SetItemGas(RunStats args) => SetItemW.Evaluate(args);
+        private static long SizeGas(RunStats args) => SizeW.Evaluate(args);
+        private static long StGas(RunStats args) => StW.Evaluate(args);
+        private static long SubstrGas(RunStats args) => SubstrW.Evaluate(args);
+        private static long ThrowGas(RunStats args) => ThrowW.Evaluate(args);
+        private static long UnpackGas(RunStats args) => UnpackW.Evaluate(args);
+        private static long ValuesGas(RunStats args) => ValuesW.Evaluate(args);
+        private static long XDropGas(RunStats args) => XDropW.Evaluate(args);
     }
 }
