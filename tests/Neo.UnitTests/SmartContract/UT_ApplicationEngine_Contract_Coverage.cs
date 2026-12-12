@@ -146,7 +146,7 @@ namespace Neo.UnitTests.SmartContract
         public void CreateMultisigAccount_ValidatesKeyCountBeforeConversion()
         {
             var pubKeys = ApplicationEngine.System_Contract_CreateMultisigAccount.Parameters[1];
-            Assert.AreEqual(typeof(byte[][]), pubKeys.Type);
+            Assert.AreEqual(typeof(ReadOnlyMemory<byte>[]), pubKeys.Type);
             pubKeys.Validate(new Array());
             pubKeys.Validate(new Neo.VM.Types.Integer(1024));
 
