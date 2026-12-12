@@ -48,6 +48,19 @@ namespace Neo.UnitTests
         }
 
         [TestMethod]
+        public void TimePerBlock_UsesSettingsBeforePolicyInitialization()
+        {
+            var settings = TestProtocolSettings.Default;
+            Assert.AreEqual(settings.MillisecondsPerBlock,
+                NativeContract.Policy.GetMillisecondsPerBlockOrDefault(null, settings));
+
+            using var store = new MemoryStore();
+            using var snapshot = new StoreCache(store.GetSnapshot());
+            Assert.AreEqual(TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock),
+                snapshot.GetTimePerBlock(settings));
+        }
+
+        [TestMethod]
         public void System_Helpers_MatchSnapshotHelpers()
         {
             var system = TestBlockchain.GetSystem();

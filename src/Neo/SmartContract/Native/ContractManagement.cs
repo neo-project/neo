@@ -133,16 +133,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the minimum deployment fee for deploying a contract. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to write data.</param>
+        /// <param name="snapshot">The snapshot used to write data.</param>
         /// <param name="value">The minimum deployment fee for deploying a contract.</param>
         /// <exception cref="InvalidOperationException">Thrown when the caller is not a committee member.</exception>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative.</exception>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetMinimumDeploymentFee(ApplicationEngine engine, BigInteger value/* In the unit of datoshi, 1 datoshi = 1e-8 GAS*/)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetMinimumDeploymentFee(DataCache snapshot, BigInteger value/* In the unit of datoshi, 1 datoshi = 1e-8 GAS*/)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(nameof(value), "cannot be negative");
-            AssertCommittee(engine);
-            engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_MinimumDeploymentFee))!.Set(value);
+            snapshot.GetAndChange(CreateStorageKey(Prefix_MinimumDeploymentFee))!.Set(value);
         }
 
         /// <summary>
@@ -264,7 +263,7 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest)
         {
             return Deploy(engine, nefFile, manifest, StackItem.Null);
@@ -278,16 +277,9 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest, StackItem data)
         {
-            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
-            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
-            {
-                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
-                if (!state.CallFlags.HasFlag(CallFlags.All))
-                    throw new InvalidOperationException($"Cannot call Deploy with the flag {state.CallFlags}.");
-            }
             if (engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException();
             if (nefFile.Length == 0)
@@ -339,7 +331,7 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest)
         {
             return Update(engine, nefFile, manifest, StackItem.Null);
@@ -353,16 +345,9 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        [ContractMethod(RequiredCallFlags = CallFlags.All)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest, StackItem data)
         {
-            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
-            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
-            {
-                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
-                if (!state.CallFlags.HasFlag(CallFlags.All))
-                    throw new InvalidOperationException($"Cannot call Update with the flag {state.CallFlags}.");
-            }
             if (nefFile is null && manifest is null)
                 throw new ArgumentException("NEF file and manifest cannot both be null.");
 
