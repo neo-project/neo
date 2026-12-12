@@ -760,7 +760,6 @@ namespace Neo.SmartContract
             }
             else
             {
-                // transaction effects when always using state.Contract. See PR #4884.
                 var executingContract = state.Contract; // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
                 if (executingContract?.CanCall(contract, method.Name) == false)
                     throw new InvalidOperationException($"Cannot Call Method {method.Name} Of Contract {contract.Hash} From Contract {CurrentScriptHash}");
