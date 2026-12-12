@@ -721,6 +721,41 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void InvalidWitness_TwoOffendingPeers_NeitherConsumesRetryMarker()
+        {
+            using var neoSystem = TestBlockchain.GetSystem();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
+            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            // Both copies kept for the hash fail by their witness, each from a node of its own.
+            var firstInvalidPeer = RegisterPeer(taskManager, currentHeight);
+            var secondInvalidPeer = RegisterPeer(taskManager, currentHeight);
+            GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // Request blocks from the other peer, not headers.
+            var healthyPeer = RegisterPeer(taskManager, currentHeight + 10);
+            var healthySession = GetSessions(taskManager)[healthyPeer.Ref];
+            var block = CreateBlock(currentHeight + 1);
+
+            // Both verdicts reach the task manager before any receipt: both offending peers are closed.
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, firstInvalidPeer.Ref), healthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid, secondInvalidPeer.Ref), healthyPeer.Ref);
+            firstInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            secondInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            // The queued receipts of both offending peers arrive before their termination is processed. None of
+            // them may consume the retry marker, so the healthy peer's later receipt is still answered with a
+            // repeat: a single offending node per hash would let the second one consume it.
+            taskManager.Receive(block, firstInvalidPeer.Ref);
+            taskManager.Receive(block, secondInvalidPeer.Ref);
+            taskManager.Receive(block, healthyPeer.Ref);
+
+            var repeat = healthyPeer.FishForMessage(m => m is RemoteNode.ExpectRepeat, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)repeat).Hash);
+            ExpectBlockRequest(healthyPeer, block.Index);
+            Assert.IsFalse(healthySession.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            Sys.Stop(taskManager);
+        }
+
+        [TestMethod]
         public void PersistCompleted_WithMatchingHash_RemovesTrackedBlock()
         {
             using var neoSystem = TestBlockchain.GetSystem();
