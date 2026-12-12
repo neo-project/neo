@@ -311,6 +311,59 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DoNotParallelize]
+        [DataRow((long)uint.MaxValue)]
+        [DataRow((long)uint.MaxValue + 1)]
+        [DataRow(1L << 40)]
+        public void InstructionFees_LargeOpCodePriceIsChargedExactly(long price)
+        {
+            // uint.MaxValue is the largest price the ulong product accepts; larger prices fall back to BigInteger.
+            const byte nop = (byte)OpCode.NOP;
+            long original = ApplicationEngine.OpCodePriceTable[nop];
+            using var engine = CreateFeeEngine(false, long.MaxValue);
+            // The price is read when the instruction executes, not when the engine is created.
+            ApplicationEngine.OpCodePriceTable[nop] = price;
+            try
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                Assert.AreEqual(VMState.HALT, engine.Execute());
+            }
+            finally
+            {
+                ApplicationEngine.OpCodePriceTable[nop] = original;
+            }
+
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var total = (BigInteger)price * engine.ExecFeePicoFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var expected = (long)((total + unit - 1) / unit);
+            Assert.AreEqual(expected, engine.FeeConsumed);
+            Assert.AreEqual(long.MaxValue - expected, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void InstructionFees_NegativeOpCodePriceStillFaults()
+        {
+            const byte nop = (byte)OpCode.NOP;
+            long original = ApplicationEngine.OpCodePriceTable[nop];
+            using var engine = CreateFeeEngine(false, 100);
+            ApplicationEngine.OpCodePriceTable[nop] = -1;
+            try
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                Assert.AreEqual(VMState.FAULT, engine.Execute());
+            }
+            finally
+            {
+                ApplicationEngine.OpCodePriceTable[nop] = original;
+            }
+
+            Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(100L, engine.GasLeft);
+        }
+
+        [TestMethod]
         public void InstructionFees_NegativeDynamicPriceStillFaults()
         {
             using var engine = CreateFeeEngine(true, 100);
