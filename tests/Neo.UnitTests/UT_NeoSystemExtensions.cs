@@ -10,6 +10,9 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Persistence;
+using Neo.Persistence.Providers;
+using Neo.SmartContract.Native;
 using System;
 
 namespace Neo.UnitTests
@@ -27,7 +30,34 @@ namespace Neo.UnitTests
                 TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock),
                 snapshot.GetTimePerBlock(settings));
             Assert.AreEqual(settings.MaxValidUntilBlockIncrement, snapshot.GetMaxValidUntilBlockIncrement(settings));
-            Assert.AreEqual(settings.MaxTraceableBlocks, snapshot.GetMaxTraceableBlocks(settings));
+            Assert.AreEqual(settings.MaxTraceableBlocks,
+                NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings));
+        }
+
+        [TestMethod]
+        public void MaxTraceableBlocks_UsesSettingsBeforePolicyInitialization()
+        {
+            var settings = TestProtocolSettings.Default;
+            Assert.AreEqual(settings.MaxTraceableBlocks,
+                NativeContract.Policy.GetMaxTraceableBlocksOrDefault(null, settings));
+
+            using var store = new MemoryStore();
+            using var snapshot = new StoreCache(store.GetSnapshot());
+            Assert.AreEqual(settings.MaxTraceableBlocks,
+                NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings));
+        }
+
+        [TestMethod]
+        public void TimePerBlock_UsesSettingsBeforePolicyInitialization()
+        {
+            var settings = TestProtocolSettings.Default;
+            Assert.AreEqual(settings.MillisecondsPerBlock,
+                NativeContract.Policy.GetMillisecondsPerBlockOrDefault(null, settings));
+
+            using var store = new MemoryStore();
+            using var snapshot = new StoreCache(store.GetSnapshot());
+            Assert.AreEqual(TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock),
+                snapshot.GetTimePerBlock(settings));
         }
 
         [TestMethod]
@@ -39,7 +69,8 @@ namespace Neo.UnitTests
 
             Assert.AreEqual(snapshot.GetTimePerBlock(settings), system.GetTimePerBlock());
             Assert.AreEqual(snapshot.GetMaxValidUntilBlockIncrement(settings), system.GetMaxValidUntilBlockIncrement());
-            Assert.AreEqual(snapshot.GetMaxTraceableBlocks(settings), system.GetMaxTraceableBlocks());
+            Assert.AreEqual(NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings),
+                system.GetMaxTraceableBlocks());
         }
     }
 }
