@@ -326,10 +326,8 @@ namespace Neo.SmartContract
                 {
                     var stats = runStats ?? new RunStats();
                     long price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
-                    if (price >= 0)
-                        AddInstructionFee((ulong)price);
-                    else
-                        AddFemtoGas(price, false);
+                    if (price < 0) ThrowNegativeFee();
+                    AddInstructionFee((ulong)price);
                 };
             }
 
@@ -723,6 +721,9 @@ namespace Neo.SmartContract
             AddFemtoGas(gas, applyFactor, respectWhitelist: true);
         }
 
+        private static void ThrowNegativeFee() =>
+            throw new InvalidOperationException("AddFemtoGas can't be negative.");
+
         private void AddInstructionFee(ulong gas)
         {
             if (!_whitelisted && !TryAddFee(gas))
@@ -740,10 +741,7 @@ namespace Neo.SmartContract
 
         private void AddFemtoGas(BigInteger gas, bool applyFactor, bool respectWhitelist)
         {
-            if (gas < 0)
-            {
-                throw new InvalidOperationException("AddFemtoGas can't be negative.");
-            }
+            if (gas < 0) ThrowNegativeFee();
 
             // Check whitelist.
             if (respectWhitelist && _whitelisted)

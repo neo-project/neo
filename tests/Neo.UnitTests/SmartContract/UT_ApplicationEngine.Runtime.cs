@@ -389,12 +389,15 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void InstructionFees_NegativeDynamicPriceStillFaults()
+        [DataRow(false)]
+        [DataRow(true)]
+        public void InstructionFees_NegativeDynamicPriceStillFaults(bool whitelisted)
         {
             using var engine = CreateFeeEngine(true, 100);
             engine.DynamicPriceTable[OpCode.NOP] = _ => -1;
-            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP }, configureState: state => state.WhiteListed = whitelisted);
             Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException);
             Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
             Assert.AreEqual(0L, engine.FeeConsumed);
             Assert.AreEqual(100L, engine.GasLeft);
