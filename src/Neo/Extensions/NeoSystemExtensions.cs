@@ -83,7 +83,7 @@ namespace Neo
         /// <returns>MaxTraceableBlocks value (in blocks).</returns>
         public static uint GetMaxTraceableBlocks(this NeoSystem system)
         {
-            return system.StoreView.GetMaxTraceableBlocks(system.Settings);
+            return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(system.StoreView, system.Settings);
         }
 
         /// <summary>
@@ -93,18 +93,10 @@ namespace Neo
         /// <param name="snapshot">The snapshot of the store.</param>
         /// <param name="settings">The protocol settings.</param>
         /// <returns>MaxTraceableBlocks value (in blocks).</returns>
+        [Obsolete("Use GetMaxTraceableBlocks(NeoSystem) instead.")]
         public static uint GetMaxTraceableBlocks(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
-            }
-            catch (KeyNotFoundException)
-            {
-                // A special case if HF_Echidna is active starting from 0 height and
-                // if genesis block is not yet persisted.
-                return settings.MaxTraceableBlocks;
-            }
+            return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings);
         }
     }
 }

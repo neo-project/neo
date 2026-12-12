@@ -51,6 +51,11 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
         protected internal bool CheckSig(byte[] pubkey, byte[] signature)
         {
+            // Note (#4815): Mainnet only took the modern branch (T:15543950),
+            // while Testnet took both (F:5548755, T:21567815). Forcing the
+            // modern verifier left Mainnet state unchanged through Gorgon,
+            // but changed 1,779,133 persisted Testnet entries at block
+            // 17,960,000. Keep the historical gate for Testnet replay.
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
                 return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
             return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
@@ -74,10 +79,9 @@ namespace Neo.SmartContract
                 AddFemtoGas(CheckSigPriceSinceHuyao * n * _execFeeFactor, false);
             else
                 AddFee(CheckSigPrice * n * _execFeeFactor, false);
-            var isGorgon = IsHardforkEnabled(Hardfork.HF_Gorgon);
             for (int i = 0, j = 0; i < m && j < n;)
             {
-                var ok = isGorgon ? Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1) : Crypto.VerifySignatureV0(message, signatures[i], pubkeys[j], ECCurve.Secp256r1);
+                var ok = Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1);
                 if (ok)
                     i++;
                 j++;

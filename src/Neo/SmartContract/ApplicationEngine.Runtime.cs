@@ -449,6 +449,18 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
+            // Note (#4815): HF_Basilisk is required by both public histories.
+            // Mainnet block 597,933, tx
+            // 0x5159a37c617c79c66aadb6867ee415f330fc2b423c376bd56279443464c4d2c6
+            // HALTs with the original check (applied SHA-256
+            // 66C24E8AE493345A2F393D5D7DA8D3C538145055E253EF6D42AD1ADECF9C2CBD),
+            // but forcing the modern path FAULTs and discards its changes.
+            // Testnet block 288,724, tx
+            // 0x1c3e08bf35a4d034d8bdee54c7368d31860e29cd13506bd12704e32a0f0c1928
+            // similarly HALTs with the original check (applied SHA-256
+            // 04D8BCBEC46080B162011D972892D85ECACAFFF484B831C2E040FB118CFB2B44)
+            // but FAULTs on the modern path. The empty applied SHA-256 is
+            // E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855.
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
             {
                 RuntimeNotifyV1(eventName, state);
