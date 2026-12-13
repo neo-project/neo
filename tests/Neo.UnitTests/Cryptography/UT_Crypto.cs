@@ -38,8 +38,10 @@ namespace Neo.UnitTests.Cryptography
             using var first = CreateSigningEcdsa(Secp256r1Key);
             using var second = CreateSigningEcdsa(secondKey);
             var signature = first.SignData(message, HashAlgorithmName.SHA256);
-            using var cache = new ECDsaCache(1);
-            cache.Add(new ECDsaCacheItem(Secp256r1Key.PublicKey, first));
+            using var cache = new ECDsaCache(1)
+            {
+                new ECDsaCacheItem(Secp256r1Key.PublicKey, first)
+            };
             Assert.IsTrue(cache.TryGet(Secp256r1Key.PublicKey, out var borrowed));
             Assert.IsTrue(borrowed.Value.VerifyData(message, signature, HashAlgorithmName.SHA256));
 

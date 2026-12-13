@@ -64,7 +64,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         private void DesignateAsRole(ApplicationEngine engine, Role role, [MaxArrayLength(32)] ECPoint[] nodes)
         {
-            if (nodes.Length == 0 || nodes.Length > 32)
+            if (nodes.Length == 0)
                 throw new ArgumentException($"Nodes count {nodes.Length} must be between 1 and 32", nameof(nodes));
             if (!Enum.IsDefined(typeof(Role), role))
                 throw new ArgumentOutOfRangeException(nameof(role), $"Role {role} is not valid");
