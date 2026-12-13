@@ -46,6 +46,8 @@ namespace Neo.SmartContract
         /// </summary>
         public const long TestModeGas = 20_00000000;
 
+        private const uint MaxInvocationStackSizeBeforeIara = 1024;
+
         public delegate void OnInstanceHandlerEvent(ApplicationEngine engine);
         public delegate void OnLogEvent(ApplicationEngine engine, LogEventArgs args);
         public delegate void OnNotifyEvent(ApplicationEngine engine, NotifyEventArgs args);
@@ -131,12 +133,6 @@ namespace Neo.SmartContract
         public IVerifiable? ScriptContainer { get; }
 
         /// <summary>
-        /// The snapshot used to read or write data.
-        /// </summary>
-        [Obsolete("This property is deprecated. Use SnapshotCache instead.")]
-        public DataCache Snapshot => CurrentContext?.GetState<ExecutionContextState>().SnapshotCache ?? originalSnapshotCache;
-
-        /// <summary>
         /// The snapshotcache <see cref="SnapshotCache"/> used to read or write data.
         /// </summary>
         public DataCache SnapshotCache => CurrentContext?.GetState<ExecutionContextState>().SnapshotCache ?? originalSnapshotCache;
@@ -151,13 +147,6 @@ namespace Neo.SmartContract
         /// The <see cref="Neo.ProtocolSettings"/> used by the engine.
         /// </summary>
         public ProtocolSettings ProtocolSettings { get; }
-
-        /// <summary>
-        /// GAS spent to execute.
-        /// In the unit of datoshi, 1 datoshi = 1e-8 GAS, 1 GAS = 1e8 datoshi
-        /// </summary>
-        [Obsolete("This property is deprecated. Use FeeConsumed instead.")]
-        public long GasConsumed => FeeConsumed;
 
         /// <summary>
         /// Exec Fee Factor. In the unit of datoshi, 1 datoshi = 1e-8 GAS
@@ -260,7 +249,7 @@ namespace Neo.SmartContract
             TriggerType trigger, IVerifiable? container, DataCache snapshotCache, Block? persistingBlock,
             ProtocolSettings settings, long gas, IDiagnostic? diagnostic = null, JumpTable? jumpTable = null,
             DynamicPriceTable? dynamicPriceTable = null)
-            : base(jumpTable ?? DefaultJumpTable)
+            : base(jumpTable ?? DefaultJumpTable, GetExecutionEngineLimits(settings, snapshotCache, persistingBlock))
         {
             Trigger = trigger;
             ScriptContainer = container;
@@ -337,6 +326,17 @@ namespace Neo.SmartContract
                 nonce ^= persistingBlock.Nonce;
             }
             diagnostic?.Initialized(this);
+        }
+
+        private static ExecutionEngineLimits GetExecutionEngineLimits(ProtocolSettings settings, DataCache snapshotCache, Block? persistingBlock)
+        {
+            if (snapshotCache is null)
+                return ExecutionEngineLimits.Default;
+
+            var index = GetPersistingIndex(persistingBlock, snapshotCache);
+            return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
+                ? ExecutionEngineLimits.Default
+                : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
         }
 
         #region JumpTable
@@ -808,10 +808,8 @@ namespace Neo.SmartContract
             }
             else
             {
-                var executingContract = IsHardforkEnabled(Hardfork.HF_Domovoi)
-                    ? state.Contract // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
-                    : NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!);
-                if (executingContract?.CanCall(contract, method.Name) == false)
+                // use executing contract state to avoid possible contract update/destroy side-effects, ref. https://github.com/neo-project/neo/pull/3290.
+                if (state.Contract?.CanCall(contract, method.Name) == false)
                     throw new InvalidOperationException($"Cannot Call Method {method.Name} Of Contract {contract.Hash} From Contract {CurrentScriptHash}");
             }
 

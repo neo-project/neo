@@ -178,7 +178,7 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
         internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] byte[][] pubKeys)
         {
-            if (!(1 <= m && m <= pubKeys.Length && pubKeys.Length <= 1024))
+            if (!(1 <= m && m <= pubKeys.Length))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
 
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
