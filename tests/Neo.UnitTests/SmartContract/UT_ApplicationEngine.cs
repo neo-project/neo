@@ -42,7 +42,7 @@ namespace Neo.UnitTests.SmartContract
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
             Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
-            uint limit = iaraEnabled ? byte.MaxValue : 1024u;
+            uint limit = iaraEnabled ? 128u : 1024u;
             Assert.AreEqual(limit, engine.Limits.MaxInvocationStackSize);
             var context = engine.LoadScript(new byte[] { (byte)OpCode.RET });
             for (int i = 1; i < limit; i++)
