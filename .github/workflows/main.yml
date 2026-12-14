@@ -32,6 +32,9 @@ jobs:
 
   Test:
     timeout-minutes: 15
+    # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
+    env:
+      NuGetAudit: 'false'
     strategy:
       fail-fast: false
       matrix:
