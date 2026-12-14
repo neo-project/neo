@@ -11,7 +11,11 @@ All six nodes started from separate empty LevelDB databases. Within a network, t
 
 Initial launch lacked the native `libleveldb.dll` in the working directories and exited before importing any block. The six LevelDB directories were confirmed empty before the library was added and the successful processes started. No imported database was reset.
 
-Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. The jump-table state comparison is still pending. Once those nodes write exact stop markers, compare baseline to the isolated variant at the same network height across all persisted keys and values. The jump-table change may also affect verification, so verification stays enabled. The voter-reward change runs in native `PostPersist`; its Mainnet result is below.
+Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. The Mainnet jump-table comparison is complete below; Testnet is still importing. The jump-table change may also affect verification, so verification stays enabled. The voter-reward change runs in native `PostPersist`; its Mainnet result is below.
+
+## Mainnet jump-table result (#4913)
+
+The unchanged baseline and the variant that always selects the post-Gorgon, pre-Huyao jump table both stopped exactly at block **12,020,000** with verification enabled. Both processes exited without stderr errors. A full ordered comparison of all **33,115,204** persisted key/value entries found **zero differences**. Both databases have SHA-256 `84933214279320282DB800663004D15AA1392815733F62A9278999EC655C7EF5`. See `compare-mainnet-jumptable-12020000.json` and the two `mainnet-*-import-stopped.txt` markers. This establishes Mainnet persisted-state equivalence for the replayed interval; Testnet remains pending.
 
 ## Mainnet voter-reward result (#4914)
 
