@@ -225,10 +225,10 @@ namespace Neo.SmartContract
 
         private void ValidateFindKeyLength(byte[] prefix, byte[]? start = null)
         {
-            if (!IsHardforkEnabled(Hardfork.HF_Iara)) return;
-            if (prefix.Length > MaxStorageKeySize)
+            if (prefix.Length > MaxStorageKeySize && IsHardforkEnabled(Hardfork.HF_Iara))
                 throw new ArgumentException($"Prefix length {prefix.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(prefix));
-            if (start is not null && start.Length > MaxStorageKeySize - prefix.Length)
+            if (start is not null && prefix.Length <= MaxStorageKeySize &&
+                start.Length > MaxStorageKeySize - prefix.Length && IsHardforkEnabled(Hardfork.HF_Iara))
                 throw new ArgumentException($"Combined prefix and start length {prefix.Length + start.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(start));
         }
 
