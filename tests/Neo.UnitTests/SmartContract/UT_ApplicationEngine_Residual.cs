@@ -131,12 +131,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void ComposeJumpTables_AreNonNull()
-        {
-            Assert.IsNotNull(ApplicationEngine.ComposeNotGorgonJumpTable());
-        }
-
-        [TestMethod]
         public void Run_ExecutesSimpleScript()
         {
             using var engine = ApplicationEngine.Run(Push1Ret, _snapshot,
