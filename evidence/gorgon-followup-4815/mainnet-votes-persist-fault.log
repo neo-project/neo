@@ -1,0 +1,37 @@
+2026-12-14 10:48:04.453 +01:00 [ERR] LogEvent Operation is not valid due to the current state of the object. from .NET TP Worker:akka://NeoSystem/user/$a
+System.InvalidOperationException: Operation is not valid due to the current state of the object.
+   at Neo.Ledger.Blockchain.Persist(Block block)
+   at Neo.Ledger.Blockchain.OnImport(IEnumerable`1 blocks, Boolean verify)
+   at Akka.Actor.ActorBase.AroundReceive(Receive receive, Object message)
+   at Akka.Actor.ActorCell.Invoke(Envelope envelope)
+2026-12-14 10:49:51.446 +01:00 [ERR] LogEvent Operation is not valid due to the current state of the object. from .NET TP Worker:akka://NeoSystem/user/$a
+System.InvalidOperationException: Operation is not valid due to the current state of the object.
+   at Neo.Ledger.Blockchain.Persist(Block block)
+   at Neo.Ledger.Blockchain.OnImport(IEnumerable`1 blocks, Boolean verify)
+   at Neo.Ledger.Blockchain.OnReceive(Object message)
+   at Akka.Actor.UntypedActor.Receive(Object message)
+   at Akka.Actor.ActorBase.AroundReceive(Receive receive, Object message)
+   at Akka.Actor.ActorCell.ReceiveMessage(Object message)
+   at Akka.Actor.ActorCell.Invoke(Envelope envelope)
+2026-12-14 10:51:22.893 +01:00 [ERR] LogEvent Operation is not valid due to the current state of the object. from .NET TP Worker:akka://NeoSystem/user/$a
+System.InvalidOperationException: Operation is not valid due to the current state of the object.
+   at Neo.Ledger.Blockchain.Persist(Block block)
+   at Neo.Ledger.Blockchain.OnImport(IEnumerable`1 blocks, Boolean verify)
+   at Neo.Ledger.Blockchain.OnReceive(Object message)
+   at Akka.Actor.UntypedActor.Receive(Object message)
+   at Akka.Actor.ActorBase.AroundReceive(Receive receive, Object message)
+   at Akka.Actor.ActorCell.ReceiveMessage(Object message)
+   at Akka.Actor.ActorCell.Invoke(Envelope envelope)
+2026-12-14 10:52:28.299 +01:00 [ERR] LogEvent OnPersist failed at block 95563. from .NET TP Worker:akka://NeoSystem/user/$a
+System.InvalidOperationException: OnPersist failed at block 95563.
+ ---> System.InvalidOperationException: Operation is not valid due to the current state of the object.
+   at Neo.SmartContract.ContractTaskAwaiter.GetResult()
+   at Neo.SmartContract.ApplicationEngine.NativeOnPersistAsync()
+   --- End of inner exception stack trace ---
+   at Neo.Ledger.Blockchain.Persist(Block block)
+   at Neo.Ledger.Blockchain.OnImport(IEnumerable`1 blocks, Boolean verify)
+   at Neo.Ledger.Blockchain.OnReceive(Object message)
+   at Akka.Actor.UntypedActor.Receive(Object message)
+   at Akka.Actor.ActorBase.AroundReceive(Receive receive, Object message)
+   at Akka.Actor.ActorCell.ReceiveMessage(Object message)
+   at Akka.Actor.ActorCell.Invoke(Envelope envelope)
