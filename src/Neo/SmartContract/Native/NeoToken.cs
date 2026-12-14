@@ -279,7 +279,17 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
-                    votes = GetCandidateVote(engine.SnapshotCache, publicKey);
+                    // Note (#4815): forcing the post-Gorgon vote lookup changed
+                    // Mainnet state at block 37,317. Cached votes were 2,000,010
+                    // but live candidate votes were 2,000,000 for committee key
+                    // 02486fd15702c4490a26703112a5cc1d0923fd697a33406bd5a1c00e0013b09a70;
+                    // two voter-reward storage values differed. The changed
+                    // history later faulted in OnPersist at block 95,563.
+                    // This runs in PostPersist, not in an application transaction.
+                    if (engine.IsHardforkEnabled(Hardfork.HF_Gorgon))
+                    {
+                        votes = GetCandidateVote(engine.SnapshotCache, publicKey);
+                    }
                     var factor = index < n ? 2 : 1; // The `voter` rewards of validator will double than other committee's
                     if (votes > 0)
                     {
