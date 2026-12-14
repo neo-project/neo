@@ -405,8 +405,8 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The verification script, or <see langword="null"/> when the script stands for another hash.</returns>
         private static ReadOnlyMemory<byte>? ScriptFor(Header header, UInt160 scriptHash)
         {
+            if (header.Witness.VerificationScript.Span.ToScriptHash() != scriptHash) return null;
             byte[] script = header.Witness.VerificationScript.ToArray();
-            if (script.ToScriptHash() != scriptHash) return null;
             lock (s_scriptLock)
             {
                 s_script = (scriptHash, script);
