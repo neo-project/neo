@@ -447,8 +447,8 @@ namespace Neo.Ledger
                     if (engine.Execute() != VMState.HALT)
                     {
                         if (engine.FaultException != null)
-                            throw engine.FaultException;
-                        throw new InvalidOperationException();
+                            throw new InvalidOperationException($"OnPersist failed at block {block.Index}.", engine.FaultException);
+                        throw new InvalidOperationException($"OnPersist failed at block {block.Index}.");
                     }
 
                     var applicationExecuted = new ApplicationExecuted(engine);
@@ -493,8 +493,8 @@ namespace Neo.Ledger
                     if (engine.Execute() != VMState.HALT)
                     {
                         if (engine.FaultException != null)
-                            throw engine.FaultException;
-                        throw new InvalidOperationException();
+                            throw new InvalidOperationException($"PostPersist failed at block {block.Index}.", engine.FaultException);
+                        throw new InvalidOperationException($"PostPersist failed at block {block.Index}.");
                     }
 
                     var applicationExecuted = new ApplicationExecuted(engine);

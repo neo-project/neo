@@ -279,7 +279,12 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
-                    votes = GetCandidateVote(engine.SnapshotCache, publicKey);
+                    var currentVotes = GetCandidateVote(engine.SnapshotCache, publicKey);
+                    var tracePath = Environment.GetEnvironmentVariable("NEO_GORGON_VOTE_DIFF_PATH");
+                    if (!string.IsNullOrEmpty(tracePath) && votes != currentVotes
+                        && (votes > 0 || currentVotes > 0) && !System.IO.File.Exists(tracePath))
+                        System.IO.File.WriteAllText(tracePath, $"{engine.PersistingBlock.Index},{index},{publicKey},{votes},{currentVotes}{Environment.NewLine}");
+                    votes = currentVotes;
                     var factor = index < n ? 2 : 1; // The `voter` rewards of validator will double than other committee's
                     if (votes > 0)
                     {
