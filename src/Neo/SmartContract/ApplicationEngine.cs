@@ -888,13 +888,9 @@ namespace Neo.SmartContract
             {
                 jumpTable = DefaultJumpTable;
             }
-            else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
-            {
-                jumpTable = NotHuyaoJumpTable;
-            }
             else
             {
-                jumpTable = NotGorgonJumpTable;
+                jumpTable = NotHuyaoJumpTable;
             }
 
             var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable)
