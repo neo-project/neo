@@ -11,7 +11,7 @@ All six nodes started from separate empty LevelDB databases. Within a network, t
 
 Initial launch lacked the native `libleveldb.dll` in the working directories and exited before importing any block. The six LevelDB directories were confirmed empty before the library was added and the successful processes started. No imported database was reset.
 
-Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. No state-equivalence result is available yet. Once the nodes write exact stop markers, compare baseline to each isolated variant at the same network height across all persisted keys and values. The jump-table change may also affect verification, so verification stays enabled. The voter-reward change runs in native `PostPersist`; any difference may first appear at a block rather than an application transaction.
+Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. The jump-table state comparison is still pending. Once those nodes write exact stop markers, compare baseline to the isolated variant at the same network height across all persisted keys and values. The jump-table change may also affect verification, so verification stays enabled. The voter-reward change runs in native `PostPersist`; its Mainnet result is below.
 
 ## Mainnet voter-reward result (#4914)
 
