@@ -42,7 +42,7 @@ namespace Neo.Network.P2P
 
         private record Timer;
 
-        private sealed record WitnessInvalidBlock(UInt256 Hash, HashSet<IActorRef> Sources);
+        private sealed record WitnessInvalidBlock(UInt256 Hash, HashSet<IActorRef> Sources, HashSet<IActorRef> AwaitingRepeat);
 
         private sealed class WitnessInvalidCache(int maxCapacity) : FIFOCache<UInt256, WitnessInvalidBlock>(maxCapacity)
         {
@@ -71,7 +71,7 @@ namespace Neo.Network.P2P
         /// here after the verdict is asked for the block again, instead of having the height recorded as
         /// received. The receipts of the offending nodes must not consume this: they are being closed, and a
         /// healthy node's later receipt still has to trigger the repeat request. More than one copy of the
-        /// same hash can fail, so every offending node is kept.
+        /// same hash can fail, so every offending node is kept. Each healthy node can request its own repeat.
         /// </summary>
         private readonly WitnessInvalidCache _witnessInvalidBlocks = new(InvPayload.MaxHashesCount);
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
@@ -116,10 +116,13 @@ namespace Neo.Network.P2P
                 // answered with a request for the block again, not with the height recorded as received.
                 // Every offending node is kept, so that none of their own queued receipts can consume that
                 // retry: another copy of the same hash can fail as well, by a node of its own.
-                if (_witnessInvalidBlocks.TryGet(invalidBlock.Hash, out var invalid))
+                if (!_witnessInvalidBlocks.TryGet(invalidBlock.Hash, out var invalid))
+                {
+                    invalid = new WitnessInvalidBlock(invalidBlock.Hash, [], []);
+                    _witnessInvalidBlocks.Add(invalid);
+                }
+                if (sessions.ContainsKey(source))
                     invalid.Sources.Add(source);
-                else
-                    _witnessInvalidBlocks.Add(new WitnessInvalidBlock(invalidBlock.Hash, [source]));
                 foreach (var (actor, session) in sessions)
                 {
                     if (actor.Equals(source))
@@ -133,6 +136,7 @@ namespace Neo.Network.P2P
                     if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash) && blockHash == invalidBlock.Hash)
                     {
                         session.ReceivedBlockHashes.Remove(invalidBlock.Index);
+                        invalid.AwaitingRepeat.Add(actor);
                         // The copy kept for the hash is the one that failed, so this node is asked for
                         // the block again: it is told to accept one more copy of the same hash.
                         actor.Tell(new RemoteNode.ExpectRepeat(invalidBlock.Hash));
@@ -306,17 +310,21 @@ namespace Neo.Network.P2P
                     && requestedBlock.Index > currentHeight
                     && requestedBlock.Index - currentHeight <= InvPayload.MaxHashesCount)
                 {
-                    // The copy kept for the hash failed by its witness, and this receipt of the same block
-                    // got here after the verdict. The receipts of the offending nodes are ignored: they are
-                    // being closed, and consuming the marker here would leave a healthy node's later receipt
-                    // recorded as received. Any other node is asked for the block again, and the height is
-                    // not recorded, so the tasks keep requesting it. One request only, so that a copy parked
-                    // while its parent is waited for is not asked for without end.
+                    // The copy kept for the hash failed by its witness. Ignore receipts from offending nodes.
+                    // Each healthy node's first late receipt triggers its own repeat request. Its next receipt
+                    // completes that request; otherwise the same node could be asked for the block forever.
                     if (!invalid.Sources.Contains(Sender))
                     {
-                        _witnessInvalidBlocks.Remove(requestedBlock.Hash);
-                        Sender.Tell(new RemoteNode.ExpectRepeat(requestedBlock.Hash));
-                        RequestTasks(Sender, session);
+                        if (invalid.AwaitingRepeat.Remove(Sender))
+                        {
+                            TrackReceivedBlockHash(session, requestedBlock);
+                        }
+                        else
+                        {
+                            invalid.AwaitingRepeat.Add(Sender);
+                            Sender.Tell(new RemoteNode.ExpectRepeat(requestedBlock.Hash));
+                            RequestTasks(Sender, session);
+                        }
                     }
                 }
                 else
@@ -412,6 +420,11 @@ namespace Neo.Network.P2P
 
         private void OnTerminated(IActorRef actor)
         {
+            foreach (var invalid in _witnessInvalidBlocks)
+            {
+                invalid.Sources.Remove(actor);
+                invalid.AwaitingRepeat.Remove(actor);
+            }
             if (!sessions.TryGetValue(actor, out var session)) return;
             foreach (var hash in session.InvTasks.Keys)
             {

@@ -624,6 +624,8 @@ namespace Neo.UnitTests.Network.P2P
             var expectRepeat = other.FishForMessage(m => m is RemoteNode.ExpectRepeat, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)expectRepeat).Hash);
             ExpectBlockRequest(other, block.Index);
+            taskManager.Receive(block, other.Ref);
+            Assert.AreEqual(block.Hash, otherSession.ReceivedBlockHashes[block.Index]);
             // The other node gets what the task management sends it, and no close.
             while (other.ReceiveOne(TimeSpan.FromMilliseconds(300), cancellationToken: CancellationToken.None) is { } message)
                 Assert.IsNotInstanceOfType<Connection.Close>(message);
@@ -751,6 +753,52 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)repeat).Hash);
             ExpectBlockRequest(healthyPeer, block.Index);
             Assert.IsFalse(healthySession.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            Sys.Stop(taskManager);
+        }
+
+        [TestMethod]
+        public void InvalidWitness_MultipleLateHealthyReceipts_EachPeerGetsARetry()
+        {
+            using var neoSystem = TestBlockchain.GetSystem();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(neoSystem.StoreView);
+            var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
+            var firstInvalidPeer = RegisterPeer(taskManager, currentHeight);
+            var secondInvalidPeer = RegisterPeer(taskManager, currentHeight);
+            GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // Request blocks from the healthy peers, not headers.
+            var firstHealthyPeer = RegisterPeer(taskManager, currentHeight + 10);
+            var secondHealthyPeer = RegisterPeer(taskManager, currentHeight + 10);
+            var firstSession = GetSessions(taskManager)[firstHealthyPeer.Ref];
+            var secondSession = GetSessions(taskManager)[secondHealthyPeer.Ref];
+            var block = CreateBlock(currentHeight + 1);
+
+            foreach (var peer in new[] { firstHealthyPeer, secondHealthyPeer })
+                while (peer.ReceiveOne(TimeSpan.FromMilliseconds(100), cancellationToken: CancellationToken.None) is not null) { }
+
+            // Both parked copies fail, and both healthy copies were dropped by the two-copy cache.
+            // Their receipts reach TaskManager only after the invalid verdicts.
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = firstInvalidPeer.Ref }, firstHealthyPeer.Ref);
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid) { Source = secondInvalidPeer.Ref }, firstHealthyPeer.Ref);
+            firstInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            secondInvalidPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            taskManager.Receive(block, firstHealthyPeer.Ref);
+            taskManager.Receive(block, secondHealthyPeer.Ref);
+
+            foreach (var peer in new[] { firstHealthyPeer, secondHealthyPeer })
+            {
+                var repeat = peer.FishForMessage(m => m is RemoteNode.ExpectRepeat, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+                Assert.AreEqual(block.Hash, ((RemoteNode.ExpectRepeat)repeat).Hash);
+                ExpectBlockRequest(peer, block.Index);
+            }
+            Assert.IsFalse(firstSession.ReceivedBlockHashes.ContainsKey(block.Index));
+            Assert.IsFalse(secondSession.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            // The first retrying peer leaves before answering. The second still has a usable request.
+            Sys.Stop(firstHealthyPeer.Ref);
+            AwaitAssert(() => Assert.IsFalse(GetSessions(taskManager).ContainsKey(firstHealthyPeer.Ref)), TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            taskManager.Receive(block, secondHealthyPeer.Ref);
+            Assert.AreEqual(block.Hash, secondSession.ReceivedBlockHashes[block.Index]);
 
             Sys.Stop(taskManager);
         }
