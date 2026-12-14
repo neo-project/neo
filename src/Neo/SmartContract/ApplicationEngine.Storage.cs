@@ -198,6 +198,7 @@ namespace Neo.SmartContract
         protected internal IIterator Find(StorageContext context, byte[] prefix, FindOptions options)
         {
             var direction = ValidateFindOptions(options);
+            ValidateFindKeyLength(prefix);
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             return new StorageIterator(SnapshotCache.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options);
         }
@@ -215,10 +216,20 @@ namespace Neo.SmartContract
         protected internal IIterator FindWithStart(StorageContext context, byte[] prefix, byte[] start, FindOptions options)
         {
             var direction = ValidateFindOptions(options);
+            ValidateFindKeyLength(prefix, start);
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             byte[] startKey = [.. prefixKey, .. start];
             var entries = SnapshotCache.Seek(startKey, direction).TakeWhile(p => p.Key.StartsWith(prefixKey));
             return new StorageIterator(entries.GetEnumerator(), prefix.Length, options);
+        }
+
+        private void ValidateFindKeyLength(byte[] prefix, byte[]? start = null)
+        {
+            if (!IsHardforkEnabled(Hardfork.HF_Iara)) return;
+            if (prefix.Length > MaxStorageKeySize)
+                throw new ArgumentException($"Prefix length {prefix.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(prefix));
+            if (start is not null && start.Length > MaxStorageKeySize - prefix.Length)
+                throw new ArgumentException($"Combined prefix and start length {prefix.Length + start.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(start));
         }
 
         /// <summary>
