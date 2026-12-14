@@ -1,0 +1,15 @@
+{
+  "baseline": {
+    "height": 17960000,
+    "entries": 43362430,
+    "sha256": "3FCDF44208AA57024A8D46AE717A65A2B1ED67BBDC4E9656C439F4340FEA9EB4"
+  },
+  "modern": {
+    "height": 17960000,
+    "entries": 43362430,
+    "sha256": "3FCDF44208AA57024A8D46AE717A65A2B1ED67BBDC4E9656C439F4340FEA9EB4"
+  },
+  "identical": true,
+  "differenceCount": 0,
+  "firstDifferences": []
+}

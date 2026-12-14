@@ -11,11 +11,15 @@ All six nodes started from separate empty LevelDB databases. Within a network, t
 
 Initial launch lacked the native `libleveldb.dll` in the working directories and exited before importing any block. The six LevelDB directories were confirmed empty before the library was added and the successful processes started. No imported database was reset.
 
-Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. The Mainnet jump-table comparison is complete below; Testnet is still importing. The jump-table change may also affect verification, so verification stays enabled. The voter-reward change runs in native `PostPersist`; its Mainnet result is below.
+Coverage in #4815 observed both F and T for both checks on Mainnet and Testnet. Both jump-table comparisons are complete below. The jump-table change may also affect verification, so verification stayed enabled. The voter-reward change runs in native `PostPersist`; its Mainnet result is below.
 
 ## Mainnet jump-table result (#4913)
 
-The unchanged baseline and the variant that always selects the post-Gorgon, pre-Huyao jump table both stopped exactly at block **12,020,000** with verification enabled. Both processes exited without stderr errors. A full ordered comparison of all **33,115,204** persisted key/value entries found **zero differences**. Both databases have SHA-256 `84933214279320282DB800663004D15AA1392815733F62A9278999EC655C7EF5`. See `compare-mainnet-jumptable-12020000.json` and the two `mainnet-*-import-stopped.txt` markers. This establishes Mainnet persisted-state equivalence for the replayed interval; Testnet remains pending.
+The unchanged baseline and the variant that always selects the post-Gorgon, pre-Huyao jump table both stopped exactly at block **12,020,000** with verification enabled. Both processes exited without stderr errors. A full ordered comparison of all **33,115,204** persisted key/value entries found **zero differences**. Both databases have SHA-256 `84933214279320282DB800663004D15AA1392815733F62A9278999EC655C7EF5`. See `compare-mainnet-jumptable-12020000.json` and the two `mainnet-*-import-stopped.txt` markers.
+
+## Testnet jump-table result (#4913)
+
+The unchanged baseline and the same isolated variant both stopped exactly at block **17,960,000** with verification enabled. Both processes exited without stderr errors. A full ordered comparison of all **43,362,430** persisted key/value entries found **zero differences**. Both databases have SHA-256 `3FCDF44208AA57024A8D46AE717A65A2B1ED67BBDC4E9656C439F4340FEA9EB4`. See `compare-testnet-jumptable-17960000.json` and the two `testnet-*-import-stopped.txt` markers. Together with the Mainnet result, this supports removal of the pre-Gorgon jump-table gate for the replayed histories. The running variant used the minimal gate-removal build; PR #4913 subsequently removed its unreachable legacy table and handlers without changing the table selected by `ApplicationEngine.Create`.
 
 ## Mainnet voter-reward result (#4914)
 
