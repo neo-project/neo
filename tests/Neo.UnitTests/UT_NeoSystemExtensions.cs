@@ -48,6 +48,19 @@ namespace Neo.UnitTests
         }
 
         [TestMethod]
+        public void MaxValidUntilBlockIncrement_UsesSettingsBeforePolicyInitialization()
+        {
+            var settings = TestProtocolSettings.Default;
+            Assert.AreEqual(settings.MaxValidUntilBlockIncrement,
+                NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(null, settings));
+
+            using var store = new MemoryStore();
+            using var snapshot = new StoreCache(store.GetSnapshot());
+            Assert.AreEqual(settings.MaxValidUntilBlockIncrement,
+                snapshot.GetMaxValidUntilBlockIncrement(settings));
+        }
+
+        [TestMethod]
         public void TimePerBlock_UsesSettingsBeforePolicyInitialization()
         {
             var settings = TestProtocolSettings.Default;
