@@ -19,6 +19,7 @@ using Neo.SmartContract.Native;
 using Neo.Wallets;
 using System;
 using System.IO;
+using System.Threading;
 
 namespace Neo.Network.P2P.Payloads
 {
@@ -318,12 +319,12 @@ namespace Neo.Network.P2P.Payloads
             // Every other version 1 block leaves the script out: it is verified with the script the chain
             // carries for it, the one of the last header before it that carries one.
             if (!Witness.VerificationScript.IsEmpty) return false;
-            byte[]? script = FindVerificationScript(snapshot, headerCache, prev);
+            var script = FindVerificationScript(snapshot, headerCache, prev);
             if (script is null) return false;
             Witness witness = new()
             {
                 InvocationScript = Witness.InvocationScript,
-                VerificationScript = script
+                VerificationScript = script.Value
             };
             return this.VerifyWitness(settings, snapshot, prev.NextConsensus, witness, datoshi, out _);
         }
@@ -331,8 +332,8 @@ namespace Neo.Network.P2P.Payloads
         /// <summary>
         /// The verification script a header of the chain carried, by the script hash it stands for.
         /// </summary>
-        private static readonly object s_scriptLock = new();
-        private static (UInt160 Hash, byte[] Script)? s_script;
+        private static readonly Lock s_scriptLock = new();
+        private static (UInt160 Hash, ReadOnlyMemory<byte> Script)? s_script;
 
         /// <summary>
         /// Gets the verification script the headers of the chain carry for the header after the given
@@ -348,7 +349,7 @@ namespace Neo.Network.P2P.Payloads
         /// <param name="headerCache">The cache holding the headers before the given one, when they are not persisted.</param>
         /// <param name="header">The header of the block before the one to verify.</param>
         /// <returns>The verification script, or <see langword="null"/> when the headers before it carry none for it.</returns>
-        private static byte[]? FindVerificationScript(DataCache snapshot, HeaderCache? headerCache, Header header)
+        private static ReadOnlyMemory<byte>? FindVerificationScript(DataCache snapshot, HeaderCache? headerCache, Header header)
         {
             lock (s_scriptLock)
             {
@@ -384,7 +385,7 @@ namespace Neo.Network.P2P.Payloads
         /// <param name="hash">The hash of the first header to look at.</param>
         /// <param name="scriptHash">The script hash the verification script stands for.</param>
         /// <returns>The verification script, or <see langword="null"/> when no header carries one for it.</returns>
-        private static byte[]? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
+        private static ReadOnlyMemory<byte>? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
         {
             for (Header? current = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash)?.Header; current is not null; current = NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header)
             {
@@ -402,7 +403,7 @@ namespace Neo.Network.P2P.Payloads
         /// <param name="header">The header carrying the verification script.</param>
         /// <param name="scriptHash">The script hash the verification script has to stand for.</param>
         /// <returns>The verification script, or <see langword="null"/> when the script stands for another hash.</returns>
-        private static byte[]? ScriptFor(Header header, UInt160 scriptHash)
+        private static ReadOnlyMemory<byte>? ScriptFor(Header header, UInt160 scriptHash)
         {
             byte[] script = header.Witness.VerificationScript.ToArray();
             if (script.ToScriptHash() != scriptHash) return null;

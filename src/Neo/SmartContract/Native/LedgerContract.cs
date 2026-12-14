@@ -110,7 +110,7 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <returns>The header, or <see langword="null"/> when none is recorded.</returns>
-        public Header? GetLastHeaderWithScript(IReadOnlyStore snapshot)
+        internal Header? GetLastHeaderWithScript(IReadOnlyStore snapshot)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
 
