@@ -55,8 +55,12 @@ namespace Neo.UnitTests.Network.P2P
             };
         }
 
+        // Keep wall-clock timers out of tests that inspect or seed actor state.
         public UT_TaskManager()
-            : base($"remote-node-mailbox {{ mailbox-type: \"{typeof(RemoteNodeMailbox).AssemblyQualifiedName}\" }}")
+            : base($$"""
+                remote-node-mailbox { mailbox-type: "{{typeof(RemoteNodeMailbox).AssemblyQualifiedName}}" }
+                akka.scheduler.implementation = "Akka.TestKit.TestScheduler, Akka.TestKit"
+                """)
         {
         }
 
@@ -132,6 +136,13 @@ namespace Neo.UnitTests.Network.P2P
             return (Dictionary<UInt256, int>)field.GetValue(taskManager.UnderlyingActor)!;
         }
 
+        private static void AwaitMessageProcessing(Akka.TestKit.TestProbe peer, IActorRef actor)
+        {
+            // Keep TCP delivery through the mailbox; Identify follows the previous messages from this probe.
+            peer.Send(actor, new Identify(nameof(AwaitMessageProcessing)));
+            peer.ExpectMsg<ActorIdentity>(cancellationToken: CancellationToken.None);
+        }
+
         [TestMethod]
         public void UnsolicitedInWindowBlock_IsTrackedByHashOnly()
         {
@@ -140,24 +151,13 @@ namespace Neo.UnitTests.Network.P2P
 
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
 
-            var peer = CreateTestProbe();
-
-            peer.Send(
-                taskManager,
-                new TaskManager.Register(new VersionPayload
-                {
-                    UserAgent = "local-test",
-                    Capabilities =
-                    [
-                        new FullNodeCapability(currentHeight)
-                    ]
-                }));
+            var peer = RegisterPeer(taskManager, currentHeight);
 
             var block = CreateBlock(currentHeight + 1);
             var session = GetSessions(taskManager)[peer.Ref];
 
             // No InvTasks/IndexTasks entry is registered: the block is unsolicited.
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsTrue(session.ReceivedBlockHashes.TryGetValue(block.Index, out var storedHash),
                 "An unsolicited block within the synchronization window must still be tracked by hash.");
@@ -239,29 +239,13 @@ namespace Neo.UnitTests.Network.P2P
 
             // Create a real TaskManager and register a simulated peer
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
-
-            var peer = CreateTestProbe();
-
-            peer.Send(
-                taskManager,
-                new TaskManager.Register(new VersionPayload
-                {
-                    UserAgent = "local-test",
-                    Capabilities =
-                    [
-                        new FullNodeCapability(currentHeight)
-                    ]
-                }));
+            var peer = RegisterPeer(taskManager, currentHeight);
 
             // Simulate the sending of the block by the peer
-            peer.Send(taskManager, parsedBlock);
+            taskManager.Receive(parsedBlock, peer);
 
             // Verify that the deserialized block is not retained by the peer session
-            var sessionsField = typeof(TaskManager).GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-            var sessions = (Dictionary<IActorRef, TaskSession>)sessionsField.GetValue(taskManager.UnderlyingActor)!;
-
-            var session = sessions[peer.Ref];
+            var session = GetSessions(taskManager)[peer.Ref];
 
             Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(parsedBlock.Index), "An unsolicited block outside the synchronization window must not be tracked.");
 
@@ -276,18 +260,7 @@ namespace Neo.UnitTests.Network.P2P
 
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
 
-            var peer = CreateTestProbe();
-
-            peer.Send(
-                taskManager,
-                new TaskManager.Register(new VersionPayload
-                {
-                    UserAgent = "local-test",
-                    Capabilities =
-                    [
-                        new FullNodeCapability(currentHeight)
-                    ]
-                }));
+            var peer = RegisterPeer(taskManager, currentHeight);
 
             var block = CreateBlock(currentHeight + 1);
 
@@ -296,7 +269,7 @@ namespace Neo.UnitTests.Network.P2P
             // Simulate an index-based request assigned to this peer
             session.IndexTasks.Add(block.Index, TimeProvider.Current.UtcNow);
 
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsFalse(session.IndexTasks.ContainsKey(block.Index), "The completed index task must be removed");
             Assert.IsTrue(session.ReceivedBlockHashes.TryGetValue(block.Index, out var storedHash), "A requested block must be tracked by its index");
@@ -370,25 +343,14 @@ namespace Neo.UnitTests.Network.P2P
 
             var taskManager = ActorOfAsTestActorRef(() => new TaskManager(neoSystem));
 
-            var peer = CreateTestProbe();
-
-            peer.Send(
-                taskManager,
-                new TaskManager.Register(new VersionPayload
-                {
-                    UserAgent = "local-test",
-                    Capabilities =
-                    [
-                        new FullNodeCapability(currentHeight)
-                    ]
-                }));
+            var peer = RegisterPeer(taskManager, currentHeight);
 
             var block = CreateBlock(currentHeight + 1);
             var session = GetSessions(taskManager)[peer.Ref];
 
             session.InvTasks.Add(block.Hash, TimeProvider.Current.UtcNow);
 
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsFalse(session.InvTasks.ContainsKey(block.Hash));
 
@@ -411,7 +373,7 @@ namespace Neo.UnitTests.Network.P2P
 
             var blockA = CreateBlock(currentHeight + 1, timestamp: 1);
             session.IndexTasks.Add(blockA.Index, TimeProvider.Current.UtcNow);
-            peer.Send(taskManager, blockA);
+            taskManager.Receive(blockA, peer);
 
             Assert.IsTrue(session.ReceivedBlockHashes.ContainsKey(blockA.Index));
 
@@ -465,7 +427,7 @@ namespace Neo.UnitTests.Network.P2P
             var tx = CreateTransaction();
             session.InvTasks.Add(tx.Hash, TimeProvider.Current.UtcNow);
 
-            peer.Send(taskManager, tx);
+            taskManager.Receive(tx, peer);
 
             Assert.IsFalse(session.InvTasks.ContainsKey(tx.Hash), "The completed inventory task must be removed.");
             Assert.IsEmpty(session.ReceivedBlockHashes, "Transactions must not be tracked as received blocks.");
@@ -483,7 +445,7 @@ namespace Neo.UnitTests.Network.P2P
             var unregisteredPeer = CreateTestProbe();
 
             // A transaction from an unregistered peer completes global bookkeeping and returns.
-            unregisteredPeer.Send(taskManager, CreateTransaction());
+            taskManager.Receive(CreateTransaction(), unregisteredPeer);
 
             Assert.IsFalse(GetSessions(taskManager).ContainsKey(unregisteredPeer.Ref));
 
@@ -521,11 +483,11 @@ namespace Neo.UnitTests.Network.P2P
             GetGlobalIndexTasks(taskManager)[index] = 1;
 
             var block = CreateBlock(index);
-            unsolicitedPeer.Send(taskManager, block);
+            taskManager.Receive(block, unsolicitedPeer);
 
             Assert.IsFalse(GetGlobalIndexTasks(taskManager).ContainsKey(index), "An unsolicited in-window block must still complete global index bookkeeping so the height can be retried.");
 
-            unsolicitedPeer.Send(taskManager, new Blockchain.RelayResult(block, VerifyResult.Invalid));
+            taskManager.Receive(new Blockchain.RelayResult(block, VerifyResult.Invalid), unsolicitedPeer);
             unsolicitedPeer.FishForMessage(m => m is Connection.Close { Abort: true }, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
             GetGlobalInvTasks(taskManager)[UInt256.Zero] = 3; // skip GetHeaders
@@ -899,6 +861,7 @@ namespace Neo.UnitTests.Network.P2P
 
             // The same block delivered again is ignored by the known-hash cache.
             peer.Send(remoteNodeActor, new Tcp.Received((ByteString)Message.Create(MessageCommand.Block, block).ToArray()));
+            AwaitMessageProcessing(peer, remoteNodeActor);
 
             Assert.AreEqual(currentHeight + 1, remoteNode.LastBlockIndex);
 
@@ -942,6 +905,7 @@ namespace Neo.UnitTests.Network.P2P
 
             var tx = CreateTransaction();
             peer.Send(remoteNodeActor, new Tcp.Received((ByteString)Message.Create(MessageCommand.Transaction, tx).ToArray()));
+            AwaitMessageProcessing(peer, remoteNodeActor);
 
             // Transactions must not affect the peer's LastBlockIndex.
             Assert.AreEqual(currentHeight, remoteNode.LastBlockIndex);
@@ -1074,7 +1038,7 @@ namespace Neo.UnitTests.Network.P2P
             assignedSession.InvTasks.Add(block.Hash, TimeProvider.Current.UtcNow);
             GetGlobalInvTasks(taskManager)[block.Hash] = 1;
 
-            unsolicitedPeer.Send(taskManager, block);
+            taskManager.Receive(block, unsolicitedPeer);
 
             Assert.IsFalse(GetGlobalInvTasks(taskManager).ContainsKey(block.Hash), "The hash-based global task must be released once the block is delivered by another peer.");
 
@@ -1100,7 +1064,7 @@ namespace Neo.UnitTests.Network.P2P
             GetGlobalIndexTasks(taskManager)[index] = 1;
             GetGlobalInvTasks(taskManager)[block.Hash] = 1;
 
-            unsolicitedPeer.Send(taskManager, block);
+            taskManager.Receive(block, unsolicitedPeer);
 
             Assert.IsFalse(assignedSession.IndexTasks.ContainsKey(index), "The originally assigned session's index task must be cleared, otherwise it could later steal the slot from a peer reassigned to that height.");
             Assert.IsFalse(assignedSession.InvTasks.ContainsKey(block.Hash), "The originally assigned session's hash task must be cleared for the same reason.");
@@ -1128,7 +1092,7 @@ namespace Neo.UnitTests.Network.P2P
             if (currentHeight > 0)
                 session.ReceivedBlockHashes[currentHeight - 1] = UInt256.Parse("0x3333333333333333333333333333333333333333333333333333333333333333");
 
-            peer.Send(taskManager, new Blockchain.PersistCompleted(persistedBlock));
+            taskManager.Receive(new Blockchain.PersistCompleted(persistedBlock), peer);
 
             Assert.IsEmpty(session.ReceivedBlockHashes, "All entries for heights at or below the persisted one must be pruned, not just the exact match.");
 
@@ -1179,7 +1143,7 @@ namespace Neo.UnitTests.Network.P2P
             secondSession.IndexTasks.Add(index, TimeProvider.Current.UtcNow);
             GetGlobalIndexTasks(taskManager)[index] = 2;
 
-            firstPeer.Send(taskManager, block);
+            taskManager.Receive(block, firstPeer);
 
             Assert.IsFalse(firstSession.IndexTasks.ContainsKey(index), "The completing session's index task must be cleared.");
             Assert.IsFalse(secondSession.IndexTasks.ContainsKey(index), "Every other session assigned to the same height must also be cleared, otherwise a later timeout could steal the slot from whoever is reassigned to it.");
@@ -1202,7 +1166,7 @@ namespace Neo.UnitTests.Network.P2P
             var knownHashesField = typeof(TaskManager).GetField("_knownHashes", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var knownHashes = (HashSetCache<UInt256>)knownHashesField.GetValue(taskManager.UnderlyingActor)!;
 
-            peer.Send(taskManager, block);
+            taskManager.Receive(block, peer);
 
             Assert.IsTrue(knownHashes.Contains(block.Hash), "An unsolicited block must be recorded as a known hash so it is not requested again via INV.");
 
@@ -1287,7 +1251,7 @@ namespace Neo.UnitTests.Network.P2P
             GetGlobalInvTasks(taskManager)[block.Hash] = 1;
 
             var unregisteredPeer = CreateTestProbe();
-            unregisteredPeer.Send(taskManager, block);
+            taskManager.Receive(block, unregisteredPeer);
 
             Assert.IsFalse(GetSessions(taskManager).ContainsKey(unregisteredPeer.Ref));
             Assert.IsFalse(GetGlobalIndexTasks(taskManager).ContainsKey(index), "The global index task must be released even when the delivering session no longer exists.");
@@ -1310,8 +1274,8 @@ namespace Neo.UnitTests.Network.P2P
             var session = GetSessions(taskManager)[peer.Ref];
             var assignedAt = session.InvTasks[hash];
 
-            peer.Send(taskManager, announcement);
-            peer.Send(taskManager, announcement);
+            taskManager.Receive(announcement, peer);
+            taskManager.Receive(announcement, peer);
             Assert.AreEqual(1, GetGlobalInvTasks(taskManager)[hash]);
             Assert.AreEqual(assignedAt, session.InvTasks[hash]);
             Assert.IsFalse(session.AvailableTasks.Contains(hash));
@@ -1348,8 +1312,8 @@ namespace Neo.UnitTests.Network.P2P
                 owner.FishForMessage<Message>(m => m.Command == MessageCommand.GetData, TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             }
             var peer = RegisterPeer(taskManager, height);
-            peer.Send(taskManager, new TaskManager.Update(height + 10));
-            peer.Send(taskManager, announcement);
+            taskManager.Receive(new TaskManager.Update(height + 10), peer);
+            taskManager.Receive(announcement, peer);
             Assert.IsTrue(HoldsHeaderTask(taskManager, peer));
             ExpectGetHeaders(peer);
             Assert.IsTrue(GetSessions(taskManager)[peer.Ref].AvailableTasks.Contains(hash));
@@ -1369,19 +1333,19 @@ namespace Neo.UnitTests.Network.P2P
             var second = RegisterPeer(taskManager, height);
             var hash = CreateTransaction(99).Hash;
             var payload = InvPayload.Create(InventoryType.TX, hash);
-            first.Send(taskManager, new TaskManager.NewTasks(payload));
+            taskManager.Receive(new TaskManager.NewTasks(payload), first);
             var oldSession = GetSessions(taskManager)[first.Ref];
             oldSession.InvTasks[hash] = TimeProvider.Current.UtcNow.AddMinutes(-5);
             GetSessions(taskManager)[second.Ref].AvailableTasks.Add(hash);
 
-            taskManager.Tell(new TaskManager.RestartTasks(payload));
+            taskManager.Receive(new TaskManager.RestartTasks(payload));
             Assert.IsFalse(GetGlobalInvTasks(taskManager).ContainsKey(hash));
             foreach (var session in GetSessions(taskManager).Values)
             {
                 Assert.IsFalse(session.InvTasks.ContainsKey(hash));
                 Assert.IsFalse(session.AvailableTasks.Contains(hash));
             }
-            second.Send(taskManager, new TaskManager.NewTasks(payload));
+            taskManager.Receive(new TaskManager.NewTasks(payload), second);
             Assert.AreEqual(1, GetGlobalInvTasks(taskManager)[hash]);
             if (timeout)
                 SendTimer(taskManager);
@@ -1395,10 +1359,15 @@ namespace Neo.UnitTests.Network.P2P
             Sys.Stop(taskManager);
         }
 
-        private static void SendTimer(Akka.TestKit.TestActorRef<TaskManager> taskManager)
+        private static void SendTimer(Akka.TestKit.TestActorRef<TaskManager> taskManager, bool throughMailbox = false)
         {
             var timerType = typeof(TaskManager).GetNestedType("Timer", BindingFlags.NonPublic)!;
-            taskManager.Tell(Activator.CreateInstance(timerType, true)!);
+            var timer = Activator.CreateInstance(timerType, true)!;
+            // After stopping a peer, let the mailbox serialize the tick with DeathWatch processing.
+            if (throughMailbox)
+                taskManager.Tell(timer);
+            else
+                taskManager.Receive(timer);
         }
 
         private static GetBlockByIndexPayload ExpectBlockRequest(Akka.TestKit.TestProbe peer, uint indexStart)
@@ -1422,7 +1391,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(TaskSession.MaxTasks, ExpectBlockRequest(q, height + 5).Count);
 
             for (uint i = 5; i <= 150; i++)
-                q.Send(taskManager, CreateBlock(height + i));
+                taskManager.Receive(CreateBlock(height + i), q);
 
             ExpireIndexTasks(GetSessions(taskManager)[x.Ref]);
             return (x, q);
@@ -1465,7 +1434,7 @@ namespace Neo.UnitTests.Network.P2P
             session.ReceivedBlockHashes[height + 30] = CreateBlock(height + 30).Hash;
             Assert.IsTrue(session.HasTooManyTasks);
 
-            peer.Send(taskManager, new Blockchain.PersistCompleted(CreateBlock(height + 60)));
+            taskManager.Receive(new Blockchain.PersistCompleted(CreateBlock(height + 60)), peer);
 
             Assert.IsFalse(session.HasTooManyTasks);
             Assert.AreEqual(40, session.IndexTasks.Count);
@@ -1520,7 +1489,7 @@ namespace Neo.UnitTests.Network.P2P
             global[height + 1] = 2;
             global[height + 5] = 1;
 
-            first.Send(taskManager, new Blockchain.PersistCompleted(CreateBlock(height + 1)));
+            taskManager.Receive(new Blockchain.PersistCompleted(CreateBlock(height + 1)), first);
 
             Assert.IsFalse(global.ContainsKey(height + 1), "Both references must be released exactly once.");
             Assert.AreEqual(1, global[height + 5]);
@@ -1785,7 +1754,7 @@ namespace Neo.UnitTests.Network.P2P
             // Once a slot is free the fourth peer can take it
             Sys.Stop(peers[0].Ref);
             AwaitHeaderRefs(taskManager, 2);
-            SendTimer(taskManager);
+            SendTimer(taskManager, throughMailbox: true);
             ExpectGetHeaders(peers[3]);
             Assert.AreEqual(3, HeaderRefs(taskManager));
 
@@ -1856,7 +1825,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(3, GetGlobalInvTasks(taskManager)[hash]);
 
             var waiter = RegisterPeer(taskManager, height);
-            waiter.Send(taskManager, announcement);
+            taskManager.Receive(announcement, waiter);
             Assert.AreEqual(3, GetGlobalInvTasks(taskManager)[hash]);
             Assert.IsTrue(GetSessions(taskManager)[waiter.Ref].AvailableTasks.Contains(hash));
             Assert.IsFalse(GetSessions(taskManager)[waiter.Ref].InvTasks.ContainsKey(hash));
@@ -1867,7 +1836,7 @@ namespace Neo.UnitTests.Network.P2P
                 TimeSpan.FromSeconds(3),
                 cancellationToken: CancellationToken.None);
 
-            SendTimer(taskManager);
+            SendTimer(taskManager, throughMailbox: true);
 
             var getData = waiter.FishForMessage<Message>(
                 m => m.Command == MessageCommand.GetData,
@@ -1889,7 +1858,7 @@ namespace Neo.UnitTests.Network.P2P
                 m => m.Command == MessageCommand.Mempool,
                 TimeSpan.FromSeconds(3),
                 cancellationToken: CancellationToken.None);
-            extra.Send(taskManager, announcement);
+            taskManager.Receive(announcement, extra);
             Assert.AreEqual(3, GetGlobalInvTasks(taskManager)[hash]);
             Assert.IsFalse(GetSessions(taskManager)[extra.Ref].InvTasks.ContainsKey(hash));
             Assert.IsTrue(GetSessions(taskManager)[extra.Ref].AvailableTasks.Contains(hash));
