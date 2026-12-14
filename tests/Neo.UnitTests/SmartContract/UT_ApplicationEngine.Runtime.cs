@@ -14,6 +14,7 @@ using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
@@ -251,6 +252,26 @@ namespace Neo.UnitTests.SmartContract
             var feeConsumedField = typeof(ApplicationEngine).GetField("_feeConsumed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             Assert.AreEqual(excessFee * ApplicationEngine.OpcodePriceMultiplier, (BigInteger)feeConsumedField.GetValue(engine)!);
             Assert.AreEqual(gas + 1, engine.FeeConsumed);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Iara_CapsGasBudgetAndFaultsOnExcess(bool iara)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            if (iara)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot,
+                settings: TestProtocolSettings.Default, gas: ApplicationEngine.MaxGas + 1000);
+            Assert.AreEqual(iara ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
+
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit, false);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (iara) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
         }
     }
 }
