@@ -245,6 +245,8 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
+            if (!block.VerifyGasLimit(_system.Settings, snapshot))
+                return (VerifyResult.Invalid, null);
             if (block.Index - 1 > headerHeight)
             {
                 AddUnverifiedBlockToCache(block, source);
@@ -289,6 +291,12 @@ namespace Neo.Ledger
                     : 0;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
+                    // A cached block may have been received before Iara was scheduled.
+                    if (!blockToPersist.VerifyGasLimit(_system.Settings, _system.StoreView))
+                    {
+                        _blockCache.Remove(blockToPersist.Hash);
+                        break;
+                    }
                     _blockCacheUnverified.Remove(blockToPersist.Index);
                     Persist(blockToPersist);
 
@@ -299,7 +307,7 @@ namespace Neo.Ledger
                     if (blockToPersist.Index + 99 >= headerHeight)
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
-                var nextIndex = blocksToPersistList[^1].Index + 1;
+                var nextIndex = NativeContract.Ledger.CurrentIndex(_system.StoreView) + 1;
                 if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
                 {
                     // The block is replayed as the node that sent it, so that a failure of its witness
