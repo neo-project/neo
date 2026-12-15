@@ -42,6 +42,8 @@ namespace Neo.UnitTests.SmartContract
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
             Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(iaraEnabled ? ExceptionMessageFormat.Release : ExceptionMessageFormat.Debug,
+                engine.Limits.ExceptionMessageFormat);
             uint limit = iaraEnabled ? 128u : 1024u;
             Assert.AreEqual(limit, engine.Limits.MaxInvocationStackSize);
             var context = engine.LoadScript(new byte[] { (byte)OpCode.RET });
@@ -57,7 +59,7 @@ namespace Neo.UnitTests.SmartContract
         public void TestInvocationStackLimitWithoutSnapshot()
         {
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
-            Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
+            Assert.AreEqual(ExceptionMessageFormat.Debug, engine.Limits.ExceptionMessageFormat);
         }
 
         [TestMethod]
