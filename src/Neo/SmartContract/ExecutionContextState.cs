@@ -53,6 +53,5 @@ namespace Neo.SmartContract
         /// The kind of call that created this context.
         /// </summary>
         public ExecutionContextCallType CallType { get; set; }
-
     }
 }
