@@ -488,8 +488,7 @@ namespace Neo.Network.P2P.Payloads
                     }
                 }
             }
-            if (verified.Any(p => p is not null))
-                _preverifiedWitnesses = verified;
+            _preverifiedWitnesses = verified;
             return VerifyResult.Succeed;
         }
 
