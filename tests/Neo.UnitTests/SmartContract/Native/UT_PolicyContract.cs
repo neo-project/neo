@@ -1379,18 +1379,37 @@ namespace Neo.UnitTests.SmartContract.Native
         public void LegacyWhitelistAbiRemainsCallableWithoutEnablingTheFeature()
         {
             var snapshot = _snapshotCache.CloneCache();
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot);
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            var witness = new Nep17NativeContractExtensions.ManualWitness(committee);
+            var block = CreateBlock(1000);
+
+            var setError = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, witness, block, "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 100 }));
+            Assert.Contains("Contract fee whitelist has been removed.", setError.Message);
 
             Assert.ThrowsExactly<InvalidOperationException>(() =>
-                NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "balanceOf", 1, 100));
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), block,
+                    "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 100 }));
 
-            using var iterator = NativeContract.Policy.GetWhitelistFeeContracts(snapshot);
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.Policy.Hash, "getWhitelistFeeContracts");
+            using var getter = ApplicationEngine.Run(script.ToArray(), snapshot, null, block, TestBlockchain.GetSystem().Settings);
+            Assert.AreEqual(VMState.HALT, getter.State);
+            Assert.IsInstanceOfType<InteropInterface>(getter.ResultStack.Peek());
+            var iterator = getter.ResultStack.Peek().GetInterface<object>() as StorageIterator;
+            Assert.IsNotNull(iterator);
             Assert.IsFalse(iterator.Next());
 
-            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
             var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
-                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committee),
-                    CreateBlock(1000), "removeWhitelistFeeContract",
+                NativeContract.Policy.Call(snapshot, witness, block, "removeWhitelistFeeContract",
                     new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
                     new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
                     new ContractParameter(ContractParameterType.Integer) { Value = 1 }));
