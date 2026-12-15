@@ -15,8 +15,6 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Ledger;
 using Neo.Persistence;
-using Neo.SmartContract;
-using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -171,24 +169,12 @@ namespace Neo.Network.P2P.Payloads
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            return VerifyGasLimit(settings, snapshot) && Header.Verify(settings, snapshot);
+            return Header.Verify(settings, snapshot);
         }
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
-            return VerifyGasLimit(settings, snapshot) && Header.Verify(settings, snapshot, headerCache);
-        }
-
-        internal bool VerifyGasLimit(ProtocolSettings settings, DataCache snapshot)
-        {
-            long remaining = ApplicationEngine.MaxGas;
-            foreach (var tx in Transactions)
-            {
-                if (tx.SystemFee > remaining)
-                    return !PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
-                remaining -= tx.SystemFee;
-            }
-            return true;
+            return Header.Verify(settings, snapshot, headerCache);
         }
     }
 }

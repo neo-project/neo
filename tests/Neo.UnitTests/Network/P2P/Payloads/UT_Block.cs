@@ -14,7 +14,6 @@ using Neo.Extensions;
 using Neo.IO;
 using Neo.Json;
 using Neo.Network.P2P.Payloads;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
@@ -198,27 +197,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.HasCount(1, item.Witnesses);
             void Actual() => item.Witnesses = null;
             Assert.ThrowsExactly<NotSupportedException>(Actual);
-        }
-
-        [TestMethod]
-        public void Iara_RejectsBlockSystemFeesAboveMaxGas()
-        {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 2);
-            block.Transactions[0].SystemFee = ApplicationEngine.MaxGas;
-            block.Transactions[1].SystemFee = 1;
-
-            Assert.IsTrue(block.VerifyGasLimit(TestProtocolSettings.Default, snapshot));
-
-            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(block.Index));
-            Assert.IsFalse(block.VerifyGasLimit(TestProtocolSettings.Default, snapshot));
-
-            block.Transactions[1].SystemFee = 0;
-            Assert.IsTrue(block.VerifyGasLimit(TestProtocolSettings.Default, snapshot));
-
-            block.Transactions[0].SystemFee = long.MaxValue;
-            block.Transactions[1].SystemFee = long.MaxValue;
-            Assert.IsFalse(block.VerifyGasLimit(TestProtocolSettings.Default, snapshot));
         }
     }
 }

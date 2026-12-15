@@ -12,17 +12,14 @@
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using System;
-using System.Linq;
 using System.Threading;
 
 namespace Neo.UnitTests.Ledger
@@ -161,7 +158,7 @@ namespace Neo.UnitTests.Ledger
         /// A header signed by the key of the chain. A version 1 header leaves the script of its witness out
         /// when <paramref name="carryScript"/> is false; a version 0 header is only created with it.
         /// </summary>
-        private static Header CreateSignedHeader(KeyPair key, ProtocolSettings settings, Contract consensus, uint index, UInt256 prevHash, ulong timestamp, bool carryScript, uint version = 1, UInt160 nextConsensus = null, UInt256 merkleRoot = null)
+        private static Header CreateSignedHeader(KeyPair key, ProtocolSettings settings, Contract consensus, uint index, UInt256 prevHash, ulong timestamp, bool carryScript, uint version = 1, UInt160 nextConsensus = null)
         {
             var header = new Header
             {
@@ -170,7 +167,7 @@ namespace Neo.UnitTests.Ledger
                 PrevHash = prevHash,
                 Timestamp = timestamp,
                 Nonce = index,
-                MerkleRoot = merkleRoot ?? UInt256.Zero,
+                MerkleRoot = UInt256.Zero,
                 NextConsensus = nextConsensus ?? consensus.ScriptHash,
                 Witness = Witness.Empty
             };
@@ -206,49 +203,6 @@ namespace Neo.UnitTests.Ledger
             invocation[^1] ^= 0xFF;
             header.Witness = new Witness { InvocationScript = invocation, VerificationScript = block.Header.Witness.VerificationScript };
             return BlockOf(header);
-        }
-
-        [TestMethod]
-        public void Iara_RejectsBlockAboveMaxGas_WithOrWithoutCachedHeader()
-        {
-            var sender = CreateTestProbe();
-            var (system, key, settings, consensus) = CreateChain(sender);
-            using (system)
-            {
-                using (var snapshot = system.GetSnapshotCache())
-                {
-                    snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(1u));
-                    snapshot.Commit();
-                }
-
-                var tx1 = TestUtils.GetTransaction(UInt160.Zero);
-                tx1.SystemFee = ApplicationEngine.MaxGas;
-                var tx2 = TestUtils.GetTransaction(UInt160.Zero);
-                tx2.SystemFee = 1;
-
-                Block CreateBlock()
-                {
-                    Transaction[] transactions = [tx1, tx2];
-                    var root = MerkleTree.ComputeRoot(transactions.Select(p => p.Hash).ToArray());
-                    var header = CreateSignedHeader(key, settings, consensus, 1, system.GenesisBlock.Hash,
-                        system.GenesisBlock.Timestamp + 1000, true, merkleRoot: root);
-                    return new Block { Header = header, Transactions = transactions };
-                }
-
-                var overLimit = CreateBlock();
-                Assert.IsTrue(overLimit.Header.Verify(settings, system.StoreView));
-                Assert.IsFalse(overLimit.Verify(settings, system.StoreView));
-                Assert.IsFalse(overLimit.Verify(settings, system.StoreView, system.HeaderCache));
-
-                sender.Send(system.Blockchain, new[] { overLimit.Header });
-                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Hash == overLimit.Hash,
-                    TimeSpan.FromSeconds(5)), "The header was not cached.");
-                Assert.AreEqual(VerifyResult.Invalid, Relay(sender, system, overLimit).Result);
-
-                tx2.SystemFee = 0;
-                var atLimit = CreateBlock();
-                Assert.IsTrue(atLimit.Verify(settings, system.StoreView));
-            }
         }
 
         /// <summary>Relays the inventory the way a node receiving it does, and returns the result.</summary>

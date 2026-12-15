@@ -262,8 +262,6 @@ namespace Neo.Ledger
                 var header = _system.HeaderCache[block.Index];
                 if (header == null || !blockHash.Equals(header.Hash))
                     return (VerifyResult.Invalid, null);
-                if (!block.VerifyGasLimit(_system.Settings, snapshot))
-                    return (VerifyResult.Invalid, null);
                 // The hash of a block leaves its witness out. The header was verified with the witness it
                 // came with, so the block is taken as it is with that very witness; with another one, the
                 // witness of the block is verified here, and a failure is the one of this copy alone.
