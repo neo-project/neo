@@ -39,9 +39,9 @@ Open `neo.sln` in your IDE. TreatWarningsAsErrors is on; fix warnings, do not su
 | Work | Branch |
 | --- | --- |
 | N3 protocol, current mainnet rules | `master-n3` |
-| NEO-4 | `master` |
+| NEO-4 | `master-n4` |
 
-Do not open an N3 bugfix against `master`.
+Do not open an N3 bugfix against `master-n4`.
 
 ## 2. Node — `neo-project/neo-node`
 

@@ -5,7 +5,7 @@ Short definitions used in these docs. Official longer pages are linked where the
 | Term | Meaning |
 | --- | --- |
 | **N3** | Current Neo protocol generation. Developed on `master-n3` in `neo` and `neo-node`. |
-| **NEO-4 / `master`** | Next protocol line in `neo-project/neo` (`master` branch). Do not mix PRs between `master` and `master-n3`. |
+| **NEO-4 / `master-n4`** | Next protocol line in `neo-project/neo` (`master-n4` branch). Do not mix PRs between `master-n4` and `master-n3`. |
 | **Full node** | A process that stores the chain, speaks P2P, and can verify every block. Neo-CLI is a full node. |
 | **Neo-CLI** | Command-line full node. Source: [neo-project/neo-node](https://github.com/neo-project/neo-node) (`src/Neo.CLI`). |
 | **Plugin** | DLL dropped into Neo-CLI’s `Plugins/` folder (RPC, storage engine, consensus, oracle, logs). |
