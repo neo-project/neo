@@ -667,10 +667,12 @@ namespace Neo.SmartContract.Native
             if (engine.SnapshotCache.Contains(key)) return false;
 
             // Note (#4815): Removing this Faun guard changed 10 persisted Mainnet
-            // entries by block 8,800,000 (PR #4921). The earliest direct
-            // blockAccount call targeting a divergent account is block 2,940,927,
-            // tx 0xa248c77b059f3014cec53ea2ceacc3ac50d9ac1fd553d816f0412ed006830094.
-            // Keep the historical path.
+            // entries by block 8,800,000 (PR #4921), although Testnet matched at
+            // 12,960,000. The earliest direct blockAccount call found targeting a
+            // divergent account was block 2,940,927, tx
+            // 0xa248c77b059f3014cec53ea2ceacc3ac50d9ac1fd553d816f0412ed006830094.
+            // Its VM result and the first divergent height were not established.
+            // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
