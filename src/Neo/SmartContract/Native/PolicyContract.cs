@@ -686,8 +686,9 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         internal StorageIterator GetWhitelistFeeContracts(DataCache snapshot)
         {
-            // Preserve the historical ABI entry while disabling the removed feature.
-            throw new InvalidOperationException("Contract fee whitelist has been removed.");
+            // Preserve the historical ABI entry and its empty result when no
+            // contracts have been whitelisted.
+            return new StorageIterator(Enumerable.Empty<(StorageKey, StorageItem)>().GetEnumerator(), 0, FindOptions.None);
         }
 
         /// <summary>
