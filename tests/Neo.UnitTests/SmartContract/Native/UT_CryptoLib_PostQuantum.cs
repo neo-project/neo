@@ -84,6 +84,15 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void NativeVerificationStatus()
+        {
+            Assert.IsTrue(CryptoLib.CheckVerificationResult(0, "UOV-Is-pkc"));
+            Assert.IsFalse(CryptoLib.CheckVerificationResult(-1, "UOV-Is-pkc"));
+            foreach (int status in new[] { -4, -2, 1 })
+                Assert.ThrowsExactly<InvalidOperationException>(() => CryptoLib.CheckVerificationResult(status, "UOV-Is-pkc"));
+        }
+
+        [TestMethod]
         public void FalconRequiresCanonicalPadding()
         {
             var (digest, key, signature) = ReadVector("verifyWithFalconPadded1024");
@@ -117,9 +126,19 @@ namespace Neo.UnitTests.SmartContract.Native
                     field.Fill(0xff);
                     field[^1] = 0x2f; // p = 3 * 2^324 - 1
                     Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                    field[^1] = 0x30;
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
                     original.CopyTo(field);
                 }
             }
+        }
+
+        [TestMethod]
+        public void SQIsignRejectsZeroCurveWithDirectHint()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            key.AsSpan(0, 82).Clear();
+            Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
         }
 
         [TestMethod]

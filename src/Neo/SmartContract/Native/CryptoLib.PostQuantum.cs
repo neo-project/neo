@@ -81,12 +81,15 @@ namespace Neo.SmartContract.Native
 
             int result = VerifySQIsign(in signature[0], (ulong)signature.Length, in digest[0],
                 (ulong)digest.Length, in pubkey[0]);
-            return result switch
-            {
-                0 => true,
-                -1 => false,
-                _ => throw new InvalidOperationException($"SQIsign-I verification returned {result}.")
-            };
+            return CheckVerificationResult(result, "SQIsign-I");
+        }
+
+        // Both native verifiers distinguish an invalid signature from a provider error.
+        internal static bool CheckVerificationResult(int result, string algorithm)
+        {
+            if (result == 0) return true;
+            if (result == -1) return false;
+            throw new InvalidOperationException($"{algorithm} verification returned {result}.");
         }
 
         private static bool IsCanonicalSQIsignCurve(ReadOnlySpan<byte> encoding)

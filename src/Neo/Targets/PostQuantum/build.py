@@ -54,7 +54,8 @@ def build_sqisign(work, output, arch):
     flags = ["-O2", "-std=gnu11", "-DNDEBUG", "-DSQISIGN_BUILD_TYPE_REF", "-DSQISIGN_GF_IMPL_REF",
              "-DSQISIGN_VARIANT=p324_3", "-DRADIX_64", "-DHAVE_UINT128", "-DRANDOMBYTES_SYSTEM",
              f"-DTARGET_{cpu}", "-fno-strict-aliasing", "-fvisibility=hidden"]
-    flags += {"win32": ["-shared", "-static-libgcc", "-Wl,--no-insert-timestamp"],
+    # Link the MinGW runtime (including winpthreads) into the DLL.
+    flags += {"win32": ["-shared", "-static", "-Wl,--no-insert-timestamp"],
               "darwin": ["-dynamiclib", "-fPIC"], "linux": ["-shared", "-fPIC", "-Wl,-z,defs"]}[sys.platform]
     includes = ["include", "src/common/generic/include", "src/precomp/ref/p324_3/include", "src/common/ref/include"]
     sources = ["src/sqisign.c", str(Path(__file__).with_name("validate.c").resolve()),

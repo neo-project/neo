@@ -28,12 +28,7 @@ namespace Neo.SmartContract.Native
 
             int result = VerifyUovIsPkc(in digest[0], (nuint)digest.Length, in pubkey[0], (nuint)pubkey.Length,
                 in signature[0], (nuint)signature.Length);
-            return result switch
-            {
-                0 => true,
-                -1 => false,
-                _ => throw new InvalidOperationException($"UOV-Is-pkc verification returned {result}.")
-            };
+            return CheckVerificationResult(result, "UOV-Is-pkc");
         }
 
         [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
