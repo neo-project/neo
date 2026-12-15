@@ -595,6 +595,14 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetExecFeeFactor(ApplicationEngine engine, ulong value)
         {
+            // Note (#4815): The pre-Faun bound is no longer needed for persisted
+            // history. Baseline and modern-only replays stopped exactly at Faun
+            // on Mainnet and Testnet with zero differences across 26,263,276 and
+            // 31,693,410 persisted entries, respectively (PR #4920).
+            /* Previous hardfork-dependent bound:
+            // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
+            var maxValue = engine.IsHardforkEnabled(Hardfork.HF_Faun) ? ApplicationEngine.FeeFactor * MaxExecFeeFactor : MaxExecFeeFactor;
+            */
             var maxValue = ApplicationEngine.FeeFactor * MaxExecFeeFactor;
 
             if (value == 0 || value > maxValue)
