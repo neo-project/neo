@@ -666,8 +666,11 @@ namespace Neo.SmartContract.Native
 
             if (engine.SnapshotCache.Contains(key)) return false;
 
-            await NEO.VoteInternal(engine, account, null,
-                engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
+            // Note (#4815): Removing this Faun guard changed 10 persisted Mainnet
+            // entries by block 8,800,000 (PR #4921). Keep the historical path.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
+                await NEO.VoteInternal(engine, account, null,
+                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
