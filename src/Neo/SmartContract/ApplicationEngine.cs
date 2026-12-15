@@ -92,11 +92,6 @@ namespace Neo.SmartContract
         /// Charges VM instruction price after opcode execution. Applied starting from Huyao hardfork.
         /// </summary>
         private readonly Action<Instruction?, RunStats?>? _postExecuteInstruction;
-        /// <summary>
-        /// Denotes whether the currently executed context is whitelisted. Filled in prior to every
-        /// instruction execution.
-        /// </summary>
-        private bool _whitelisted;
 
         /// <summary>
         /// Gets or sets the provider used to create the <see cref="ApplicationEngine"/>.
@@ -280,16 +275,9 @@ namespace Neo.SmartContract
 
             if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
                 _preExecuteInstruction = instruction =>
-                {
-                    _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
-                };
             else
             {
-                _preExecuteInstruction = instruction =>
-                {
-                    _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
-                };
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();
@@ -484,21 +472,9 @@ namespace Neo.SmartContract
         /// <param name="applyFactor">Indicates whether to apply the fee factor to the gas argument.</param>
         protected internal void AddFemtoGas(BigInteger gas, bool applyFactor)
         {
-            AddFemtoGas(gas, applyFactor, respectWhitelist: true);
-        }
-
-        private void AddFemtoGas(BigInteger gas, bool applyFactor, bool respectWhitelist)
-        {
             if (gas < 0)
             {
                 throw new InvalidOperationException("AddFemtoGas can't be negative.");
-            }
-
-            // Check whitelist.
-            if (respectWhitelist && _whitelisted)
-            {
-                // The execution is whitelisted.
-                return;
             }
 
             if (applyFactor)
@@ -570,16 +546,6 @@ namespace Neo.SmartContract
             state = contextNew.GetState<ExecutionContextState>();
             state.CallingContext = currentContext;
             state.CallType |= callType;
-            // Check whitelist
-            if (IsHardforkEnabled(Hardfork.HF_Faun) &&
-                NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
-            {
-                // The callee's fixed fee is payable even when the caller's execution is exempt.
-                // Keep the cached caller state intact for instruction pricing after this call.
-                AddFemtoGas((BigInteger)fixedFee.Value * OpcodePriceMultiplier, true, respectWhitelist: false);
-                state.WhiteListed = true;
-            }
-
             for (int i = args.Count - 1; i >= 0; i--)
                 contextNew.EvaluationStack.Push(args[i]);
 

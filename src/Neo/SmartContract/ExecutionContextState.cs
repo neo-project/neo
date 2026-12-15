@@ -54,9 +54,5 @@ namespace Neo.SmartContract
         /// </summary>
         public ExecutionContextCallType CallType { get; set; }
 
-        /// <summary>
-        /// True if the execution is whitelisted by committee
-        /// </summary>
-        public bool WhiteListed { get; set; } = false;
     }
 }

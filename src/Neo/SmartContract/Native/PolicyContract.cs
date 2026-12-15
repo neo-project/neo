@@ -19,7 +19,6 @@ using Neo.SmartContract.Manifest;
 using Neo.VM.Types;
 using System;
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 
@@ -400,29 +399,6 @@ namespace Neo.SmartContract.Native
         public bool IsBlocked(IReadOnlyStore snapshot, UInt160 account)
         {
             return snapshot.Contains(CreateStorageKey(Prefix_BlockedAccount, account));
-        }
-
-        internal bool IsWhitelistFeeContract(DataCache snapshot, UInt160 contractHash, ContractMethodDescriptor method, [NotNullWhen(true)] out long? fixedFee)
-        {
-            // Check contract existence
-
-            var currentContract = ContractManagement.GetContract(snapshot, contractHash);
-
-            if (currentContract != null)
-            {
-                // Check state existence
-
-                var item = snapshot.TryGet(CreateStorageKey(Prefix_WhitelistedFeeContracts, contractHash, method.Offset))?.GetInteroperable<WhitelistedContract>();
-
-                if (item != null)
-                {
-                    fixedFee = item.FixedFee;
-                    return true;
-                }
-            }
-
-            fixedFee = null;
-            return false;
         }
 
         /// <summary>

@@ -1411,7 +1411,7 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.HasCount(1, engine.Notifications); // Whitelist changed
             Assert.AreEqual(VMState.HALT, engine.Execute());
             Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
-            Assert.AreEqual(1045260, engine.FeeConsumed);
+            Assert.AreEqual(2028330, engine.FeeConsumed);
 
             // Clean white list
 
@@ -1522,8 +1522,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 .Manifest.Abi.Methods.Where(u => u.Name == "balanceOf").Single();
 
             NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, method.Name, method.Parameters.Length, 123_456);
-            Assert.IsTrue(NativeContract.Policy.IsWhitelistFeeContract(engine.SnapshotCache, NativeContract.NEO.Hash, method, out var fixedFee));
-            Assert.AreEqual(123_456, fixedFee);
+            Assert.HasCount(1, engine.Notifications);
         }
 
         [TestMethod]
@@ -1630,8 +1629,8 @@ namespace Neo.UnitTests.SmartContract.Native
             // Check that CALLT price is properly charged.
             Assert.AreEqual(VMState.HALT, engine.Execute());
             Assert.AreEqual(0, engine.ResultStack.Count);
-            // (2205 + 6799.366) * 30 = 270130.98 datoshi, rounded up.
-            Assert.AreEqual(270131L, engine.FeeConsumed);
+            // Both caller and callee use normal pricing despite retained whitelist storage.
+            Assert.AreEqual(270164L, engine.FeeConsumed);
         }
 
         [TestMethod]
@@ -1643,7 +1642,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow(true, false, 2)]
         [DataRow(true, true, 1)]
         [DataRow(true, true, 2)]
-        public void TestWhitelistFee_NestedCalls(bool huyao, bool callToken, int calls)
+        public void TestWhitelistStorageDoesNotChangeNestedCallFees(bool huyao, bool callToken, int calls)
         {
             var snapshot = _snapshotCache.CloneCache();
             var callee = TestUtils.GetContract(new byte[] { (byte)OpCode.RET }, TestUtils.CreateManifest("foo", ContractParameterType.Void));
@@ -1694,25 +1693,19 @@ namespace Neo.UnitTests.SmartContract.Native
                 return engine;
             }
 
-            // Only the fixed fee changes: opcode exemptions must remain identical.
+            // The retained Policy ABI can store a fixed fee, but execution ignores it.
             SetFees(0);
             using var freeCallee = Run(1_000_000_000);
             Assert.AreEqual(VMState.HALT, freeCallee.State);
             SetFees(200_000_000);
             using var paidCallee = Run(1_000_000_000);
             Assert.AreEqual(VMState.HALT, paidCallee.State);
-            Assert.AreEqual(calls * 200_000_000L, paidCallee.FeeConsumed - freeCallee.FeeConsumed);
+            Assert.AreEqual(freeCallee.FeeConsumed, paidCallee.FeeConsumed);
 
-            using var insufficient = Run(200_000_000);
-            Assert.AreEqual(VMState.FAULT, insufficient.State);
-            Assert.IsInstanceOfType<InvalidOperationException>(insufficient.FaultException.GetBaseException());
-            Assert.AreEqual("Insufficient GAS.", insufficient.FaultException.GetBaseException().Message);
-
-            // Conversion to femtoGAS must not overflow a long before charging the fee.
             SetFees(long.MaxValue);
             using var excessiveFee = Run(1_000_000_000);
-            Assert.AreEqual(VMState.FAULT, excessiveFee.State);
-            Assert.AreEqual("Insufficient GAS.", excessiveFee.FaultException.GetBaseException().Message);
+            Assert.AreEqual(VMState.HALT, excessiveFee.State);
+            Assert.AreEqual(freeCallee.FeeConsumed, excessiveFee.FeeConsumed);
         }
 
         private static ApplicationEngine CreateEngineWithCommitteeSigner(DataCache snapshotCache, byte[] script = null)
