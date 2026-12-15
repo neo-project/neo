@@ -18,7 +18,6 @@ using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
@@ -55,67 +54,86 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void TestPendingExceptionRefTrackingFromIara(bool iaraEnabled)
+        [DataRow(9u, false)]
+        [DataRow(10u, true)]
+        [DataRow(11u, true)]
+        public void TestPendingExceptionRefTrackingFromIara(uint height, bool enabled)
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            if (iaraEnabled)
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(10u));
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 0);
+            block.Header.Index = height;
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, block, TestProtocolSettings.Default);
+            Assert.AreEqual(enabled, engine.Limits.EnablePendingExceptionRefTracking);
+            Assert.AreEqual(enabled ? 128u : 1024u, engine.Limits.MaxInvocationStackSize);
+
+            using var script = new ScriptBuilder();
+            script.Emit(OpCode.TRY, new byte[] { 0, 5 });
+            script.Emit(OpCode.PUSH1);
+            script.Emit(OpCode.THROW);
+            script.Emit(OpCode.ENDFINALLY);
+            engine.LoadScript(script.ToArray());
+            var debugger = new Debugger(engine);
+            for (int i = 0; i < 3; i++)
+                Assert.AreEqual(VMState.BREAK, debugger.StepInto());
+            Assert.AreEqual(enabled ? 1 : 0, engine.ReferenceCounter.Count);
+            Assert.AreEqual(VMState.FAULT, debugger.StepInto());
+            Assert.AreEqual(0, engine.ReferenceCounter.Count);
+        }
+
+        [TestMethod]
+        [DataRow(false, false, OpCode.RET, true)]
+        [DataRow(true, false, OpCode.RET, true)]
+        [DataRow(false, true, OpCode.ENDFINALLY, false)]
+        [DataRow(true, true, OpCode.ENDFINALLY, false)]
+        [DataRow(false, true, OpCode.RET, false)]
+        [DataRow(true, true, OpCode.RET, false)]
+        public void TestChildSnapshotOnFinallyExit(bool iara, bool throws, OpCode exit, bool committed)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iara)
                 snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
-            Assert.AreEqual(iaraEnabled, engine.Limits.EnablePendingExceptionRefTracking);
-
-            // Each round appends a fresh array into the previous one, building a deep chain that
-            // stays parked in a pending exception until the final ENDFINALLY rethrows it.
-            const int turns = 3000;
-            engine.LoadScript(BuildPendingExceptionChain(turns));
-            Assert.AreEqual(VMState.FAULT, engine.Execute());
-            if (iaraEnabled)
-                Assert.IsTrue(engine.ReferenceCounter.Count <= engine.Limits.MaxStackSize + 8);
-            else
-                Assert.IsTrue(engine.ReferenceCounter.Count > engine.Limits.MaxStackSize);
-        }
-
-        private static byte[] BuildPendingExceptionChain(int turns)
-        {
-            var s = new List<byte>();
-            void Op(OpCode op) => s.Add((byte)op);
-            void I32(int v) => s.AddRange(BitConverter.GetBytes(v));
-            void Fix(int pos, int from, int to)
+            using var body = new ScriptBuilder();
+            body.EmitPush(new byte[] { 1 });
+            body.EmitPush(new byte[] { 42 });
+            body.EmitSysCall(ApplicationEngine.System_Storage_GetContext);
+            body.EmitSysCall(ApplicationEngine.System_Storage_Put);
+            if (throws)
             {
-                var b = BitConverter.GetBytes(to - from);
-                for (int i = 0; i < 4; i++) s[pos + i] = b[i];
+                body.Emit(OpCode.TRY, new byte[] { 0, 5 });
+                body.Emit(OpCode.PUSH1);
+                body.Emit(OpCode.THROW);
             }
+            body.Emit(exit);
+            var callee = TestUtils.GetContract(body.ToArray(), TestUtils.CreateManifest("write", ContractParameterType.Void));
+            snapshot.AddContract(callee.Hash, callee);
 
-            Op(OpCode.INITSLOT); s.Add(2); s.Add(0);
-            int outer = s.Count; Op(OpCode.TRY); int outerCatch = s.Count; s.Add(0); s.Add(0);
-            int inner = s.Count; Op(OpCode.TRY_L); I32(0); int innerFin = s.Count; I32(0);
-            Op(OpCode.NEWARRAY0); Op(OpCode.DUP); Op(OpCode.STLOC0);
-            Op(OpCode.PUSH1); Op(OpCode.PACK); Op(OpCode.THROW);
-            int F = s.Count;
-            Op(OpCode.PUSHINT32); I32(turns); Op(OpCode.STLOC1);
-            int loop = s.Count;
-            Op(OpCode.LDLOC0); Op(OpCode.NEWARRAY0); Op(OpCode.DUP); Op(OpCode.STLOC0); Op(OpCode.APPEND);
-            Op(OpCode.LDLOC1); int jnip = s.Count; Op(OpCode.JMPIFNOT); int jnipOff = s.Count; s.Add(0);
-            Op(OpCode.LDLOC1); Op(OpCode.DEC); Op(OpCode.STLOC1);
-            int jmp = s.Count; Op(OpCode.JMP_L); int jmpOff = s.Count; I32(0);
-            int done = s.Count;
-            Op(OpCode.ENDFINALLY);
-            int C = s.Count;
-            Op(OpCode.DROP); Op(OpCode.RET);
-
-            s[outerCatch] = unchecked((byte)(sbyte)(C - outer));
-            Fix(innerFin, inner, F);
-            s[jnipOff] = unchecked((byte)(sbyte)(done - jnip));
-            Fix(jmpOff, jmp, loop);
-            return s.ToArray();
+            // Catch a rethrow in the caller so the final state exposes the child's commit decision.
+            using var script = new ScriptBuilder();
+            script.Emit(OpCode.TRY, new byte[] { 8, 0 });
+            script.Emit(OpCode.CALLT, new byte[] { 0, 0 });
+            script.Emit(OpCode.ENDTRY, new byte[] { 5 });
+            script.Emit(OpCode.DROP);
+            script.Emit(OpCode.ENDTRY, new byte[] { 2 });
+            script.Emit(OpCode.RET);
+            var caller = TestUtils.GetContract(script.ToArray(), TestUtils.CreateManifest("main", ContractParameterType.Void));
+            caller.Id = 2;
+            caller.Nef.Tokens = [new MethodToken { Hash = callee.Hash, Method = "write", CallFlags = CallFlags.All }];
+            caller.Nef.CheckSum = NefFile.ComputeChecksum(caller.Nef);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iara, engine.Limits.EnablePendingExceptionRefTracking);
+            engine.LoadContract(caller, caller.Manifest.Abi.GetMethod("main", 0), CallFlags.All);
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(committed, snapshot.Contains(StorageKey.Create(callee.Id, 42)));
         }
+
         [TestMethod]
         public void TestInvocationStackLimitWithoutSnapshot()
         {
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
             Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
+            Assert.IsFalse(engine.Limits.EnablePendingExceptionRefTracking);
         }
 
         [TestMethod]
