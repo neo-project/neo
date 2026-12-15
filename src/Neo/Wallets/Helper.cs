@@ -201,9 +201,10 @@ namespace Neo.Wallets
                         if (engine.ResultStack.Count != 1) throw new ArgumentException($"Smart contract {contract.Hash} verification fault.");
                         _ = engine.ResultStack.Pop().GetBoolean(); // Ensure that the result is boolean
                     }
-                    maxExecutionCost -= engine.FeeConsumed;
-                    if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
-                    networkFee += engine.FeeConsumed;
+                    var feeConsumed = engine.FeeConsumed;
+                    if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    maxExecutionCost -= feeConsumed;
+                    networkFee += feeConsumed;
                 }
                 else
                 {
@@ -230,9 +231,10 @@ namespace Neo.Wallets
                     });
                     engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
                     engine.Execute();
-                    maxExecutionCost -= engine.FeeConsumed;
-                    if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
-                    networkFee += engine.FeeConsumed;
+                    var feeConsumed = engine.FeeConsumed;
+                    if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    maxExecutionCost -= feeConsumed;
+                    networkFee += feeConsumed;
                 }
             }
             networkFee += size * NativeContract.Policy.GetFeePerByte(snapshot);
