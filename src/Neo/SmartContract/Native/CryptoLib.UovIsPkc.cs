@@ -9,8 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using System;
-using System.Runtime.InteropServices;
+using Neo.Cryptography.PostQuantum;
 
 namespace Neo.SmartContract.Native
 {
@@ -21,19 +20,6 @@ namespace Neo.SmartContract.Native
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15)]
         public static bool VerifyWithUovIsPkc(byte[] digest, byte[] pubkey, byte[] signature)
-        {
-            if (digest is not { Length: PostQuantumDigestSize } || pubkey is not { Length: 66576 } ||
-                signature is not { Length: 96 })
-                return false;
-
-            int result = VerifyUovIsPkc(in digest[0], (nuint)digest.Length, in pubkey[0], (nuint)pubkey.Length,
-                in signature[0], (nuint)signature.Length);
-            return CheckVerificationResult(result, "UOV-Is-pkc");
-        }
-
-        [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        [DllImport("uov_is_pkc", EntryPoint = "uov_is_pkc_verify", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        private static extern int VerifyUovIsPkc(in byte digest, nuint digestLength, in byte pubkey,
-            nuint pubkeyLength, in byte signature, nuint signatureLength);
+            => UovIsPkc.Verify(digest, pubkey, signature);
     }
 }

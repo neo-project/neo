@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography.PostQuantum;
 using Neo.Extensions;
 using Neo.Json;
 using Neo.Network.P2P.Payloads;
@@ -18,8 +19,10 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 
 namespace Neo.UnitTests.SmartContract.Native
@@ -84,12 +87,124 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void NativeVerificationStatus()
+        public void UovPortableMatchesDefault()
         {
-            Assert.IsTrue(CryptoLib.CheckVerificationResult(0, "UOV-Is-pkc"));
-            Assert.IsFalse(CryptoLib.CheckVerificationResult(-1, "UOV-Is-pkc"));
-            foreach (int status in new[] { -4, -2, 1 })
-                Assert.ThrowsExactly<InvalidOperationException>(() => CryptoLib.CheckVerificationResult(status, "UOV-Is-pkc"));
+            var (digest, key, signature) = ReadVector("verifyWithUovIsPkc");
+            Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
+            foreach (var (input, index) in new[] { (key, 15), (key, 16), (key, key.Length - 1),
+                (signature, 79), (signature, 80), (digest, 31) })
+            {
+                input[index] ^= 1;
+                Assert.IsFalse(UovIsPkc.VerifyPortable(digest, key, signature));
+                Assert.IsFalse(UovIsPkc.Verify(digest, key, signature));
+                input[index] ^= 1;
+            }
+        }
+
+        [TestMethod]
+        public void SQIsignFieldMatchesBigInteger()
+        {
+            var p = (new BigInteger(3) << 324) - 1;
+            var values = new List<BigInteger> { 0, 1, 2, p / 2, p - 2, p - 1 };
+            for (var bit = 55; bit < 324; bit += 55)
+            {
+                var limb = BigInteger.One << bit;
+                values.AddRange([limb - 1, limb, limb + 1, p - limb]);
+            }
+            foreach (var a in values)
+            {
+                var x = SqiSignI.Fp.FromInteger(a);
+                Assert.AreEqual(a, x.Value);
+                foreach (var b in values)
+                {
+                    var y = SqiSignI.Fp.FromInteger(b);
+                    Assert.AreEqual((a + b) % p, (x + y).Value);
+                    Assert.AreEqual((a - b + p) % p, (x - y).Value);
+                    Assert.AreEqual((a * b) % p, (x * y).Value);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void SQIsignBasisChanges()
+        {
+            // Both square classes of A and different parities of the two scalar pairs.
+            for (int i = 1; i <= 4; i++)
+            {
+                var (digest, key, signature) = ReadVector($"sqisignBasis{i}");
+                Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
+                signature[182] ^= 1;
+                Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            }
+        }
+
+        [TestMethod]
+        public void SQIsignRejectsInvalidBasis()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var wrongHint = key.ToArray();
+            wrongHint[^1] ^= 1;
+            Assert.IsFalse(SqiSignI.Verify(digest, wrongHint, signature));
+            foreach (int offset in new[] { 82, 107, 132, 157 })
+            {
+                var invalid = signature.ToArray();
+                invalid.AsSpan(offset, 25).Clear();
+                invalid[offset + 24] = 0x40; // 2^198
+                Assert.IsFalse(SqiSignI.Verify(digest, key, invalid));
+            }
+            signature.AsSpan(82, 100).Clear();
+            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            signature[106] = 0x20;
+            signature[131] = 0x20;
+            signature[156] = 0x20;
+            signature[181] = 0x20;
+            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            signature[82] = 1; // first nonzero entry above the normalization midpoint
+            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void SQIsignRejectsEquivalentNegativeMatrix()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var order = BigInteger.One << 198;
+            for (var offset = 82; offset < 182; offset += 25)
+            {
+                var bytes = signature.AsSpan(offset, 25);
+                var entry = new BigInteger(bytes, isUnsigned: true);
+                bytes.Clear();
+                Assert.IsTrue(((order - entry) % order).TryWriteBytes(bytes, out _, isUnsigned: true));
+            }
+            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void SQIsignRejectsDegenerateCurvesAndKernels()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var prime = (new BigInteger(3) << 324) - 1;
+            foreach (var a in new BigInteger[] { 0, 1, 2, prime - 2, prime - 1 })
+            {
+                var alteredKey = key.ToArray();
+                alteredKey.AsSpan(0, 82).Clear();
+                Assert.IsTrue(a.TryWriteBytes(alteredKey, out _, isUnsigned: true));
+                alteredKey[^1] |= 1;
+                Assert.IsFalse(SqiSignI.Verify(digest, alteredKey, signature));
+
+                var alteredSignature = signature.ToArray();
+                alteredSignature.AsSpan(0, 82).Clear();
+                Assert.IsTrue(a.TryWriteBytes(alteredSignature, out _, isUnsigned: true));
+                Assert.IsFalse(SqiSignI.Verify(digest, key, alteredSignature));
+            }
+            // The first column gives [k]P with zero Q coefficient.
+            foreach (var k in new byte[] { 0, 1, 2, 3, 6 })
+            {
+                var altered = signature.ToArray();
+                altered.AsSpan(82, 25).Clear();
+                altered.AsSpan(132, 25).Clear();
+                altered[82] = k;
+                Assert.IsFalse(SqiSignI.Verify(digest, key, altered));
+            }
         }
 
         [TestMethod]
@@ -131,14 +246,6 @@ namespace Neo.UnitTests.SmartContract.Native
                     original.CopyTo(field);
                 }
             }
-        }
-
-        [TestMethod]
-        public void SQIsignRejectsZeroCurveWithDirectHint()
-        {
-            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
-            key.AsSpan(0, 82).Clear();
-            Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
         }
 
         [TestMethod]
