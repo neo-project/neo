@@ -312,9 +312,12 @@ namespace Neo.SmartContract
                 return ExecutionEngineLimits.Default;
 
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
-            return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
-                ? ExecutionEngineLimits.Default
-                : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
+            var iaraEnabled = settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index);
+            return ExecutionEngineLimits.Default with
+            {
+                MaxInvocationStackSize = iaraEnabled ? ExecutionEngineLimits.Default.MaxInvocationStackSize : MaxInvocationStackSizeBeforeIara,
+                EnablePendingExceptionRefTracking = iaraEnabled
+            };
         }
 
         #region JumpTable

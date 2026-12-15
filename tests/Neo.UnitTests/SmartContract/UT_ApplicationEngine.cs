@@ -18,6 +18,7 @@ using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
@@ -53,6 +54,63 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual((int)limit, engine.InvocationStack.Count);
         }
 
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestPendingExceptionRefTrackingFromIara(bool iaraEnabled)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iaraEnabled, engine.Limits.EnablePendingExceptionRefTracking);
+
+            // Each round appends a fresh array into the previous one, building a deep chain that
+            // stays parked in a pending exception until the final ENDFINALLY rethrows it.
+            const int turns = 3000;
+            engine.LoadScript(BuildPendingExceptionChain(turns));
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            if (iaraEnabled)
+                Assert.IsTrue(engine.ReferenceCounter.Count <= engine.Limits.MaxStackSize + 8);
+            else
+                Assert.IsTrue(engine.ReferenceCounter.Count > engine.Limits.MaxStackSize);
+        }
+
+        private static byte[] BuildPendingExceptionChain(int turns)
+        {
+            var s = new List<byte>();
+            void Op(OpCode op) => s.Add((byte)op);
+            void I32(int v) => s.AddRange(BitConverter.GetBytes(v));
+            void Fix(int pos, int from, int to)
+            {
+                var b = BitConverter.GetBytes(to - from);
+                for (int i = 0; i < 4; i++) s[pos + i] = b[i];
+            }
+
+            Op(OpCode.INITSLOT); s.Add(2); s.Add(0);
+            int outer = s.Count; Op(OpCode.TRY); int outerCatch = s.Count; s.Add(0); s.Add(0);
+            int inner = s.Count; Op(OpCode.TRY_L); I32(0); int innerFin = s.Count; I32(0);
+            Op(OpCode.NEWARRAY0); Op(OpCode.DUP); Op(OpCode.STLOC0);
+            Op(OpCode.PUSH1); Op(OpCode.PACK); Op(OpCode.THROW);
+            int F = s.Count;
+            Op(OpCode.PUSHINT32); I32(turns); Op(OpCode.STLOC1);
+            int loop = s.Count;
+            Op(OpCode.LDLOC0); Op(OpCode.NEWARRAY0); Op(OpCode.DUP); Op(OpCode.STLOC0); Op(OpCode.APPEND);
+            Op(OpCode.LDLOC1); int jnip = s.Count; Op(OpCode.JMPIFNOT); int jnipOff = s.Count; s.Add(0);
+            Op(OpCode.LDLOC1); Op(OpCode.DEC); Op(OpCode.STLOC1);
+            int jmp = s.Count; Op(OpCode.JMP_L); int jmpOff = s.Count; I32(0);
+            int done = s.Count;
+            Op(OpCode.ENDFINALLY);
+            int C = s.Count;
+            Op(OpCode.DROP); Op(OpCode.RET);
+
+            s[outerCatch] = unchecked((byte)(sbyte)(C - outer));
+            Fix(innerFin, inner, F);
+            s[jnipOff] = unchecked((byte)(sbyte)(done - jnip));
+            Fix(jmpOff, jmp, loop);
+            return s.ToArray();
+        }
         [TestMethod]
         public void TestInvocationStackLimitWithoutSnapshot()
         {
