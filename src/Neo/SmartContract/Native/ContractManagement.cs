@@ -38,6 +38,12 @@ namespace Neo.SmartContract.Native
         private const byte Prefix_Contract = 8;
         private const byte Prefix_ContractHash = 12;
 
+        /// <summary>
+        /// The price of removing a single storage item on destroy since the Jackalope hardfork,
+        /// in the unit of datoshi, 1 datoshi = 1e-8 GAS.
+        /// </summary>
+        private const long DestroyStorageItemPrice = 1 << 15;
+
         [ContractEvent(0, name: "Deploy", "Hash", ContractParameterType.Hash160)]
         [ContractEvent(1, name: "Update", "Hash", ContractParameterType.Hash160)]
         [ContractEvent(2, name: "Destroy", "Hash", ContractParameterType.Hash160)]
@@ -447,8 +453,13 @@ namespace Neo.SmartContract.Native
 
             engine.SnapshotCache.Delete(ckey);
             engine.SnapshotCache.Delete(CreateStorageKey(Prefix_ContractHash, contract.Id));
+            bool pricePerItem = engine.IsHardforkEnabled(Hardfork.HF_Jackalope);
             foreach (var (key, _) in engine.SnapshotCache.Find(StorageKey.CreateSearchPrefix(contract.Id, ReadOnlySpan<byte>.Empty)))
+            {
                 engine.SnapshotCache.Delete(key);
+                // Each item removed is priced like the base price of System.Storage.Put.
+                if (pricePerItem) engine.AddFee(DestroyStorageItemPrice, true);
+            }
 
             if (!blockBeforeErase)
             {
