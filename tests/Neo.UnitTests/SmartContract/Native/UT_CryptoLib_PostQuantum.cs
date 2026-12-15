@@ -28,6 +28,7 @@ using System.Reflection;
 namespace Neo.UnitTests.SmartContract.Native
 {
     [TestClass]
+    [TestCategory("PostQuantum")]
     public class UT_CryptoLib_PostQuantum
     {
         private static readonly JToken s_vectors = JToken.Parse(File.ReadAllBytes(
@@ -84,6 +85,27 @@ namespace Neo.UnitTests.SmartContract.Native
                 original[0] ^= 1;
             }
             Assert.IsTrue(verify(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void RejectUnrelatedSignaturesOfTheExpectedLengths()
+        {
+            var random = new Random(4927);
+            Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
+            Check("verifyWithMLDsa65", CryptoLib.VerifyWithMLDsa65);
+            Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
+            Check("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc);
+
+            void Check(string method, Func<byte[], byte[], byte[], bool> verify)
+            {
+                var (digest, key, signature) = ReadVector(method);
+                // Keep a valid key and the encoding prefix so length and header checks alone cannot pass the test.
+                for (var i = 0; i < 1000; i++)
+                {
+                    random.NextBytes(signature.AsSpan(1));
+                    Assert.IsFalse(verify(digest, key, signature), $"{method}, sample {i}");
+                }
+            }
         }
 
         [TestMethod]
@@ -278,6 +300,33 @@ namespace Neo.UnitTests.SmartContract.Native
                 Transactions = []
             };
 
+            bool? Invoke(uint index, string method, byte[] digest, byte[] key, byte[] signature)
+            {
+                using var script = new ScriptBuilder();
+                script.EmitDynamicCall(crypto.Hash, method, CallFlags.ReadOnly, digest, key, signature);
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(),
+                    BlockAt(index), settings);
+                engine.LoadScript(script.ToArray());
+                var state = engine.Execute();
+                if (state == VMState.FAULT)
+                {
+                    var failure = engine.FaultException.GetBaseException();
+                    Assert.IsInstanceOfType<InvalidOperationException>(failure);
+                    Assert.Contains(method, failure.Message);
+                    return null;
+                }
+                Assert.AreEqual(VMState.HALT, state);
+                return engine.ResultStack.Pop().GetBoolean();
+            }
+
+            // Exercise the committed pre-fork manifest before OnPersist replaces it.
+            foreach (var method in active.Methods.Skip(original.Length))
+            {
+                Assert.IsNull(before.GetMethod(method.Name, 3));
+                var (digest, key, signature) = ReadVector(method.Name);
+                Assert.IsNull(Invoke(height - 1, method.Name, digest, key, signature));
+            }
+
             using (var script = new ScriptBuilder())
             using (var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, BlockAt(height), settings))
             {
@@ -288,25 +337,13 @@ namespace Neo.UnitTests.SmartContract.Native
 
             foreach (var method in active.Methods.Skip(original.Length))
             {
-                Assert.IsNull(before.GetMethod(method.Name, 3));
                 Assert.IsTrue(method.Safe);
                 Assert.AreEqual(ContractParameterType.Boolean, method.ReturnType);
                 var (digest, key, signature) = ReadVector(method.Name);
-                bool Invoke(uint index)
-                {
-                    using var script = new ScriptBuilder();
-                    script.EmitDynamicCall(crypto.Hash, method.Name, CallFlags.ReadOnly, digest, key, signature);
-                    using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(),
-                        BlockAt(index), settings);
-                    engine.LoadScript(script.ToArray());
-                    Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
-                    return engine.ResultStack.Pop().GetBoolean();
-                }
-
-                Assert.IsTrue(Invoke(height));
-                Assert.IsTrue(Invoke(height + 1));
+                Assert.AreEqual(true, Invoke(height, method.Name, digest, key, signature));
+                Assert.AreEqual(true, Invoke(height + 1, method.Name, digest, key, signature));
                 digest[0] ^= 1;
-                Assert.IsFalse(Invoke(height + 1));
+                Assert.AreEqual(false, Invoke(height + 1, method.Name, digest, key, signature));
             }
         }
     }

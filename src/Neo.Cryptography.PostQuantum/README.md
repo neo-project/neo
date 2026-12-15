@@ -13,7 +13,19 @@ Each method takes `(digest, pubkey, signature)` and returns a Boolean. For examp
 
 UOV regenerates the seeded coefficients for each verification. The x86 and portable paths operate on the same packed field elements. SQIsign checks the curve and public basis order before reconstructing the commitment. It represents elements modulo 3 * 2^324 - 1 with six 55-bit limbs during the isogeny chains. The arithmetic tests compare this representation against BigInteger. Both algorithms operate only on public data. ML-DSA and Falcon use the same managed Bouncy Castle package as Neo.
 
-Run `dotnet test tests/Neo.UnitTests -c Release --filter FullyQualifiedName~UT_CryptoLib_PostQuantum` from the repository root to exercise the verifiers and the native contract before, at and after activation.
+## Verification tests
+
+Run `dotnet test tests/Neo.UnitTests -c Release --filter TestCategory=PostQuantum` from the repository root. The tests run offline in the standard Windows, Linux and macOS jobs. All fixtures contain public data only.
+
+| Test area | Checks |
+| --- | --- |
+| CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1 |
+| SQIsign-I | 100 official p324_3 messages and 65 distinct signed digests, including 16 from sqisign-rs 0.7.0. The public API rejects every variable-length reference message. |
+| SQIsign arithmetic | Arithmetic modulo 3 * 2^324 - 1 and its quadratic extension against BigInteger, including the three-product formula for extension multiplication |
+| UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default and portable evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. |
+| ML-DSA-65 and Falcon | Independent public vectors and managed signing round trips. Each Falcon coefficient ends with a one bit, so the last byte of compressed data is nonzero. |
+
+The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d017708db403bf83977fa70770fc4f7f9e9ff21/KAT/PQCsignKAT_270_SQIsign_p324_3.rsp) contains messages of 33 to 3,300 bytes. The tests use the public key, message and first 200 bytes of each signed message. They call the internal verifier for these messages and exercise the 32-byte restriction separately through CryptoLib. The 65 digest cases consist of five in the CryptoLib fixture and 60 additional cases. The test project requires neither signing tools nor network access to load the vectors.
 
 ## Origins
 

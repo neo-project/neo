@@ -24,7 +24,7 @@ namespace Neo.Cryptography.PostQuantum
 
         // Fp[i], i^2 = -1. Use fixed-width limbs for the arithmetic in the
         // isogeny chains. Inversions and square roots only operate on public data.
-        private readonly record struct Fp2(Fp Real, Fp Imaginary)
+        internal readonly record struct Fp2(Fp Real, Fp Imaginary)
         {
             public Fp2(BigInteger re, BigInteger im) : this(Fp.FromInteger(re), Fp.FromInteger(im)) { }
 
@@ -43,8 +43,15 @@ namespace Neo.Cryptography.PostQuantum
             public static Fp2 operator +(in Fp2 a, in Fp2 b) => new(a.Real + b.Real, a.Imaginary + b.Imaginary);
             public static Fp2 operator -(in Fp2 a, in Fp2 b) => new(a.Real - b.Real, a.Imaginary - b.Imaginary);
             public static Fp2 operator -(in Fp2 a) => default(Fp2) - a;
-            public static Fp2 operator *(in Fp2 a, in Fp2 b) =>
-                new(a.Real * b.Real - a.Imaginary * b.Imaginary, a.Real * b.Imaginary + a.Imaginary * b.Real);
+
+            // (a + b)(c + d) - ac - bd gives the imaginary part with one additional product.
+            public static Fp2 operator *(in Fp2 a, in Fp2 b)
+            {
+                var ac = a.Real * b.Real;
+                var bd = a.Imaginary * b.Imaginary;
+                var sum = (a.Real + a.Imaginary) * (b.Real + b.Imaginary);
+                return new(ac - bd, sum - ac - bd);
+            }
 
             public Fp2 Conjugate() => new(Real, default(Fp) - Imaginary);
             public Fp2 Square() => new((Real + Imaginary) * (Real - Imaginary), (Real + Real) * Imaginary);

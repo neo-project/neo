@@ -29,8 +29,12 @@ namespace Neo.Cryptography.PostQuantum
 
         /// <summary>Verifies a detached 200-byte signature over a 32-byte digest.</summary>
         public static bool Verify(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+            => digest.Length == 32 && VerifyMessage(digest, publicKey, signature);
+
+        // The p324_3 transcript accepts variable-length messages. Neo only exposes digest verification.
+        internal static bool VerifyMessage(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
         {
-            if (digest.Length != 32 || publicKey.Length != CurveBytes + 1 || signature.Length != 200)
+            if (publicKey.Length != CurveBytes + 1 || signature.Length != 200)
                 return false;
 
             // A direct hint supplies a nonzero index in its upper seven bits.
@@ -57,7 +61,7 @@ namespace Neo.Cryptography.PostQuantum
             hash.BlockUpdate("SQI"u8);
             hash.BlockUpdate(publicKey);
             hash.BlockUpdate(encoded);
-            hash.BlockUpdate(digest);
+            hash.BlockUpdate(message);
             Span<byte> expected = stackalloc byte[ChallengeBytes];
             hash.OutputFinal(expected);
             return CryptographicOperations.FixedTimeEquals(challenge, expected);
