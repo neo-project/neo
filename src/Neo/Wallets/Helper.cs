@@ -122,7 +122,7 @@ namespace Neo.Wallets
             {
                 index++;
                 var witnessScript = accountScript != null ? accountScript(hash) : null;
-                byte[]? invocationScript = null;
+                ReadOnlyMemory<byte>? invocationScript = null;
 
                 if (tx.Witnesses != null && witnessScript is null)
                 {
@@ -133,7 +133,7 @@ namespace Neo.Wallets
                     if (witnessScript is null || witnessScript.Length == 0)
                     {
                         // Then it's a contract-based witness, so try to get the corresponding invocation script for it
-                        invocationScript = witness?.InvocationScript.ToArray();
+                        invocationScript = witness?.InvocationScript;
                     }
                 }
 
@@ -194,7 +194,8 @@ namespace Neo.Wallets
                         snapshot.CloneCache(), settings: settings, gas: maxExecutionCost);
 
                     engine.LoadContract(contract, md, CallFlags.ReadOnly);
-                    if (invocationScript != null) engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
+                    if (invocationScript is { } loadedInvocationScript)
+                        engine.LoadScript(loadedInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
                     if (engine.Execute() == VMState.HALT)
                     {
                         // https://github.com/neo-project/neo/issues/2805
@@ -209,15 +210,16 @@ namespace Neo.Wallets
                 {
                     // Run the verification script with the invocation script of the witness. Signature and
                     // multi-signature accounts that aren't signed yet get a stub with M 64-byte signatures.
-                    invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index].InvocationScript.ToArray() : [];
-                    if (invocationScript.Length == 0)
+                    var witnessInvocationScript = tx.Witnesses?.Length > index
+                        ? tx.Witnesses[index].InvocationScript : ReadOnlyMemory<byte>.Empty;
+                    if (witnessInvocationScript.IsEmpty)
                     {
                         var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out int requiredSignatures, out int _) ? requiredSignatures : 0;
                         var stub = new ScriptBuilder();
                         for (var i = 0; i < m; i++) stub.EmitPush(new byte[64]);
-                        invocationScript = stub.ToArray();
+                        witnessInvocationScript = stub.ToArray();
                     }
-                    size += invocationScript.GetVarSize() + witnessScript.GetVarSize();
+                    size += witnessInvocationScript.GetVarSize() + witnessScript.GetVarSize();
 
                     using ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, tx,
                         snapshot.CloneCache(), settings: settings, gas: maxExecutionCost);
@@ -227,7 +229,7 @@ namespace Neo.Wallets
                         p.CallFlags = CallFlags.ReadOnly;
                         p.ScriptHash = hash;
                     });
-                    engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
+                    engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
                     engine.Execute();
                     maxExecutionCost -= engine.FeeConsumed;
                     if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
