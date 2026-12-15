@@ -18,6 +18,10 @@ cd neo
 git checkout master-n3
 ```
 
+Building Neo from source also requires Python 3.9+, Rust 1.89+ with Cargo, and a C compiler with 128-bit integer support. On Windows use Python on PATH, rustup with stable MSVC Rust, and MinGW-w64 GCC. On Linux and macOS the build uses `python3`, `cargo` and `cc`. Set `CC` to select another compatible compiler.
+
+The first build downloads the pinned UOV-Is-pkc and SQIsign source archives from GitHub, verifies SHA-256 before extraction, and builds the native libraries under `obj`. Cargo uses the UOV lockfile. Project references copy both libraries and their notices to build and publish output. Local `dotnet pack` includes the host runtime. The release workflow combines the tested Windows, Linux and macOS assets under `runtimes/<rid>/native` in the Neo package.
+
 Restore and test:
 
 ```bash
@@ -28,6 +32,7 @@ Useful filters:
 
 ```bash
 dotnet test tests/Neo.UnitTests/Neo.UnitTests.csproj --filter "FullyQualifiedName~UT_StdLib"
+dotnet test tests/Neo.UnitTests/Neo.UnitTests.csproj --filter "FullyQualifiedName~UT_CryptoLib_PostQuantum"
 ```
 
 Other test projects live under `tests/` (`Neo.Json.UnitTests`, `Neo.Extensions.Tests`, …).

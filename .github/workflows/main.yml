@@ -65,6 +65,12 @@ jobs:
       run: |
         find tests -name *.csproj | xargs -I % dotnet add % package coverlet.msbuild
         dotnet test /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
+    - name: Upload CryptoLib native libraries
+      uses: actions/upload-artifact@v7
+      with:
+        name: cryptolib-${{ matrix.os }}
+        path: src/Neo/obj/Debug/net10.0/post-quantum/runtimes
+        if-no-files-found: error
     - name: Codecov
       if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@v6
@@ -96,6 +102,12 @@ jobs:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Set Version
       run: git rev-list --count HEAD | xargs printf 'CI%05d' | xargs -I{} echo 'VERSION_SUFFIX={}' >> $GITHUB_ENV
+    - name: Collect tested CryptoLib runtimes
+      uses: actions/download-artifact@v8
+      with:
+        pattern: cryptolib-*
+        merge-multiple: true
+        path: src/Neo/obj/Debug/net10.0/post-quantum/runtimes
     - name : Pack (Everything)
       run: dotnet pack -c Debug -o out --include-source --version-suffix ${{ env.VERSION_SUFFIX }}
     - name: Publish to myGet
@@ -137,6 +149,13 @@ jobs:
       uses: actions/setup-dotnet@v5
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Collect tested CryptoLib runtimes
+      if: steps.check_tag.outputs.statusCode == '404'
+      uses: actions/download-artifact@v8
+      with:
+        pattern: cryptolib-*
+        merge-multiple: true
+        path: src/Neo/obj/Release/net10.0/post-quantum/runtimes
     - name: NuGet login (OIDC)
       if: steps.check_tag.outputs.statusCode == '404'
       id: login

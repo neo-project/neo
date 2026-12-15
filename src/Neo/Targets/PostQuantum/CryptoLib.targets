@@ -1,0 +1,43 @@
+<Project>
+  <PropertyGroup>
+    <_CryptoSources>$(MSBuildThisFileDirectory)</_CryptoSources>
+    <_CryptoPython>python3</_CryptoPython>
+    <_CryptoPython Condition="$([MSBuild]::IsOSPlatform('Windows'))">python</_CryptoPython>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackCryptoLib</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <!-- Project references request copy items even when the native build is up to date. -->
+  <Target Name="PrepareCryptoLib">
+    <PropertyGroup>
+      <_CryptoRoot>$(IntermediateOutputPath)post-quantum/runtimes/</_CryptoRoot>
+      <_CryptoDir>$(_CryptoRoot)$(NETCoreSdkRuntimeIdentifier)/native</_CryptoDir>
+      <_CryptoPrefix Condition="!$([MSBuild]::IsOSPlatform('Windows'))">lib</_CryptoPrefix>
+      <_CryptoSuffix Condition="$([MSBuild]::IsOSPlatform('Windows'))">.dll</_CryptoSuffix>
+      <_CryptoSuffix Condition="$([MSBuild]::IsOSPlatform('Linux'))">.so</_CryptoSuffix>
+      <_CryptoSuffix Condition="$([MSBuild]::IsOSPlatform('OSX'))">.dylib</_CryptoSuffix>
+    </PropertyGroup>
+    <Error Condition="'$(_CryptoSuffix)' == ''" Text="Unsupported CryptoLib runtime $(NETCoreSdkRuntimeIdentifier)." />
+    <Error Condition="'$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'"
+           Text="Build CryptoLib on $(RuntimeIdentifier) or use a Neo package with native assets for that runtime." />
+    <ItemGroup>
+      <_CryptoFile Include="$(_CryptoDir)/$(_CryptoPrefix)uov_is_pkc$(_CryptoSuffix);$(_CryptoDir)/$(_CryptoPrefix)neo_sqisign_i$(_CryptoSuffix)" />
+      <_CryptoFile Include="$(_CryptoDir)/UOV.LICENSE;$(_CryptoDir)/SQIsign.LICENSE;$(_CryptoDir)/SQIsign.NOTICE" />
+      <None Include="@(_CryptoFile)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" Visible="false" />
+      <FileWrites Include="@(_CryptoFile)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="BuildCryptoLib" BeforeTargets="AssignTargetPaths" DependsOnTargets="PrepareCryptoLib"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(_CryptoSources)build.py;$(_CryptoSources)validate.c;$(MSBuildThisFileFullPath)"
+          Outputs="@(_CryptoFile)">
+    <Exec Command="&quot;$(_CryptoPython)&quot; &quot;$(_CryptoSources)build.py&quot; &quot;$(_CryptoDir)&quot; $(NETCoreSdkRuntimeIdentifier)" />
+  </Target>
+
+  <Target Name="PackCryptoLib" DependsOnTargets="BuildCryptoLib">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(_CryptoRoot)**/*" PackagePath="runtimes/" />
+    </ItemGroup>
+  </Target>
+</Project>

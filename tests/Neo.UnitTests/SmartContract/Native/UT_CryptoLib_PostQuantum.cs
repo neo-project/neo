@@ -1,0 +1,187 @@
+// Copyright (C) 2015-2026 The Neo Project.
+//
+// UT_CryptoLib_PostQuantum.cs file belongs to the neo project and is free
+// software distributed under the MIT software license, see the
+// accompanying file LICENSE in the main directory of the
+// repository or http://www.opensource.org/licenses/mit-license.php
+// for more details.
+//
+// Redistribution and use in source and binary forms with or without
+// modifications are permitted.
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Extensions;
+using Neo.Json;
+using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
+using Neo.SmartContract;
+using Neo.SmartContract.Native;
+using Neo.VM;
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+namespace Neo.UnitTests.SmartContract.Native
+{
+    [TestClass]
+    public class UT_CryptoLib_PostQuantum
+    {
+        private static readonly JToken s_vectors = JToken.Parse(File.ReadAllBytes(
+            Path.Combine("SmartContract", "Native", "TestFile", "post-quantum.json")));
+
+        private static (byte[] Digest, byte[] Key, byte[] Signature) ReadVector(string method)
+        {
+            var vector = s_vectors[method];
+            return (vector["digest"].AsString().HexToBytes(), vector["pubkey"].AsString().HexToBytes(),
+                vector["signature"].AsString().HexToBytes());
+        }
+
+        [TestMethod]
+        public void VerifyWithFalconPadded1024() =>
+            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 18);
+
+        [TestMethod]
+        public void VerifyWithMLDsa65() =>
+            VerifyDetachedSignature("verifyWithMLDsa65", CryptoLib.VerifyWithMLDsa65, 1952, 3309, 1 << 20);
+
+        [TestMethod]
+        public void VerifyWithSQIsignI() =>
+            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200, 1 << 23);
+
+        [TestMethod]
+        public void VerifyWithUovIsPkc() =>
+            VerifyDetachedSignature("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc, 66576, 96, 1 << 15);
+
+        private static void VerifyDetachedSignature(string method, Func<byte[], byte[], byte[], bool> verify,
+            int keySize, int signatureSize, int cpuFee)
+        {
+            var attribute = verify.Method.GetCustomAttribute<ContractMethodAttribute>();
+            Assert.AreEqual(Hardfork.HF_Iara, attribute.ActiveIn);
+            Assert.AreEqual(cpuFee, attribute.CpuFee);
+
+            var (digest, key, signature) = ReadVector(method);
+            Assert.HasCount(32, digest);
+            Assert.HasCount(keySize, key);
+            Assert.HasCount(signatureSize, signature);
+            Assert.IsTrue(verify(digest, key, signature));
+
+            byte[][] args = [digest, key, signature];
+            for (int i = 0; i < args.Length; i++)
+            {
+                var original = args[i];
+                foreach (byte[] invalid in new byte[][] { null, [], original[..^1], [.. original, 0] })
+                {
+                    args[i] = invalid;
+                    Assert.IsFalse(verify(args[0], args[1], args[2]));
+                }
+                args[i] = original;
+                original[0] ^= 1;
+                Assert.IsFalse(verify(digest, key, signature));
+                original[0] ^= 1;
+            }
+            Assert.IsTrue(verify(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void FalconRequiresCanonicalPadding()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithFalconPadded1024");
+            signature[^1] = 1;
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, signature));
+            signature.AsSpan(41).Clear();
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void SQIsignRequiresDirectHintsAndCanonicalFields()
+        {
+            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            foreach (var (input, index) in new[] { (key, 82), (signature, 198), (signature, 199) })
+            {
+                var original = input[index];
+                for (byte hint = 0; hint < 2; hint++)
+                {
+                    input[index] = hint;
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                }
+                input[index] = original;
+            }
+
+            foreach (var input in new[] { key, signature })
+            {
+                foreach (int offset in new[] { 0, 41 })
+                {
+                    var field = input.AsSpan(offset, 41);
+                    var original = field.ToArray();
+                    field.Fill(0xff);
+                    field[^1] = 0x2f; // p = 3 * 2^324 - 1
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                    original.CopyTo(field);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void IaraActivatesVerification()
+        {
+            const uint height = 77;
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            var settings = TestProtocolSettings.Default;
+            var crypto = NativeContract.CryptoLib;
+            var original = crypto.GetContractState(settings, snapshot, height).Manifest.Abi.Methods
+                .Select(p => p.ToJson().ToString()).ToArray();
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height));
+            var before = crypto.GetContractState(settings, snapshot, height - 1).Manifest.Abi;
+            Assert.AreSequenceEqual(original, before.Methods.Select(p => p.ToJson().ToString()));
+            var active = crypto.GetContractState(settings, snapshot, height).Manifest.Abi;
+            Assert.AreSequenceEqual(original, active.Methods.Take(original.Length).Select(p => p.ToJson().ToString()));
+            Assert.HasCount(original.Length + 4, active.Methods);
+
+            static Block BlockAt(uint index) => new()
+            {
+                Header = new Header
+                {
+                    Index = index,
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            using (var script = new ScriptBuilder())
+            using (var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, BlockAt(height), settings))
+            {
+                script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                engine.LoadScript(script.ToArray());
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            }
+
+            foreach (var method in active.Methods.Skip(original.Length))
+            {
+                Assert.IsNull(before.GetMethod(method.Name, 3));
+                Assert.IsTrue(method.Safe);
+                Assert.AreEqual(ContractParameterType.Boolean, method.ReturnType);
+                var (digest, key, signature) = ReadVector(method.Name);
+                bool Invoke(uint index)
+                {
+                    using var script = new ScriptBuilder();
+                    script.EmitDynamicCall(crypto.Hash, method.Name, CallFlags.ReadOnly, digest, key, signature);
+                    using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(),
+                        BlockAt(index), settings);
+                    engine.LoadScript(script.ToArray());
+                    Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                    return engine.ResultStack.Pop().GetBoolean();
+                }
+
+                Assert.IsTrue(Invoke(height));
+                Assert.IsTrue(Invoke(height + 1));
+                digest[0] ^= 1;
+                Assert.IsFalse(Invoke(height + 1));
+            }
+        }
+    }
+}

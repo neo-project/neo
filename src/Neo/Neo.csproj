@@ -52,4 +52,5 @@
     </EmbeddedResource>
   </ItemGroup>
 
+  <Import Project="Targets/PostQuantum/CryptoLib.targets" />
 </Project>
