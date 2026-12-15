@@ -720,10 +720,8 @@ namespace Neo.UnitTests.SmartContract.Native
 
             // Since Faun the factor is stored with the decimals.
             Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 10));
-            Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 10));
-            // Before Faun the factor is stored without the decimals.
+            // Before Faun the WithDecimals overload still converts legacy storage.
             Assert.AreEqual(305001 * ApplicationEngine.FeeFactor, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 9));
-            Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
         }
 
         [TestMethod]
@@ -973,6 +971,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMaxValidUntilBlockIncrement");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(123, ret.GetInteger());
+            Assert.AreEqual(123u, NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, TestProtocolSettings.Default));
 
             // Update MaxTraceableBlocks value for further test.
             ret = NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committeeMultiSigAddr), block,

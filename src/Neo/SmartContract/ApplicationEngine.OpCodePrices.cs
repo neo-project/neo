@@ -335,6 +335,10 @@ namespace Neo.SmartContract
             StaticCoefficients[(byte)OpCode.AND] = 2967;
             StaticCoefficients[(byte)OpCode.OR] = 3044;
             StaticCoefficients[(byte)OpCode.XOR] = 3120;
+            // The flat EQUAL/NOTEQUAL prices are a known approximation. Comparing large byte
+            // strings or Structs can take longer, but current measurements put the fixed
+            // charge roughly near the worst case. Operand-sensitive charging was considered
+            // and does not currently justify the additional complexity.
             StaticCoefficients[(byte)OpCode.EQUAL] = 1610;
             StaticCoefficients[(byte)OpCode.NOTEQUAL] = 1610;
             StaticCoefficients[(byte)OpCode.SIGN] = 2520;
