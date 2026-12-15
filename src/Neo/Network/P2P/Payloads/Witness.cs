@@ -21,7 +21,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a witness of an <see cref="IVerifiable"/> object.
     /// </summary>
-    public class Witness : ISerializable
+    public class Witness : ISerializable, IEquatable<Witness>
     {
         // This is designed to allow a MultiSig 21/11 (committee)
         // Invocation = 11 * (64 + 2) = 726
@@ -82,6 +82,31 @@ namespace Neo.Network.P2P.Payloads
             json["invocation"] = Convert.ToBase64String(InvocationScript.Span);
             json["verification"] = Convert.ToBase64String(VerificationScript.Span);
             return json;
+        }
+
+        /// <summary>
+        /// Determines whether this witness has the same scripts as <paramref name="other"/>.
+        /// </summary>
+        /// <param name="other">The witness to compare with this witness.</param>
+        /// <returns><see langword="true"/> if both witnesses have the same invocation and verification scripts; otherwise, <see langword="false"/>.</returns>
+        public bool Equals(Witness? other)
+        {
+            if (ReferenceEquals(this, other))
+                return true;
+
+            if (other is null) return false;
+            return InvocationScript.Span.SequenceEqual(other.InvocationScript.Span)
+                && VerificationScript.Span.SequenceEqual(other.VerificationScript.Span);
+        }
+
+        public override bool Equals(object? obj)
+        {
+            return obj is Witness other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(InvocationScript.Span.XxHash3_32(), VerificationScript.Span.XxHash3_32());
         }
 
         public Witness Clone()

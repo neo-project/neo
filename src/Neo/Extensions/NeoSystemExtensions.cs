@@ -12,7 +12,6 @@
 using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System;
-using System.Collections.Generic;
 
 namespace Neo
 {
@@ -64,23 +63,7 @@ namespace Neo
         /// <returns>MaxValidUntilBlockIncrement value.</returns>
         public static uint GetMaxValidUntilBlockIncrement(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                // Get the current block height from the blockchain.
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Before the Echidna hardfork, use the protocol settings.
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return settings.MaxValidUntilBlockIncrement;
-
-                // After the Echidna hardfork, get the current block time from the Policy contract.
-                return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
-            }
-            catch (KeyNotFoundException)
-            {
-                // At the height of 0, the key not yet exists in the storage.
-                return settings.MaxValidUntilBlockIncrement;
-            }
+            return NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, settings);
         }
 
         /// <summary>
