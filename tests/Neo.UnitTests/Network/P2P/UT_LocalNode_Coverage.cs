@@ -27,13 +27,30 @@ namespace Neo.UnitTests.Network.P2P
     [TestClass]
     public class UT_LocalNode_Coverage : TestKit
     {
+        private record TrackConnecting(IPEndPoint Endpoint);
+
+        private record GetPeerState(IPEndPoint Endpoint, IActorRef Connection);
+
+        private record PeerState(bool Connecting, bool Connected);
+
         private sealed class TestLocalNode(NeoSystem system) : LocalNode(system)
         {
-            public void TrackConnecting(IPEndPoint endpoint) => ConnectingPeers = ConnectingPeers.Add(endpoint);
-
-            public bool IsConnecting(IPEndPoint endpoint) => ConnectingPeers.Contains(endpoint);
-
-            public bool IsConnected(IActorRef actor) => ConnectedPeers.ContainsKey(actor);
+            protected override void OnReceive(object message)
+            {
+                switch (message)
+                {
+                    case TrackConnecting track:
+                        ConnectingPeers = ConnectingPeers.Add(track.Endpoint);
+                        Sender.Tell(true);
+                        break;
+                    case GetPeerState query:
+                        Sender.Tell(new PeerState(ConnectingPeers.Contains(query.Endpoint), ConnectedPeers.ContainsKey(query.Connection)));
+                        break;
+                    default:
+                        base.OnReceive(message);
+                        break;
+                }
+            }
 
             protected override Props ProtocolProps(object connection, IPEndPoint remote, IPEndPoint local) =>
                 Akka.Actor.Props.Create(() => new ConnectionActor());
@@ -42,6 +59,13 @@ namespace Neo.UnitTests.Network.P2P
         private sealed class ConnectionActor : UntypedActor
         {
             protected override void OnReceive(object message) { }
+        }
+
+        private sealed class RecordingActor : UntypedActor
+        {
+            public readonly List<object> Messages = [];
+
+            protected override void OnReceive(object message) => Messages.Add(message);
         }
 
         [TestMethod]
@@ -173,32 +197,36 @@ namespace Neo.UnitTests.Network.P2P
             var system = TestBlockchain.GetSystem();
             var actor = ActorOf(Props.Create(() => new TestLocalNode(system)));
             var sender = CreateTestProbe();
-            sender.Send(actor, new LocalNode.GetInstance());
-            var local = sender.ExpectMsg<TestLocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             var connection = CreateTestProbe();
             var endpoint = new IPEndPoint(IPAddress.Parse("203.0.113.10"), 20333);
             var localEndpoint = new IPEndPoint(IPAddress.Loopback, 20334);
-            local.TrackConnecting(endpoint);
+            PeerState ReadState(IActorRef trackedConnection = null)
+            {
+                sender.Send(actor, new GetPeerState(endpoint, trackedConnection ?? connection.Ref));
+                return sender.ExpectMsg<PeerState>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            }
+
+            sender.Send(actor, new TrackConnecting(endpoint));
+            sender.ExpectMsg<bool>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             sender.Send(actor, new Tcp.CommandFailed(new Tcp.Connect(endpoint)));
-            Assert.IsTrue(local.IsConnecting(endpoint));
+            Assert.IsTrue(ReadState().Connecting);
 
             sender.Send(actor, new ChannelsConfig { MinDesiredConnections = 0 });
-            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnecting(endpoint), TimeSpan.FromSeconds(3)),
+            Assert.IsTrue(SpinWait.SpinUntil(() => !ReadState().Connecting, TimeSpan.FromSeconds(3)),
                 "The failed TCP connection should be removed after configuration.");
 
-            local.TrackConnecting(endpoint);
+            sender.Send(actor, new TrackConnecting(endpoint));
+            sender.ExpectMsg<bool>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             sender.Send(actor, new Tcp.CommandFailed(new Tcp.Bind(sender.Ref, localEndpoint)));
-            sender.Send(actor, new LocalNode.GetInstance());
-            sender.ExpectMsg<TestLocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
-            Assert.IsTrue(local.IsConnecting(endpoint), "A bind failure must not clear a pending connection.");
+            Assert.IsTrue(ReadState().Connecting, "A bind failure must not clear a pending connection.");
             sender.Send(actor, new Tcp.CommandFailed(new Tcp.Connect(endpoint)));
-            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnecting(endpoint), TimeSpan.FromSeconds(3)));
+            Assert.IsFalse(ReadState().Connecting);
 
             connection.Send(actor, new Tcp.Connected(endpoint, localEndpoint));
             var registration = connection.ExpectMsg<Tcp.Register>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
-            Assert.IsTrue(SpinWait.SpinUntil(() => local.IsConnected(registration.Handler), TimeSpan.FromSeconds(3)));
+            Assert.IsTrue(ReadState(registration.Handler).Connected);
             Sys.Stop(registration.Handler);
-            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnected(registration.Handler), TimeSpan.FromSeconds(3)),
+            Assert.IsTrue(SpinWait.SpinUntil(() => !ReadState(registration.Handler).Connected, TimeSpan.FromSeconds(3)),
                 "The terminated connection should be removed after configuration.");
         }
 
@@ -208,27 +236,28 @@ namespace Neo.UnitTests.Network.P2P
             var system = TestBlockchain.GetSystem();
             var actor = ActorOfAsTestActorRef(() => new LocalNode(system));
             var local = actor.UnderlyingActor;
-            var behind = CreateTestProbe();
-            var current = CreateTestProbe();
+            var behind = ActorOfAsTestActorRef(() => new RecordingActor());
+            var current = ActorOfAsTestActorRef(() => new RecordingActor());
             var connection = CreateTestProbe();
             var remoteActor = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system),
                 connection.Ref, null!, null!, new ChannelsConfig()));
             var remote = remoteActor.UnderlyingActor;
-            Assert.IsTrue(local.RemoteNodes.TryAdd(behind.Ref, remote));
+            Assert.IsTrue(local.RemoteNodes.TryAdd(behind, remote));
 
             var currentActor = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system),
                 connection.Ref, null!, null!, new ChannelsConfig()));
             var currentRemote = currentActor.UnderlyingActor;
             typeof(RemoteNode).GetProperty(nameof(RemoteNode.LastBlockIndex))!.SetValue(currentRemote, 1u);
-            Assert.IsTrue(local.RemoteNodes.TryAdd(current.Ref, currentRemote));
+            Assert.IsTrue(local.RemoteNodes.TryAdd(current, currentRemote));
 
             var block = TestUtils.MakeBlock(null!, UInt256.Zero, 0);
             block.Header.Index = 1;
             actor.Tell(new LocalNode.RelayDirectly(block));
 
-            var relayed = behind.ExpectMsg<RemoteNode.Relay>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
-            Assert.AreSame(block, relayed.Inventory);
-            current.ExpectNoMsg(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+            // TestActorRef handles Tell synchronously, including the relay sent to each recording actor.
+            Assert.HasCount(1, behind.UnderlyingActor.Messages);
+            Assert.AreSame(block, ((RemoteNode.Relay)behind.UnderlyingActor.Messages[0]).Inventory);
+            Assert.IsEmpty(current.UnderlyingActor.Messages);
         }
     }
 }
