@@ -424,6 +424,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The result of the verification.</returns>
         public virtual VerifyResult VerifyStateIndependent(ProtocolSettings settings)
         {
+            var cached = _preverifiedWitnesses;
             _preverifiedWitnesses = null;
             if (Size > MaxTransactionSize) return VerifyResult.OverSize;
             if (!Script.IsStrictMode)
@@ -443,6 +444,12 @@ namespace Neo.Network.P2P.Payloads
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
+                if (cached is not null && cached.Length == hashes.Length
+                    && cached[i] is { } previous && previous.Matches(settings.Network, hashes[i], witness))
+                {
+                    verified[i] = previous;
+                    continue;
+                }
                 if (IsSignatureContract(witness.VerificationScript.Span) && IsSingleSignatureInvocationScript(witness.InvocationScript, out var signature))
                 {
                     if (hashes[i] != witness.ScriptHash) return VerifyResult.Invalid;
