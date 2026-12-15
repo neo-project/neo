@@ -181,12 +181,11 @@ namespace Neo.Network.P2P.Payloads
 
         internal bool VerifyGasLimit(ProtocolSettings settings, DataCache snapshot)
         {
-            if (!PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index)) return true;
-
             long remaining = ApplicationEngine.MaxGas;
             foreach (var tx in Transactions)
             {
-                if (tx.SystemFee < 0 || tx.SystemFee > remaining) return false;
+                if (tx.SystemFee > remaining)
+                    return !PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
                 remaining -= tx.SystemFee;
             }
             return true;
