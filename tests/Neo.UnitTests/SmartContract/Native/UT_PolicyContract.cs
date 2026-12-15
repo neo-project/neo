@@ -1376,6 +1376,28 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void LegacyWhitelistAbiRemainsCallableWithoutEnablingTheFeature()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot);
+
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "balanceOf", 1, 100));
+
+            using var iterator = NativeContract.Policy.GetWhitelistFeeContracts(snapshot);
+            Assert.IsFalse(iterator.Next());
+
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committee),
+                    CreateBlock(1000), "removeWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 }));
+            Assert.Contains("Contract fee whitelist has been removed.", error.Message);
+        }
+
+        [TestMethod]
         public void Check_SetTemporaryStorageMaxTTL()
         {
             var snapshot = _snapshotCache.CloneCache();
