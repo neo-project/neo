@@ -451,10 +451,24 @@ namespace Neo.UnitTests.SmartContract
         {
             tx.NetworkFee = networkFee;
             tx.Witnesses = [signWitness()];
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings with { Network = settings.Network + 1 }, snapshot, null!, []));
+
+            var invalidInvocation = tx.Witnesses[0].InvocationScript.ToArray();
+            invalidInvocation[^1] ^= 1;
+            tx.Witnesses[0].InvocationScript = invalidInvocation;
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings, snapshot, null!, []));
+
+            tx.Witnesses = [signWitness()];
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
+            tx.Nonce++;
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings, snapshot, null!, []));
 
             tx.NetworkFee = networkFee - 1;
             tx.Witnesses = [signWitness()];
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.InsufficientFunds, tx.VerifyStateDependent(settings, snapshot, null!, []));
         }
     }
