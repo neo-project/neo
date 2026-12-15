@@ -407,7 +407,7 @@ namespace Neo.SmartContract.Native
         /// <param name="contractHash">The contract to set the whitelist</param>
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         private void RemoveWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount)
         {
             // Preserve the historical ABI entry while disabling the removed feature.
@@ -422,7 +422,7 @@ namespace Neo.SmartContract.Native
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
         /// <param name="fixedFee">Fixed execution fee</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         internal void SetWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount, long fixedFee)
         {
             // Preserve the historical ABI entry while disabling the removed feature.
@@ -683,7 +683,7 @@ namespace Neo.SmartContract.Native
             return false;
         }
 
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         internal StorageIterator GetWhitelistFeeContracts(DataCache snapshot)
         {
             // Preserve the historical ABI entry and its empty result when no

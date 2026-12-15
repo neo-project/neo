@@ -1395,6 +1395,15 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
                     new ContractParameter(ContractParameterType.Integer) { Value = 1 }));
             Assert.Contains("Contract fee whitelist has been removed.", error.Message);
+
+            snapshot.GetAndChange(IaraStorageKey(), () => new StorageItem(1000u)).Set(1000u);
+            var beforeIara = NativeContract.Policy.GetContractState(TestProtocolSettings.Default, snapshot, 999);
+            var atIara = NativeContract.Policy.GetContractState(TestProtocolSettings.Default, snapshot, 1000);
+            foreach (var name in new[] { "setWhitelistFeeContract", "removeWhitelistFeeContract", "getWhitelistFeeContracts" })
+            {
+                Assert.IsNotNull(beforeIara.Manifest.Abi.GetMethod(name, -1), name);
+                Assert.IsNull(atIara.Manifest.Abi.GetMethod(name, -1), name);
+            }
         }
 
         [TestMethod]
