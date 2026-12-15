@@ -9,6 +9,8 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Akka.Actor;
+using Akka.IO;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Network.P2P;
@@ -25,6 +27,23 @@ namespace Neo.UnitTests.Network.P2P
     [TestClass]
     public class UT_LocalNode_Coverage : TestKit
     {
+        private sealed class TestLocalNode(NeoSystem system) : LocalNode(system)
+        {
+            public void TrackConnecting(IPEndPoint endpoint) => ConnectingPeers = ConnectingPeers.Add(endpoint);
+
+            public bool IsConnecting(IPEndPoint endpoint) => ConnectingPeers.Contains(endpoint);
+
+            public bool IsConnected(IActorRef actor) => ConnectedPeers.ContainsKey(actor);
+
+            protected override Props ProtocolProps(object connection, IPEndPoint remote, IPEndPoint local) =>
+                Akka.Actor.Props.Create(() => new ConnectionActor());
+        }
+
+        private sealed class ConnectionActor : UntypedActor
+        {
+            protected override void OnReceive(object message) { }
+        }
+
         [TestMethod]
         public void Peers_Message_AddsUnconnectedPeers()
         {
@@ -146,6 +165,70 @@ namespace Neo.UnitTests.Network.P2P
             var local = sender.ExpectMsg<LocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
             Assert.IsNotNull(local);
             Assert.IsNotNull(local.Config);
+        }
+
+        [TestMethod]
+        public void TcpFailureAndTermination_AreProcessedAfterConfiguration()
+        {
+            var system = TestBlockchain.GetSystem();
+            var actor = ActorOf(Props.Create(() => new TestLocalNode(system)));
+            var sender = CreateTestProbe();
+            sender.Send(actor, new LocalNode.GetInstance());
+            var local = sender.ExpectMsg<TestLocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            var connection = CreateTestProbe();
+            var endpoint = new IPEndPoint(IPAddress.Parse("203.0.113.10"), 20333);
+            var localEndpoint = new IPEndPoint(IPAddress.Loopback, 20334);
+            local.TrackConnecting(endpoint);
+            sender.Send(actor, new Tcp.CommandFailed(new Tcp.Connect(endpoint)));
+            Assert.IsTrue(local.IsConnecting(endpoint));
+
+            sender.Send(actor, new ChannelsConfig { MinDesiredConnections = 0 });
+            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnecting(endpoint), TimeSpan.FromSeconds(3)),
+                "The failed TCP connection should be removed after configuration.");
+
+            local.TrackConnecting(endpoint);
+            sender.Send(actor, new Tcp.CommandFailed(new Tcp.Bind(sender.Ref, localEndpoint)));
+            sender.Send(actor, new LocalNode.GetInstance());
+            sender.ExpectMsg<TestLocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.IsTrue(local.IsConnecting(endpoint), "A bind failure must not clear a pending connection.");
+            sender.Send(actor, new Tcp.CommandFailed(new Tcp.Connect(endpoint)));
+            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnecting(endpoint), TimeSpan.FromSeconds(3)));
+
+            connection.Send(actor, new Tcp.Connected(endpoint, localEndpoint));
+            var registration = connection.ExpectMsg<Tcp.Register>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.IsTrue(SpinWait.SpinUntil(() => local.IsConnected(registration.Handler), TimeSpan.FromSeconds(3)));
+            Sys.Stop(registration.Handler);
+            Assert.IsTrue(SpinWait.SpinUntil(() => !local.IsConnected(registration.Handler), TimeSpan.FromSeconds(3)),
+                "The terminated connection should be removed after configuration.");
+        }
+
+        [TestMethod]
+        public void RelayBlock_OnlySendsToPeersBehindTheBlock()
+        {
+            var system = TestBlockchain.GetSystem();
+            var actor = ActorOfAsTestActorRef(() => new LocalNode(system));
+            var local = actor.UnderlyingActor;
+            var behind = CreateTestProbe();
+            var current = CreateTestProbe();
+            var connection = CreateTestProbe();
+            var remoteActor = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system),
+                connection.Ref, null!, null!, new ChannelsConfig()));
+            var remote = remoteActor.UnderlyingActor;
+            Assert.IsTrue(local.RemoteNodes.TryAdd(behind.Ref, remote));
+
+            var currentActor = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system),
+                connection.Ref, null!, null!, new ChannelsConfig()));
+            var currentRemote = currentActor.UnderlyingActor;
+            typeof(RemoteNode).GetProperty(nameof(RemoteNode.LastBlockIndex))!.SetValue(currentRemote, 1u);
+            Assert.IsTrue(local.RemoteNodes.TryAdd(current.Ref, currentRemote));
+
+            var block = TestUtils.MakeBlock(null!, UInt256.Zero, 0);
+            block.Header.Index = 1;
+            actor.Tell(new LocalNode.RelayDirectly(block));
+
+            var relayed = behind.ExpectMsg<RemoteNode.Relay>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreSame(block, relayed.Inventory);
+            current.ExpectNoMsg(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
         }
     }
 }
