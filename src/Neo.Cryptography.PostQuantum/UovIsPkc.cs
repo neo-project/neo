@@ -22,6 +22,7 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 using Aes = System.Runtime.Intrinsics.X86.Aes;
+using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 namespace Neo.Cryptography.PostQuantum
 {
@@ -41,32 +42,46 @@ namespace Neo.Cryptography.PostQuantum
         private static readonly byte[] s_products = CreateProducts();
         private static readonly ulong[] s_matrices = CreateMatrices();
 
+        private enum Path { Portable, X86, Arm64 }
+
+        private static Path GetPath() =>
+            Aes.IsSupported && Avx2.IsSupported ? Path.X86 :
+            ArmAes.IsSupported ? Path.Arm64 : Path.Portable;
+
         /// <summary>
         /// Verifies a 96-byte signature over a 32-byte digest with a 66,576-byte compressed key.
         /// The seed regenerates the first two parts of the public map on every call.
         /// </summary>
         public static bool Verify(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => VerifyCore(digest, publicKey, signature, Aes.IsSupported && Avx2.IsSupported);
+            => VerifyCore(digest, publicKey, signature, GetPath());
 
         internal static bool VerifyPortable(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => VerifyCore(digest, publicKey, signature, false);
+            => VerifyCore(digest, publicKey, signature, Path.Portable);
 
         private static bool VerifyCore(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey,
-            ReadOnlySpan<byte> signature, bool accelerated)
+            ReadOnlySpan<byte> signature, Path path)
         {
             if (digest.Length != 32 || publicKey.Length != SeedBytes + StoredTerms * VectorBytes ||
                 signature.Length != Variables / 2 + SaltBytes)
                 return false;
 
             Span<byte> terms = stackalloc byte[GeneratedTerms + StoredTerms + VectorBytes - 1];
-            Monomials(signature[..(Variables / 2)], terms, accelerated);
+            Monomials(signature[..(Variables / 2)], terms, path == Path.X86);
             ReadOnlySpan<byte> seed = publicKey[..SeedBytes];
             ReadOnlySpan<byte> p3 = publicKey[SeedBytes..];
             Span<byte> actual = stackalloc byte[VectorBytes];
-            if (accelerated)
-                EvaluateX86(seed, p3, terms).CopyTo(actual);
-            else
-                EvaluatePortable(seed, p3, terms, actual);
+            switch (path)
+            {
+                case Path.X86:
+                    EvaluateX86(seed, p3, terms).CopyTo(actual);
+                    break;
+                case Path.Arm64:
+                    EvaluateArm64(seed, p3, terms, actual);
+                    break;
+                default:
+                    EvaluatePortable(seed, p3, terms, actual);
+                    break;
+            }
 
             Span<byte> expected = stackalloc byte[VectorBytes];
             var shake = new ShakeDigest(256);
@@ -131,6 +146,40 @@ namespace Neo.Cryptography.PostQuantum
                 counter[15]++; // The first block of each pair has an even counter.
                 aes.ProcessBlock(counter, coefficient[16..]);
                 AddScaled(result, coefficient, terms[i]);
+            }
+            for (int i = 0; i < StoredTerms; i++)
+                AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
+        }
+
+        // ARM64 has the AES extension but neither AVX2 nor GFNI, so the x86 batched evaluator does not
+        // apply. Hardware AES still replaces the software blocks of the portable path.
+        private static void EvaluateArm64(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
+            ReadOnlySpan<byte> terms, Span<byte> result)
+        {
+            const int Blocks = 2 * GeneratedTerms;
+            const int Chunk = 256;
+            var counter = new byte[Chunk * 16];
+            var cipher = new byte[Chunk * 16];
+            using var aes = System.Security.Cryptography.Aes.Create();
+            aes.Mode = CipherMode.ECB;
+            aes.Padding = PaddingMode.None;
+            aes.Key = seed.ToArray();
+            using var encryptor = aes.CreateEncryptor();
+            result.Clear();
+            Span<byte> coefficient = stackalloc byte[VectorBytes];
+            for (int start = 0; start < Blocks; start += Chunk)
+            {
+                int count = Math.Min(Blocks - start, Chunk);
+                for (int j = 0; j < count; j++)
+                    BinaryPrimitives.WriteUInt16BigEndian(counter.AsSpan(j * 16 + 14, 2), (ushort)(start + j));
+                encryptor.TransformBlock(counter, 0, count * 16, cipher, 0);
+                for (int j = 0; j < count; j += 2)
+                {
+                    int i = (start + j) / 2;
+                    if (terms[i] == 0) continue;
+                    cipher.AsSpan(j * 16, VectorBytes).CopyTo(coefficient);
+                    AddScaled(result, coefficient, terms[i]);
+                }
             }
             for (int i = 0; i < StoredTerms; i++)
                 AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
