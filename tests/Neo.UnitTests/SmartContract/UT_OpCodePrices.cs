@@ -215,6 +215,27 @@ namespace Neo.UnitTests.SmartContract
             }
         }
 
+        // SYSCALL is charged by the interop service it calls; ABORT and ABORTMSG always fault the engine.
+        private static readonly OpCode[] ZeroPricedOpCodes = [OpCode.ABORT, OpCode.ABORTMSG, OpCode.SYSCALL];
+
+        private static OpCode[] UnpricedOpCodes(long[] staticCoefficients, DynamicPriceTable dynamicPrices) =>
+            Enum.GetValues<OpCode>()
+                .Where(p => dynamicPrices[p] is null && staticCoefficients[(byte)p] == 0 && !ZeroPricedOpCodes.Contains(p))
+                .ToArray();
+
+        [TestMethod]
+        public void EveryOpcodeHasStaticOrDynamicPrice()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+            var unpriced = UnpricedOpCodes(ApplicationEngine.StaticCoefficients, engine.DynamicPriceTable);
+            Assert.IsEmpty(unpriced, $"Opcodes without price: {string.Join(", ", unpriced)}");
+
+            // A missing JSON entry would otherwise silently price the opcode at 0.
+            var prices = LoadPricesV1();
+            Assert.IsTrue(((JObject)prices["static"]!).Properties.Remove(nameof(OpCode.ADD)));
+            Assert.AreSequenceEqual(new[] { OpCode.ADD }, UnpricedOpCodes(ApplicationEngine.ParseStaticCoefficients(prices), engine.DynamicPriceTable));
+        }
+
         private static JObject ParsePrices(string json) => ApplicationEngine.LoadPricesV1(new MemoryStream(Encoding.UTF8.GetBytes(json)));
 
         [TestMethod]
