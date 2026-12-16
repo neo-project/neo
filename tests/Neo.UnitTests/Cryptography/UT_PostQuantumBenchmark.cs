@@ -10,14 +10,17 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.Cryptography;
 using Neo.Cryptography.PostQuantum;
 using Neo.Extensions;
 using Neo.Json;
+using Neo.SmartContract.Native;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Arm = System.Runtime.Intrinsics.Arm;
+using X86 = System.Runtime.Intrinsics.X86;
 
 namespace Neo.UnitTests.Cryptography
 {
@@ -43,56 +46,79 @@ namespace Neo.UnitTests.Cryptography
             var (uovDigest, uovKey, uovSignature) = ReadVector("verifyWithUovIsPkc");
             var (sqiDigest, sqiKey, sqiSignature) = ReadVector("verifyWithSQIsignI");
             var (falDigest, falKey, falSignature) = ReadVector("verifyWithFalconPadded1024");
-            Assert.IsTrue(UovIsPkc.Verify(uovDigest, uovKey, uovSignature));
-            Assert.IsTrue(UovIsPkc.VerifyManaged(uovDigest, uovKey, uovSignature));
-            Assert.IsTrue(UovIsPkc.VerifyPortable(uovDigest, uovKey, uovSignature));
-            Assert.IsTrue(SqiSignI.Verify(sqiDigest, sqiKey, sqiSignature));
-            Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(falDigest, falKey, falSignature));
 
-            // CryptoLib decodes the public key and creates the ECDSA instance on every call, so the
-            // baseline has to go through the same path instead of a reused instance.
+            // Use a fixed uncompressed key and let CryptoLib handle decoding and its usual ECDSA cache.
             using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var parameters = ecdsa.ExportParameters(false);
-            var pubkey = new byte[65];
-            pubkey[0] = 0x04;
-            parameters.Q.X!.CopyTo(pubkey, 1);
-            parameters.Q.Y!.CopyTo(pubkey, 33);
+            var point = ecdsa.ExportParameters(false).Q;
+            byte[] pubkey = [0x04, .. point.X!, .. point.Y!];
             var message = new byte[32];
-            var ecdsaSignature = ecdsa.SignData(message, HashAlgorithmName.SHA256);
-            Assert.IsTrue(Crypto.VerifySignature(message, ecdsaSignature, pubkey,
-                Neo.Cryptography.ECC.ECCurve.Secp256r1));
+            var signature = ecdsa.SignData(message, HashAlgorithmName.SHA256);
 
-            // Three warm-up runs, then the median of eleven measured batches of five.
-            static double Microseconds(Action action)
+            Measurement[] cases =
+            [
+                new("ECDSA P-256", 128, () => CryptoLib.VerifyWithECDsaV2(message, pubkey, signature, NamedCurveHash.secp256r1SHA256)),
+                new("UOV-Is-pkc (default)", 128, () => CryptoLib.VerifyWithUovIsPkc(uovDigest, uovKey, uovSignature)),
+                new("UOV-Is-pkc (managed AES)", 128, () => UovIsPkc.VerifyManaged(uovDigest, uovKey, uovSignature)),
+                new("UOV-Is-pkc (reference)", 16, () => UovIsPkc.VerifyPortable(uovDigest, uovKey, uovSignature)),
+                new("Falcon-padded-1024", 128, () => CryptoLib.VerifyWithFalconPadded1024(falDigest, falKey, falSignature)),
+                new("SQIsign-I", 8, () => CryptoLib.VerifyWithSQIsignI(sqiDigest, sqiKey, sqiSignature))
+            ];
+
+            // Rotate the starting case and warm up all paths before collecting any samples.
+            for (int round = 0; round < Warmup + Samples; round++)
+                for (int i = 0; i < cases.Length; i++)
+                    cases[(round + i) % cases.Length].RunBatch(round - Warmup);
+
+            foreach (var item in cases)
+                item.SortSamples();
+
+            Console.WriteLine($"{RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}");
+            Console.WriteLine($"x86 AES={X86.Aes.IsSupported}, AVX2={X86.Avx2.IsSupported}, GFNI={X86.Gfni.V256.IsSupported}, " +
+                $"ARM AES={Arm.Aes.IsSupported}, AdvSimd.Arm64={Arm.AdvSimd.Arm64.IsSupported}");
+            Console.WriteLine($"Fixed keys, {Warmup} warm-up batches and {Samples} measured batches, per verification");
+            Console.WriteLine("| Algorithm | Batch size | Median (µs) | P10–P90 (µs) | Allocated (B) | Relative to ECDSA |");
+            Console.WriteLine("| --- | ---: | ---: | ---: | ---: | ---: |");
+            foreach (var item in cases)
+                item.Print(cases[0].Median);
+        }
+
+        private const int Warmup = 10;
+        private const int Samples = 21;
+
+        private sealed class Measurement(string name, int batchSize, Func<bool> verify)
+        {
+            private readonly double[] _times = new double[Samples];
+            private readonly long[] _allocations = new long[Samples];
+
+            public double Median => _times[Samples / 2];
+
+            public void RunBatch(int sample)
             {
-                for (var i = 0; i < 3; i++) action();
-                var samples = new double[11];
-                for (var batch = 0; batch < samples.Length; batch++)
-                {
-                    const int BatchSize = 5;
-                    var watch = Stopwatch.StartNew();
-                    for (var i = 0; i < BatchSize; i++) action();
-                    watch.Stop();
-                    samples[batch] = watch.Elapsed.TotalMilliseconds * 1000 / BatchSize;
-                }
-                Array.Sort(samples);
-                return samples[samples.Length / 2];
+                bool valid = true;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < batchSize; i++)
+                    valid &= verify();
+                double elapsed = Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                Assert.IsTrue(valid, name);
+                if (sample < 0) return;
+                _times[sample] = elapsed / batchSize;
+                _allocations[sample] = allocated / batchSize;
             }
 
-            var baseline = Microseconds(() => Crypto.VerifySignature(message, ecdsaSignature, pubkey,
-                Neo.Cryptography.ECC.ECCurve.Secp256r1));
-            var uov = Microseconds(() => UovIsPkc.Verify(uovDigest, uovKey, uovSignature));
-            var uovManaged = Microseconds(() => UovIsPkc.VerifyManaged(uovDigest, uovKey, uovSignature));
-            var uovPortable = Microseconds(() => UovIsPkc.VerifyPortable(uovDigest, uovKey, uovSignature));
-            var falcon = Microseconds(() => LatticeSignatures.VerifyFalconPadded1024(falDigest, falKey, falSignature));
-            var sqisign = Microseconds(() => SqiSignI.Verify(sqiDigest, sqiKey, sqiSignature));
-            Console.WriteLine($"| Algorithm | Verification time | Relative to verifyWithECDsa |");
-            Console.WriteLine($"| ECDSA P-256 | {baseline:F1} µs | 1.00× |");
-            Console.WriteLine($"| UOV-Is-pkc (default path) | {uov:F1} µs | {uov / baseline:F2}× |");
-            Console.WriteLine($"| UOV-Is-pkc (managed AES) | {uovManaged:F1} µs | {uovManaged / baseline:F2}× |");
-            Console.WriteLine($"| UOV-Is-pkc (reference) | {uovPortable:F1} µs | {uovPortable / baseline:F2}× |");
-            Console.WriteLine($"| Falcon-padded-1024 | {falcon:F1} µs | {falcon / baseline:F2}× |");
-            Console.WriteLine($"| SQIsign-I | {sqisign:F1} µs | {sqisign / baseline:F2}× |");
+            public void SortSamples()
+            {
+                Array.Sort(_times);
+                Array.Sort(_allocations);
+            }
+
+            public void Print(double baseline)
+            {
+                Console.WriteLine($"| {name} | {batchSize} | {Median:F2} | {_times[Samples / 10]:F2}–{_times[Samples - 1 - Samples / 10]:F2} | " +
+                    $"{_allocations[Samples / 2]} | {Median / baseline:F2}× |");
+            }
         }
     }
 }

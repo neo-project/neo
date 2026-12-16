@@ -25,7 +25,19 @@ SQIsign checks the curve and public basis order before reconstructing the commit
 | verifyWithUovIsPkc | 524,288 | 16× |
 | verifyWithSQIsignI | 4,194,304 | 128× |
 
-Fees are powers of two above the verification time relative to `verifyWithECDsa`, measured with three warm-up runs and the median of eleven measured batches of five. `UT_PostQuantumBenchmark` prints the ratios; on x64 the managed AES UOV path is about 8×, SQIsign-I about 88× and Falcon about 1×, so each fee leaves margin for the slowest supported architecture. The software reference evaluator measures about 34× and never runs in production. SQIsign-I at 128× costs about 1.26 GAS, within the 1.5 GAS transaction witness budget. Fees are fixed at HF_Iara, so any later change is a hardfork.
+The CPU fees are fixed at HF_Iara. At the default execution fee factor, a single SQIsign-I call costs about 1.26 GAS before invocation overhead. The transaction witness verification budget is 1.5 GAS.
+
+### Measuring verification costs
+
+Run the benchmark in Release mode and retain the runtime, architecture and hardware features printed with the results.
+
+```sh
+dotnet test tests/Neo.UnitTests/Neo.UnitTests.csproj -c Release --filter FullyQualifiedName~UT_PostQuantumBenchmark --logger "console;verbosity=detailed"
+```
+
+The benchmark calls CryptoLib directly with fixed, valid inputs. The ECDSA baseline uses a 65-byte uncompressed P-256 key and the normal key cache. UOV results distinguish the default implementation from the managed AES fallback and the software reference. The latter two rows call the corresponding evaluators explicitly.
+
+The benchmark rotates the order of the cases, warms up each case for 10 batches and measures 21 more. Batch sizes are shown in the table. Times are the median and 10th–90th percentiles of the batch averages per verification. Allocations are the median managed bytes allocated per verification on the calling thread. VM invocation and key retrieval are excluded. Compare absolute times across machines because each ECDSA ratio uses that machine's own baseline.
 
 ## Verification tests
 
