@@ -245,7 +245,7 @@ namespace Neo.SmartContract.Native
                 if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-                cachedCommittee = engine.SnapshotCache.GetAndChange(committeeKey)!.GetInteroperable<CachedCommittee>();
+                engine.SnapshotCache.GetAndChange(committeeKey);
                 cachedCommittee.Clear();
                 cachedCommittee.AddRange(computedCommittee);
 
