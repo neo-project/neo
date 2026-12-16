@@ -432,6 +432,10 @@ namespace Neo.Cryptography.PostQuantum
             for (int i = 0; i < low.Length; i++)
                 low[i] = FirstTwoRounds(keys, (ulong)i << 56);
 
+            // GFNI scales a coefficient in one instruction. Otherwise group by weight
+            // so the AVX2 nibble lookups run only once per nonzero field element.
+            Span<Vector256<byte>> sums = Gfni.V256.IsSupported ? default : stackalloc Vector256<byte>[16];
+            sums.Clear();
             var result = Vector256<byte>.Zero;
             for (int start = 0; start < GeneratedTerms; start += 128)
             {
@@ -463,14 +467,37 @@ namespace Neo.Cryptography.PostQuantum
                     }
                     var factors = terms.Slice(start + i, 4);
                     var last = keys[10];
-                    result ^= Scale(LastRound(b0, b1, last), factors[0]);
-                    result ^= Scale(LastRound(b2, b3, last), factors[1]);
-                    result ^= Scale(LastRound(b4, b5, last), factors[2]);
-                    result ^= Scale(LastRound(b6, b7, last), factors[3]);
+                    var c0 = LastRound(b0, b1, last);
+                    var c1 = LastRound(b2, b3, last);
+                    var c2 = LastRound(b4, b5, last);
+                    var c3 = LastRound(b6, b7, last);
+                    if (Gfni.V256.IsSupported)
+                    {
+                        result ^= Scale(c0, factors[0]);
+                        result ^= Scale(c1, factors[1]);
+                        result ^= Scale(c2, factors[2]);
+                        result ^= Scale(c3, factors[3]);
+                    }
+                    else
+                    {
+                        sums[factors[0]] ^= c0;
+                        sums[factors[1]] ^= c1;
+                        sums[factors[2]] ^= c2;
+                        sums[factors[3]] ^= c3;
+                    }
                 }
             }
-            for (int i = 0; i < StoredTerms; i++)
-                result ^= Scale(Vector256.Create(p3[(i * VectorBytes)..]), terms[GeneratedTerms + i]);
+            if (Gfni.V256.IsSupported)
+            {
+                for (int i = 0; i < StoredTerms; i++)
+                    result ^= Scale(Vector256.Create(p3[(i * VectorBytes)..]), terms[GeneratedTerms + i]);
+            }
+            else
+            {
+                Accumulate(p3, terms[GeneratedTerms..], sums);
+                for (byte factor = 1; factor < sums.Length; factor++)
+                    result ^= Scale(sums[factor], factor);
+            }
             return result;
         }
     }

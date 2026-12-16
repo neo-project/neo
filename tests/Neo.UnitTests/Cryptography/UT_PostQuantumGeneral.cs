@@ -116,6 +116,26 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
+        public void UovEqualWeightChangesCancel()
+        {
+            var digest = Bytes(PostQuantumGeneralVectors.UovDigest);
+            var key = Bytes(PostQuantumGeneralVectors.UovPublicKey);
+            var signature = Bytes(PostQuantumGeneralVectors.UovSignature);
+
+            // In this vector oil[0] = 10 and oil[1] = oil[5] = 8. The first row of P3
+            // starts after the 16-byte seed, so entries 1 and 5 have the same nonzero weight.
+            for (var i = 0; i < 32; i++)
+                key[16 + 1 * 32 + i] ^= 0xa5;
+            Assert.IsFalse(UovIsPkc.Verify(digest, key, signature));
+
+            for (var i = 0; i < 32; i++)
+                key[16 + 5 * 32 + i] ^= 0xa5;
+            Assert.IsTrue(UovIsPkc.Verify(digest, key, signature));
+            Assert.IsTrue(UovIsPkc.VerifyManaged(digest, key, signature));
+            Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
+        }
+
+        [TestMethod]
         public void UovOfficialPqovKatVector()
         {
             // Official pqov NIST round-3 KAT count 0 key pair; the signature is over the 32-byte

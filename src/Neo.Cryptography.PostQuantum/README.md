@@ -12,9 +12,9 @@ Each method takes `(digest, pubkey, signature)` and returns a Boolean. For examp
 
 SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike. The check is `publicKey[82] < 2 || signature[198] < 2 || signature[199] < 2`, evaluated before any arithmetic.
 
-UOV regenerates the seeded coefficients for each verification. The x86 path batches AES blocks and scales field elements with AVX2. Little-endian ARM64 with AES and NEON processes eight AES blocks in parallel. Other configurations use `System.Security.Cryptography.Aes`. This includes x64 processes running under Windows ARM64 emulation, where the interleaved x86 AES rounds failed the verification vectors despite advertised AES and AVX2 support.
+UOV regenerates the seeded coefficients for each verification. It processes eight AES blocks in parallel on x86 with AES-NI and AVX2 and on little-endian ARM64 with AES and NEON. Other configurations use `System.Security.Cryptography.Aes`. This includes x64 processes running under Windows ARM64 emulation, where the interleaved x86 AES rounds failed the verification vectors despite advertised AES and AVX2 support.
 
-The ARM64 and managed paths XOR coefficients with the same GF(16) weight before scaling, leaving just 15 nonzero weights. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare both paths with a software reference evaluator.
+With GFNI, the x86 path scales each coefficient directly. Without GFNI it XORs the 10,800 generated and 2,080 stored coefficients by GF(16) weight, then uses AVX2 to scale the 15 nonzero groups. ARM64 and managed AES use the same grouping. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare the results with a software reference evaluator.
 
 SQIsign checks the curve and public basis order before reconstructing the commitment. It represents field elements modulo `p = 3 * 2^324 - 1` with six 55-bit limbs in Montgomery form. Inversion, square testing and square root extraction share a fixed addition chain for `x^((p-3)/4)`. The verifier converts curve coefficients to their canonical values before comparing them. UOV and SQIsign operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
 
@@ -40,6 +40,8 @@ dotnet test tests/Neo.UnitTests/Neo.UnitTests.csproj -c Release --filter FullyQu
 The benchmark calls CryptoLib directly with fixed, valid inputs. The ECDSA baseline uses a 65-byte uncompressed P-256 key and the normal key cache. UOV results distinguish the default implementation from the managed AES fallback and the software reference. The latter two rows call the corresponding evaluators explicitly.
 
 The benchmark rotates the order of the cases, warms up each case for 10 batches and measures 21 more. Batch sizes are shown in the table. Times are the median and 10th–90th percentiles of the batch averages per verification. Allocations are the median managed bytes allocated per verification on the calling thread. VM invocation and key retrieval are excluded. Compare absolute times across machines because each ECDSA ratio uses that machine's own baseline.
+
+On native x64 with AES-NI and AVX2, set `DOTNET_EnableGFNI=0` for a separate test run to exercise the grouped UOV path even on processors with GFNI. Check that the benchmark reports `x86 AES=True`, `AVX2=True` and `GFNI=False`.
 
 ## Verification tests
 
