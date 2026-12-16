@@ -26,11 +26,16 @@ namespace Neo.Cryptography.PostQuantum
         // isogeny chains. Inversions and square roots only operate on public data.
         internal readonly record struct Fp2(Fp Real, Fp Imaginary)
         {
+            // Pass these fields directly to 'in' parameters without copying each Fp.
+            public readonly Fp Real = Real;
+            public readonly Fp Imaginary = Imaginary;
+
             public Fp2(BigInteger re, BigInteger im) : this(Fp.FromInteger(re), Fp.FromInteger(im)) { }
 
             public BigInteger Re => Real.Value;
             public BigInteger Im => Imaginary.Value;
             public static Fp2 One { get; } = new(1, 0);
+            private static Fp2 Two { get; } = new(2, 0);
             public static Fp2 I { get; } = new(0, 1);
             public bool IsZero => this == default;
 
@@ -38,6 +43,8 @@ namespace Neo.Cryptography.PostQuantum
             {
                 0 => default,
                 1 => One,
+                2 => Two,
+                -2 => -Two,
                 _ => new(n, 0)
             };
             public static Fp2 operator +(in Fp2 a, in Fp2 b) => new(a.Real + b.Real, a.Imaginary + b.Imaginary);
@@ -49,12 +56,16 @@ namespace Neo.Cryptography.PostQuantum
             {
                 var ac = a.Real * b.Real;
                 var bd = a.Imaginary * b.Imaginary;
-                var sum = (a.Real + a.Imaginary) * (b.Real + b.Imaginary);
+                var sum = Fp.UnreducedSum(a.Real, a.Imaginary) * Fp.UnreducedSum(b.Real, b.Imaginary);
                 return new(ac - bd, sum - ac - bd);
             }
 
             public Fp2 Conjugate() => new(Real, default(Fp) - Imaginary);
-            public Fp2 Square() => new((Real + Imaginary) * (Real - Imaginary), (Real + Real) * Imaginary);
+
+            public Fp2 Square() => new(
+                Fp.UnreducedSum(Real, Imaginary) * Fp.UnreducedDifference(Real, Imaginary),
+                Fp.UnreducedSum(Real, Real) * Imaginary);
+
             private BigInteger Norm() => (Real * Real + Imaginary * Imaginary).Value;
 
             public Fp2 Inverse()

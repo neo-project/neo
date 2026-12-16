@@ -20,6 +20,11 @@ namespace Neo.Cryptography.PostQuantum
     {
         private readonly record struct Theta(Fp2 X, Fp2 Y, Fp2 Z, Fp2 T)
         {
+            public readonly Fp2 X = X;
+            public readonly Fp2 Y = Y;
+            public readonly Fp2 Z = Z;
+            public readonly Fp2 T = T;
+
             public Theta Hadamard()
             {
                 Fp2 a = X + Y, b = X - Y, c = Z + T, d = Z - T;

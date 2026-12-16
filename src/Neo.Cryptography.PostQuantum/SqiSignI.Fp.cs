@@ -47,49 +47,73 @@ namespace Neo.Cryptography.PostQuantum
             }
 
             // All inputs are below 2p. At most one subtraction of p is required.
-            private static Fp Reduce(ulong a, ulong b, ulong c, ulong d, ulong e, ulong f)
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private Fp Normalize()
             {
+                ulong a = L0, b = L1, c = L2, d = L3, e = L4, f = L5;
                 b += a >> Bits;
                 c += b >> Bits;
                 d += c >> Bits;
                 e += d >> Bits;
                 f += e >> Bits;
-                if (f >= K || (f == K - 1 && (a & b & c & d & e & Mask) == Mask))
+
+                // Subtracting p adds one to the low limb. Only propagate a second
+                // carry if this addition overflows. Handle p itself separately.
+                if (f == K - 1 && (a & b & c & d & e & Mask) == Mask) return default;
+                ulong subtract = f >= K ? 1UL : 0UL;
+                a = (a & Mask) + subtract;
+                f -= subtract * K;
+                if (a > Mask)
                 {
-                    a = (a & Mask) + 1;
                     b = (b & Mask) + (a >> Bits);
                     c = (c & Mask) + (b >> Bits);
                     d = (d & Mask) + (c >> Bits);
                     e = (e & Mask) + (d >> Bits);
-                    f = f + (e >> Bits) - K;
+                    f += e >> Bits;
                 }
                 return new(a & Mask, b & Mask, c & Mask, d & Mask, e & Mask, f);
             }
 
-            public static Fp operator +(in Fp a, in Fp b) => Reduce(a.L0 + b.L0, a.L1 + b.L1,
+            public static Fp operator +(in Fp a, in Fp b) => UnreducedSum(a, b).Normalize();
+            public static Fp operator -(in Fp a, in Fp b) => UnreducedDifference(a, b).Normalize();
+
+            // Normalize before use unless feeding a product. Each limb fits in
+            // 56 bits and the represented integer is below 2p, without propagating carries.
+            internal static Fp UnreducedSum(in Fp a, in Fp b) => new(a.L0 + b.L0, a.L1 + b.L1,
                 a.L2 + b.L2, a.L3 + b.L3, a.L4 + b.L4, a.L5 + b.L5);
 
-            public static Fp operator -(in Fp a, in Fp b) => Reduce(a.L0 + Mask - b.L0, a.L1 + Mask - b.L1,
+            internal static Fp UnreducedDifference(in Fp a, in Fp b) => new(a.L0 + Mask - b.L0, a.L1 + Mask - b.L1,
                 a.L2 + Mask - b.L2, a.L3 + Mask - b.L3, a.L4 + Mask - b.L4, a.L5 + (K - 1) - b.L5);
 
+            // Compute (this + a*b + m*p) / B. Shifting b by eight splits each product
+            // at bit 56. Its high half therefore contributes twice its value in the
+            // next radix-2^55 limb. Only the discarded low limb needs a carry now.
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static UInt128 Product(ulong x, ulong y) => (UInt128)x * y;
-
-            // One integrated Montgomery step: (t + a*b + m*p) / B.
-            // A product is below 2^110 and the carry fits in 56 bits.
             private Fp Step(in Fp a, ulong b)
             {
-                var s0 = Product(a.L0, b) + L0;
-                var m = (ulong)s0 & Mask;
-                var s1 = Product(a.L1, b) + L1 + (s0 >> Bits);
-                var s2 = Product(a.L2, b) + L2 + (s1 >> Bits);
-                var s3 = Product(a.L3, b) + L3 + (s2 >> Bits);
-                var s4 = Product(a.L4, b) + L4 + (s3 >> Bits);
-                var s5 = Product(a.L5, b) + L5 + (s4 >> Bits) + Product(m, K);
-                return new((ulong)s1 & Mask, (ulong)s2 & Mask, (ulong)s3 & Mask,
-                    (ulong)s4 & Mask, (ulong)s5 & Mask, (ulong)(s5 >> Bits));
+                b <<= 8;
+                ulong h0 = Math.BigMul(a.L0, b, out ulong l0);
+                ulong h1 = Math.BigMul(a.L1, b, out ulong l1);
+                ulong h2 = Math.BigMul(a.L2, b, out ulong l2);
+                ulong h3 = Math.BigMul(a.L3, b, out ulong l3);
+                ulong h4 = Math.BigMul(a.L4, b, out ulong l4);
+                ulong h5 = Math.BigMul(a.L5, b, out ulong l5);
+                ulong t = L0 + (l0 >> 8);
+
+                // m = t mod B cancels the low limb. Split m*K = 3*m*2^49 at bit 55.
+                ulong triple = 3 * (t & Mask);
+                return new(
+                    L1 + (l1 >> 8) + (h0 << 1) + (t >> Bits),
+                    L2 + (l2 >> 8) + (h1 << 1),
+                    L3 + (l3 >> 8) + (h2 << 1),
+                    L4 + (l4 >> 8) + (h3 << 1),
+                    L5 + (l5 >> 8) + (h4 << 1) + ((triple & 63) << 49),
+                    (h5 << 1) + (triple >> 6));
             }
 
+            // Each step adds less than 8B per limb (2B low, 4B high, at most B
+            // for m*K plus the low carry). Six steps fit in ulong.
+            // R > 4p implies (a*b + m*p)/R < 2p even for unreduced inputs.
             public static Fp operator *(in Fp a, in Fp b)
             {
                 var t = default(Fp).Step(a, b.L0);
@@ -98,7 +122,7 @@ namespace Neo.Cryptography.PostQuantum
                 t = t.Step(a, b.L3);
                 t = t.Step(a, b.L4);
                 t = t.Step(a, b.L5);
-                return Reduce(t.L0, t.L1, t.L2, t.L3, t.L4, t.L5);
+                return t.Normalize();
             }
         }
     }

@@ -22,7 +22,7 @@ namespace Neo.Cryptography.PostQuantum
         private const int BasisOrderBits = ResponseBits + 2;
 
         private static bool TryComputeBases(Fp2 publicA, byte publicHint, Fp2 auxA, byte auxHint,
-            byte challengeHint, BigInteger challenge, BigInteger m00, BigInteger m01, BigInteger m10,
+            byte challengeHint, UInt128 challenge, BigInteger m00, BigInteger m01, BigInteger m10,
             BigInteger m11, out Fp2 challengeA, out Basis challengeBasis, out Basis auxBasis)
         {
             challengeA = default;
@@ -138,12 +138,12 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         // Three-point ladder for P + [k]Q. Challenge bits are public and processed low to high.
-        private static Point Ladder(Basis b, BigInteger k, Fp2 a24)
+        private static Point Ladder(Basis b, UInt128 k, Fp2 a24)
         {
             var (p, q, d) = b;
             for (; k > 0; k >>= 1)
             {
-                if (k.IsEven)
+                if ((k & 1) == 0)
                     d = Add(q, d, p);
                 else
                     p = Add(q, p, d);
@@ -194,7 +194,8 @@ namespace Neo.Cryptography.PostQuantum
                 curve = new Point(z4 - k.X.Square().Square(), z4);
                 var u = k.X - k.Z;
                 var v = k.X + k.Z;
-                var w = 4 * z2;
+                var twiceZ = z2 + z2;
+                var w = twiceZ + twiceZ;
                 for (int i = 0; i <= top; i++)
                 {
                     var x = pending[i].X + pending[i].Z;

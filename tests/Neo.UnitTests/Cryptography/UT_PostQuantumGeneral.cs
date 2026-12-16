@@ -16,6 +16,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Fp = Neo.Cryptography.PostQuantum.SqiSignI.Fp;
 using Fp2 = Neo.Cryptography.PostQuantum.SqiSignI.Fp2;
 
 namespace Neo.UnitTests.Cryptography
@@ -165,6 +166,26 @@ namespace Neo.UnitTests.Cryptography
         {
             Assert.AreEqual(Mod(real), actual.Re);
             Assert.AreEqual(Mod(imaginary), actual.Im);
+        }
+
+        [TestMethod]
+        public void SqiSignMontgomeryCarryBoundaries()
+        {
+            // Construct raw Montgomery residues so the carry reaches every 55-bit limb.
+            const ulong mask = (1UL << 55) - 1;
+            var last = new Fp(mask - 1, mask, mask, mask, mask, (3UL << 49) - 1); // p - 1
+            var low = new Fp(1, 0, 0, 0, 0, 0);
+            var high = new Fp(0, 0, 0, 0, 0, 1);
+            Assert.AreEqual(default(Fp), last + low);
+            Assert.AreEqual(high, last + (high + low));
+            Assert.AreEqual(last, default(Fp) - low);
+            Assert.AreEqual(default(Fp), last - last);
+
+            // Both multiplication operands can have 56-bit limbs before normalization.
+            var sum = Fp.UnreducedSum(last, last);
+            var difference = Fp.UnreducedDifference(last, default);
+            Assert.AreEqual((last + last) * last, sum * difference);
+            Assert.AreEqual((last + last) * (last + last), sum * sum);
         }
 
         [TestMethod]

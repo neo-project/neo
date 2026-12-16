@@ -13,6 +13,7 @@
 
 using Org.BouncyCastle.Crypto.Digests;
 using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Security.Cryptography;
 
@@ -50,8 +51,8 @@ namespace Neo.Cryptography.PostQuantum
             var challenge = signature.Slice(CurveBytes + matrix.Length, ChallengeBytes);
             if (!IsNormalized(matrix) ||
                 !TryComputeBases(publicA, publicKey[^1], auxA, signature[^2], signature[^1],
-                    ReadInteger(challenge), ReadScalar(matrix, 0), ReadScalar(matrix, 1),
-                    ReadScalar(matrix, 2), ReadScalar(matrix, 3),
+                    BinaryPrimitives.ReadUInt128LittleEndian(challenge),
+                    ReadScalar(matrix, 0), ReadScalar(matrix, 1), ReadScalar(matrix, 2), ReadScalar(matrix, 3),
                     out var challengeA, out var challengeBasis, out var auxBasis) ||
                 !TryCommitment(challengeA, challengeBasis, auxA, auxBasis, out var commitmentA))
                 return false;
