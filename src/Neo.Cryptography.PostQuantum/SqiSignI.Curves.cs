@@ -55,9 +55,8 @@ namespace Neo.Cryptography.PostQuantum
 
         private static Fp2 A24(Fp2 a)
         {
-            // Since p = -1 mod 4, add at most three multiples of p before shifting.
-            static BigInteger Quarter(BigInteger x) => (x + (x & 3) * s_prime) >> 2;
-            return new Fp2(Quarter(a.Re + 2), Quarter(a.Im));
+            var sum = a + 2;
+            return new Fp2(sum.Real * s_quarter, sum.Imaginary * s_quarter);
         }
 
         private static bool IsTwoTorsion(Point p, Fp2 a) =>
@@ -213,7 +212,7 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         // Choose the largest of the six normalized Montgomery coefficients, comparing
-        // the imaginary limb first as in the little-endian field encoding.
+        // the imaginary component first as in the little-endian field encoding.
         private static bool TryMontgomery(Point theta, out Fp2 a)
         {
             static Point Coefficient(Fp2 x, Fp2 z)
@@ -222,7 +221,12 @@ namespace Neo.Cryptography.PostQuantum
                 var v = z.Square().Square();
                 return new Point(2 * (u + v), u - v);
             }
-            static Fp2 Max(Fp2 x, Fp2 y) => x.Im > y.Im || (x.Im == y.Im && x.Re > y.Re) ? x : y;
+
+            static Fp2 Max(Fp2 x, Fp2 y)
+            {
+                var cmp = x.Imaginary.CompareValue(y.Imaginary);
+                return cmp > 0 || (cmp == 0 && x.Real.CompareValue(y.Real) > 0) ? x : y;
+            }
 
             var (x, z) = theta;
             var p = Coefficient(x, z);

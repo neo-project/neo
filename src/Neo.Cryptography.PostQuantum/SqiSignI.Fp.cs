@@ -34,16 +34,31 @@ namespace Neo.Cryptography.PostQuantum
                     (ulong)((n >> (4 * Bits)) & Mask), (ulong)(n >> (5 * Bits)));
             }
 
+            // Montgomery multiplication by the ordinary integer 1 removes the factor R.
+            private Fp FromMontgomery() => this * new Fp(1, 0, 0, 0, 0, 0);
+
             public BigInteger Value
             {
                 get
                 {
-                    var n = this * new Fp(1, 0, 0, 0, 0, 0);
+                    var n = FromMontgomery();
                     var high = ((BigInteger)n.L5 << Bits) + n.L4;
                     var mid = ((BigInteger)n.L3 << Bits) + n.L2;
                     var low = ((BigInteger)n.L1 << Bits) + n.L0;
                     return (high << (4 * Bits)) + (mid << (2 * Bits)) + low;
                 }
+            }
+
+            internal int CompareValue(in Fp other)
+            {
+                var a = FromMontgomery();
+                var b = other.FromMontgomery();
+                if (a.L5 != b.L5) return a.L5.CompareTo(b.L5);
+                if (a.L4 != b.L4) return a.L4.CompareTo(b.L4);
+                if (a.L3 != b.L3) return a.L3.CompareTo(b.L3);
+                if (a.L2 != b.L2) return a.L2.CompareTo(b.L2);
+                if (a.L1 != b.L1) return a.L1.CompareTo(b.L1);
+                return a.L0.CompareTo(b.L0);
             }
 
             // All inputs are below 2p. At most one subtraction of p is required.
@@ -74,14 +89,19 @@ namespace Neo.Cryptography.PostQuantum
                 return new(a & Mask, b & Mask, c & Mask, d & Mask, e & Mask, f);
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static Fp operator +(in Fp a, in Fp b) => UnreducedSum(a, b).Normalize();
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static Fp operator -(in Fp a, in Fp b) => UnreducedDifference(a, b).Normalize();
 
             // Normalize before use unless feeding a product. Each limb fits in
             // 56 bits and the represented integer is below 2p, without propagating carries.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Fp UnreducedSum(in Fp a, in Fp b) => new(a.L0 + b.L0, a.L1 + b.L1,
                 a.L2 + b.L2, a.L3 + b.L3, a.L4 + b.L4, a.L5 + b.L5);
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static Fp UnreducedDifference(in Fp a, in Fp b) => new(a.L0 + Mask - b.L0, a.L1 + Mask - b.L1,
                 a.L2 + Mask - b.L2, a.L3 + Mask - b.L3, a.L4 + Mask - b.L4, a.L5 + (K - 1) - b.L5);
 

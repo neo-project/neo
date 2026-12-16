@@ -215,7 +215,7 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
-        public void SquareRootsMatchEulerCriterionOnNorm()
+        public void SquareRootsMatchEulerCriterionAndReferenceSign()
         {
             foreach (var (a, b) in Elements())
             {
@@ -224,8 +224,20 @@ namespace Neo.UnitTests.Cryptography
                 var isSquare = norm.IsZero || BigInteger.ModPow(norm, (s_prime - 1) / 2, s_prime).IsOne;
                 Assert.AreEqual(isSquare, x.IsSquare());
                 Assert.AreEqual(isSquare, x.TrySqrt(out var root));
-                if (isSquare)
-                    AssertValue(root.Re * root.Re - root.Im * root.Im, 2 * root.Re * root.Im, x);
+                if (!isSquare) continue;
+                AssertValue(root.Re * root.Re - root.Im * root.Im, 2 * root.Re * root.Im, x);
+
+                // Basis reconstruction needs the exact root selected by fp2_sqrt.
+                var delta = b.IsZero ? a : BigInteger.ModPow(norm, (s_prime + 1) / 4, s_prime);
+                var sum = Mod(delta + a);
+                var twice = Mod(2 * sum);
+                var factor = BigInteger.ModPow(twice, (s_prime - 3) / 4, s_prime);
+                var re = Mod(sum * factor);
+                var im = Mod(b * factor);
+                if (Mod(4 * re * re) == twice)
+                    AssertValue(re, im, root);
+                else
+                    AssertValue(im, -re, root);
             }
         }
     }

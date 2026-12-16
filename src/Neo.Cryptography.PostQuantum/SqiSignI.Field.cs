@@ -12,12 +12,15 @@
 // Adapted from the SQIsign reference implementation (Apache-2.0), see NOTICE.
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Neo.Cryptography.PostQuantum
 {
     public static partial class SqiSignI
     {
         private static readonly BigInteger s_prime = (new BigInteger(3) << 324) - 1;
+        // Since p = -1 mod 4, (p + 1) / 4 is the inverse of 4 modulo p.
+        private static readonly Fp s_quarter = Fp.FromInteger((s_prime + 1) >> 2);
 
         private readonly record struct Point(Fp2 X, Fp2 Z);
         private readonly record struct Basis(Point P, Point Q, Point PmQ);
@@ -47,8 +50,14 @@ namespace Neo.Cryptography.PostQuantum
                 -2 => -Two,
                 _ => new(n, 0)
             };
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static Fp2 operator +(in Fp2 a, in Fp2 b) => new(a.Real + b.Real, a.Imaginary + b.Imaginary);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static Fp2 operator -(in Fp2 a, in Fp2 b) => new(a.Real - b.Real, a.Imaginary - b.Imaginary);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public static Fp2 operator -(in Fp2 a) => default(Fp2) - a;
 
             // (a + b)(c + d) - ac - bd gives the imaginary part with one additional product.
@@ -66,27 +75,61 @@ namespace Neo.Cryptography.PostQuantum
                 Fp.UnreducedSum(Real, Imaginary) * Fp.UnreducedDifference(Real, Imaginary),
                 Fp.UnreducedSum(Real, Real) * Imaginary);
 
-            private BigInteger Norm() => (Real * Real + Imaginary * Imaginary).Value;
+            private Fp Norm() => Real * Real + Imaginary * Imaginary;
+
+            private static Fp SquareN(Fp x, int count)
+            {
+                for (var i = 0; i < count; i++)
+                    x = x * x;
+                return x;
+            }
+
+            // Build f(k) = x^(2^k - 1) using f(2k) = f(k)^(2^k) * f(k) and f(k+1) = f(k)^2 * x.
+            // For t = f(322), t * (t*x)^2 = x^(3*2^322 - 1) = x^((p-3)/4).
+            private static Fp PowPMinus3Over4(Fp x)
+            {
+                var t = x * x * x;       // f(2)
+                t = SquareN(t, 2) * t;   // f(4)
+                t = t * t * x;           // f(5)
+                for (var k = 5; k <= 80; k *= 2)
+                    t = SquareN(t, k) * t;
+                t = t * t * x;           // f(161)
+                t = SquareN(t, 161) * t; // f(322)
+                var y = t * x;
+                return t * (y * y);
+            }
 
             public Fp2 Inverse()
             {
-                var inverseNorm = BigInteger.ModPow(Norm(), s_prime - 2, s_prime);
-                return new(Re * inverseNorm, -Im * inverseNorm);
+                var norm = Norm();
+                var inverseNorm = SquareN(PowPMinus3Over4(norm), 2) * norm; // norm^(p-2)
+                return new(Real * inverseNorm, default(Fp) - Imaginary * inverseNorm);
             }
 
-            public bool IsSquare() => IsZero || BigInteger.ModPow(Norm(), s_prime >> 1, s_prime).IsOne;
+            public bool IsSquare()
+            {
+                if (IsZero) return true;
+                var norm = Norm();
+                var t = PowPMinus3Over4(norm);
+                return t * t * norm == One.Real; // norm^((p-1)/2)
+            }
 
-            // Match fp2_sqrt's choice of root. Since p = 3 mod 4, a square root of a norm
-            // is its (p+1)/4 power. When Im is zero, use Re to avoid cancellation.
+            // Match fp2_sqrt's choice of root. For a real input use Real to avoid cancellation.
             public bool TrySqrt(out Fp2 root)
             {
-                var delta = Im.IsZero ? Re : BigInteger.ModPow(Norm(), (s_prime + 1) >> 2, s_prime);
-                var sum = (delta + Re) % s_prime;
-                var twice = (sum << 1) % s_prime;
-                var factor = BigInteger.ModPow(twice, s_prime >> 2, s_prime);
-                var x = sum * factor % s_prime;
-                var y = Im * factor % s_prime;
-                root = (4 * x * x) % s_prime == twice ? new(x, y) : new(y, -x);
+                var delta = Real;
+                if (Imaginary != default)
+                {
+                    var norm = Norm();
+                    delta = SquareN(norm * norm * norm, 322); // (p+1)/4 = 3*2^322
+                }
+                var sum = delta + Real;
+                var twice = sum + sum;
+                var factor = PowPMinus3Over4(twice);
+                var x = sum * factor;
+                var y = Imaginary * factor;
+                var twoX = x + x;
+                root = twoX * twoX == twice ? new(x, y) : new(y, default(Fp) - x);
                 return root.Square() == this;
             }
         }

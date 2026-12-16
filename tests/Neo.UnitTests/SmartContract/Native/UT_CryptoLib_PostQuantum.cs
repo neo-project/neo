@@ -133,6 +133,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 foreach (var b in values)
                 {
                     var y = SqiSignI.Fp.FromInteger(b);
+                    Assert.AreEqual(Math.Sign(a.CompareTo(b)), Math.Sign(x.CompareValue(y)));
                     Assert.AreEqual((a + b) % p, (x + y).Value);
                     Assert.AreEqual((a - b + p) % p, (x - y).Value);
                     Assert.AreEqual((a * b) % p, (x * y).Value);

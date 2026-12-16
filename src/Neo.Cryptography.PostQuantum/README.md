@@ -16,7 +16,7 @@ UOV regenerates the seeded coefficients for each verification. The x86 path batc
 
 The ARM64 and managed paths XOR coefficients with the same GF(16) weight before scaling, leaving just 15 nonzero weights. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare both paths with a software reference evaluator.
 
-SQIsign checks the curve and public basis order before reconstructing the commitment. It represents elements modulo 3 * 2^324 - 1 with six 55-bit limbs during the isogeny chains. The arithmetic tests compare this representation against BigInteger. Both algorithms operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
+SQIsign checks the curve and public basis order before reconstructing the commitment. It represents field elements modulo `p = 3 * 2^324 - 1` with six 55-bit limbs in Montgomery form. Inversion, square testing and square root extraction share a fixed addition chain for `x^((p-3)/4)`. The verifier converts curve coefficients to their canonical values before comparing them. UOV and SQIsign operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
 
 ## Fees
 
@@ -57,7 +57,7 @@ All fixtures contain public data only.
 | --- | --- |
 | CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1 |
 | SQIsign-I | 100 official p324_3 messages and 65 distinct signed digests, including 16 from sqisign-rs 0.7.0. The public API rejects every variable-length reference message. |
-| SQIsign arithmetic | Arithmetic modulo 3 * 2^324 - 1 and its quadratic extension against BigInteger, including the three-product formula for extension multiplication |
+| SQIsign arithmetic | Arithmetic modulo `3 * 2^324 - 1` and its quadratic extension against BigInteger, including canonical ordering, three-product multiplication, inversion and the exact choice of square root |
 | UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default, managed and reference evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); because CryptoLib accepts only a 32-byte digest, the signed message is SHA3-256 of the 33-byte KAT message and the signature is produced by the pqov-compatible reference signer. |
 | Falcon | Independent public vectors and managed signing round trips. Each Falcon coefficient ends with a one bit, so the last byte of compressed data is nonzero. |
 
