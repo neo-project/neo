@@ -10,9 +10,9 @@ This .NET 10 library verifies detached signatures over exactly 32 bytes. It has 
 
 Each method takes `(digest, pubkey, signature)` and returns a Boolean. For example, `UovIsPkc.Verify(digest, publicKey, signature)` returns true for the corresponding triple in [the test vectors](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/post-quantum.json). Invalid lengths, invalid encodings and signature mismatches return false.
 
-SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike.
+SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike. The check is `publicKey[82] < 2 || signature[198] < 2 || signature[199] < 2`, evaluated before any arithmetic.
 
-UOV regenerates the seeded coefficients for each verification. The x86 and portable paths operate on the same packed field elements, and ARM64 verifies the seeded blocks with hardware AES. SQIsign checks the curve and public basis order before reconstructing the commitment. It represents elements modulo 3 * 2^324 - 1 with six 55-bit limbs during the isogeny chains. The arithmetic tests compare this representation against BigInteger. Both algorithms operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
+UOV regenerates the seeded coefficients for each verification. The x86 path batches the AES blocks and scales the field elements with AVX2. Every other platform uses hardware AES through `System.Security.Cryptography.Aes`. The software reference evaluator is only used to cross-check both paths in the tests. SQIsign checks the curve and public basis order before reconstructing the commitment. It represents elements modulo 3 * 2^324 - 1 with six 55-bit limbs during the isogeny chains. The arithmetic tests compare this representation against BigInteger. Both algorithms operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
 
 ## Fees
 
@@ -23,7 +23,7 @@ UOV regenerates the seeded coefficients for each verification. The x86 and porta
 | verifyWithUovIsPkc | 524,288 | 16× |
 | verifyWithSQIsignI | 4,194,304 | 128× |
 
-Fees are the next power of two above the verification time relative to ECDSA on the slowest supported architecture, measured with three warm-up batches and the median of eleven measured batches. SQIsign-I measures about 157× ECDSA; at its true cost it would exceed the 1.5 GAS transaction witness budget, so it is priced at 128× (about 1.26 GAS) to stay within it. UOV-Is-pkc is priced for the software AES fallback; the ARM64 hardware path lowers its cost, so this fee can be reduced once that path is benchmarked.
+Fees are powers of two above the verification time relative to `verifyWithECDsa`, measured with three warm-up runs and the median of eleven measured batches of five. `UT_PostQuantumBenchmark` prints the ratios; on x64 the managed AES UOV path is about 8×, SQIsign-I about 88× and Falcon about 1×, so each fee leaves margin for the slowest supported architecture. The software reference evaluator measures about 34× and never runs in production. SQIsign-I at 128× costs about 1.26 GAS, within the 1.5 GAS transaction witness budget. Fees are fixed at HF_Iara, so any later change is a hardfork.
 
 ## Verification tests
 
@@ -42,7 +42,7 @@ All fixtures contain public data only.
 | CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1 |
 | SQIsign-I | 100 official p324_3 messages and 65 distinct signed digests, including 16 from sqisign-rs 0.7.0. The public API rejects every variable-length reference message. |
 | SQIsign arithmetic | Arithmetic modulo 3 * 2^324 - 1 and its quadratic extension against BigInteger, including the three-product formula for extension multiplication |
-| UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default and portable evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); because CryptoLib accepts only a 32-byte digest, the signed message is SHA3-256 of the 33-byte KAT message and the signature is produced by the pqov-compatible reference signer. |
+| UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default, managed and reference evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); because CryptoLib accepts only a 32-byte digest, the signed message is SHA3-256 of the 33-byte KAT message and the signature is produced by the pqov-compatible reference signer. |
 | Falcon | Independent public vectors and managed signing round trips. Each Falcon coefficient ends with a one bit, so the last byte of compressed data is nonzero. |
 
 The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d017708db403bf83977fa70770fc4f7f9e9ff21/KAT/PQCsignKAT_270_SQIsign_p324_3.rsp) contains messages of 33 to 3,300 bytes. The tests use the public key, message and first 200 bytes of each signed message. They call the internal verifier for these messages and exercise the 32-byte restriction separately through CryptoLib. The 65 digest cases consist of five in the CryptoLib fixture and 60 additional cases. The test project requires neither signing tools nor network access to load the vectors.
