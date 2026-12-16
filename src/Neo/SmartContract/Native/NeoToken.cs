@@ -235,7 +235,14 @@ namespace Neo.SmartContract.Native
                 var committeeKey = CreateStorageKey(Prefix_Committee);
                 var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
                 var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
-                if (cachedCommittee.SequenceEqual(computedCommittee)) return ContractTask.CompletedTask;
+                bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
+                bool votesChanged = false;
+                for (int i = 0; i < Math.Min(cachedCommittee.Count, computedCommittee.Length); i++)
+                {
+                    membersChanged |= !cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey);
+                    votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                }
+                if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
                 cachedCommittee = engine.SnapshotCache.GetAndChange(committeeKey)!.GetInteroperable<CachedCommittee>();
@@ -244,17 +251,13 @@ namespace Neo.SmartContract.Native
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
-                if (engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
+                if (membersChanged && engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
                 {
                     var newCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
-                    if (!newCommittee.SequenceEqual(prevCommittee))
-                    {
-                        engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
-                            new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
-                            new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
-                        });
-                    }
+                    engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
+                        new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
+                        new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
+                    });
                 }
             }
             return ContractTask.CompletedTask;
