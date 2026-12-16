@@ -61,6 +61,52 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestExecFeePicoFactorAroundFaun()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf,
+                    hf => hf < Hardfork.HF_Faun ? 0u : hf == Hardfork.HF_Faun ? 10u : 20u)
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            var expected = PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor;
+
+            Block CreateBlock(uint height) => new()
+            {
+                Header = new Header
+                {
+                    PrevHash = NativeContract.Ledger.CurrentHash(snapshot),
+                    MerkleRoot = UInt256.Zero,
+                    Timestamp = system.GenesisBlock.Timestamp + height * settings.MillisecondsPerBlock,
+                    Index = height,
+                    NextConsensus = system.GenesisBlock.NextConsensus,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            using (var before = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, CreateBlock(9), settings, 0))
+                Assert.AreEqual(expected, before.ExecFeePicoFactor);
+
+            var activationBlock = CreateBlock(10);
+            using (var activation = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, activationBlock, settings, 0))
+            {
+                Assert.AreEqual(expected, activation.ExecFeePicoFactor);
+                using var persistScript = new ScriptBuilder();
+                persistScript.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                activation.LoadScript(persistScript.ToArray());
+                Assert.AreEqual(VMState.HALT, activation.Execute(), activation.FaultException?.ToString());
+            }
+
+            using (var atActivation = ApplicationEngine.Create(TriggerType.Application, null, snapshot, activationBlock, settings))
+                Assert.AreEqual(expected, atActivation.ExecFeePicoFactor);
+
+            using (var after = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, CreateBlock(11), settings, 0))
+                Assert.AreEqual(expected, after.ExecFeePicoFactor);
+        }
+
+        [TestMethod]
         [DataRow(Hardfork.HF_Echidna, true)]
         [DataRow(Hardfork.HF_Echidna, false)]
         [DataRow(Hardfork.HF_Faun, true)]
