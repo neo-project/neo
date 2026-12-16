@@ -19,11 +19,11 @@ UOV regenerates the seeded coefficients for each verification. The x86 and porta
 | CryptoLib method | CPU fee | Relative to ECDSA |
 | --- | ---: | ---: |
 | verifyWithECDsa (baseline) | 32,768 | 1× |
-| verifyWithFalconPadded1024 | 32,768 | 1× |
+| verifyWithFalconPadded1024 | 65,536 | 2× |
 | verifyWithUovIsPkc | 524,288 | 16× |
 | verifyWithSQIsignI | 4,194,304 | 128× |
 
-Fees are the next power of two above the verification time relative to ECDSA, measured with three warm-up batches and the median of eleven measured batches. SQIsign-I measures about 157× ECDSA; at its true cost it would exceed the 1.5 GAS transaction witness budget, so it is priced at 128× (about 1.26 GAS) to stay within it. UOV-Is-pkc is priced for the software AES fallback; the ARM64 hardware path lowers its cost, so this fee can be reduced once that path is benchmarked.
+Fees are the next power of two above the verification time relative to ECDSA on the slowest supported architecture, measured with three warm-up batches and the median of eleven measured batches. SQIsign-I measures about 157× ECDSA; at its true cost it would exceed the 1.5 GAS transaction witness budget, so it is priced at 128× (about 1.26 GAS) to stay within it. UOV-Is-pkc is priced for the software AES fallback; the ARM64 hardware path lowers its cost, so this fee can be reduced once that path is benchmarked.
 
 ## Verification tests
 

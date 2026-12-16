@@ -43,7 +43,7 @@ namespace Neo.UnitTests.SmartContract.Native
 
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
-            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 15);
+            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 16);
 
         [TestMethod]
         public void VerifyWithSQIsignI() =>
