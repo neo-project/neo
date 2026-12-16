@@ -232,13 +232,15 @@ namespace Neo.SmartContract.Native
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
-                var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
-                var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
+                var committeeKey = CreateStorageKey(Prefix_Committee);
+                var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
+                var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
+                if (cachedCommittee.SequenceEqual(computedCommittee)) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
+                cachedCommittee = engine.SnapshotCache.GetAndChange(committeeKey)!.GetInteroperable<CachedCommittee>();
                 cachedCommittee.Clear();
-                cachedCommittee.AddRange(ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings));
+                cachedCommittee.AddRange(computedCommittee);
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
