@@ -20,8 +20,8 @@ using System.Security.Cryptography;
 
 namespace Neo.UnitTests.Cryptography
 {
+    // Self-contained managed signing round trips (no JSON fixture); these run in the regular CI jobs.
     [TestClass]
-    [TestCategory("PostQuantum")]
     public class UT_LatticeSignatures
     {
         [TestMethod]
