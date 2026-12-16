@@ -60,6 +60,27 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
+        public void SqiSignRejectsNonDirectHints()
+        {
+            // The restricted profile is a consensus rule: hints 0 and 1 are rejected before any
+            // arithmetic, at the last public key byte and the last two signature bytes.
+            var digest = Bytes(PostQuantumGeneralVectors.SqiSignDigest);
+            var key = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
+            var signature = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
+            foreach (var (input, index) in new[] { (key, 82), (signature, 198), (signature, 199) })
+            {
+                var original = input[index];
+                for (byte hint = 0; hint < 2; hint++)
+                {
+                    input[index] = hint;
+                    Assert.IsFalse(SqiSignI.Verify(digest, key, signature), $"hint {hint} at byte {index}");
+                }
+                input[index] = original;
+            }
+            Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
+        }
+
+        [TestMethod]
         public void UovDetachedSignature()
         {
             var digest = Bytes(PostQuantumGeneralVectors.UovDigest);
@@ -69,6 +90,7 @@ namespace Neo.UnitTests.Cryptography
             Assert.HasCount(66576, key);
             Assert.HasCount(96, signature);
             Assert.IsTrue(UovIsPkc.Verify(digest, key, signature));
+            Assert.IsTrue(UovIsPkc.VerifyManaged(digest, key, signature));
             Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
             Assert.IsTrue(CryptoLib.VerifyWithUovIsPkc(digest, key, signature));
 
@@ -85,6 +107,7 @@ namespace Neo.UnitTests.Cryptography
             {
                 input[index] ^= 1;
                 Assert.IsFalse(UovIsPkc.Verify(digest, key, signature), $"byte {index} of {input.Length}");
+                Assert.IsFalse(UovIsPkc.VerifyManaged(digest, key, signature), $"managed byte {index}");
                 Assert.IsFalse(UovIsPkc.VerifyPortable(digest, key, signature), $"portable byte {index}");
                 input[index] ^= 1;
             }
@@ -100,6 +123,7 @@ namespace Neo.UnitTests.Cryptography
             var key = Convert.FromBase64String(PostQuantumOfficialKat.KatPublicKey);
             var signature = Convert.FromHexString(PostQuantumOfficialKat.KatSignature);
             Assert.IsTrue(UovIsPkc.Verify(digest, key, signature));
+            Assert.IsTrue(UovIsPkc.VerifyManaged(digest, key, signature));
             Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
             Assert.IsTrue(CryptoLib.VerifyWithUovIsPkc(digest, key, signature));
 

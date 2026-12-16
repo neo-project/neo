@@ -22,7 +22,6 @@ using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 using Aes = System.Runtime.Intrinsics.X86.Aes;
-using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 namespace Neo.Cryptography.PostQuantum
 {
@@ -42,11 +41,12 @@ namespace Neo.Cryptography.PostQuantum
         private static readonly byte[] s_products = CreateProducts();
         private static readonly ulong[] s_matrices = CreateMatrices();
 
-        private enum Path { Portable, X86, Arm64 }
+        private enum Path { Portable, X86, Managed }
 
-        private static Path GetPath() =>
-            Aes.IsSupported && Avx2.IsSupported ? Path.X86 :
-            ArmAes.IsSupported ? Path.Arm64 : Path.Portable;
+        // The x86 path batches the AES blocks and scales with AVX2. Every other platform backs
+        // System.Security.Cryptography.Aes with hardware AES, so the software evaluator below only
+        // runs as the reference implementation the tests cross-check against.
+        private static Path GetPath() => Aes.IsSupported && Avx2.IsSupported ? Path.X86 : Path.Managed;
 
         /// <summary>
         /// Verifies a 96-byte signature over a 32-byte digest with a 66,576-byte compressed key.
@@ -57,6 +57,9 @@ namespace Neo.Cryptography.PostQuantum
 
         internal static bool VerifyPortable(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
             => VerifyCore(digest, publicKey, signature, Path.Portable);
+
+        internal static bool VerifyManaged(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+            => VerifyCore(digest, publicKey, signature, Path.Managed);
 
         private static bool VerifyCore(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey,
             ReadOnlySpan<byte> signature, Path path)
@@ -75,8 +78,8 @@ namespace Neo.Cryptography.PostQuantum
                 case Path.X86:
                     EvaluateX86(seed, p3, terms).CopyTo(actual);
                     break;
-                case Path.Arm64:
-                    EvaluateArm64(seed, p3, terms, actual);
+                case Path.Managed:
+                    EvaluateManaged(seed, p3, terms, actual);
                     break;
                 default:
                     EvaluatePortable(seed, p3, terms, actual);
@@ -151,38 +154,52 @@ namespace Neo.Cryptography.PostQuantum
                 AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
         }
 
-        // ARM64 has the AES extension but neither AVX2 nor GFNI, so the x86 batched evaluator does not
-        // apply. Hardware AES still replaces the software blocks of the portable path.
-        private static void EvaluateArm64(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
+        // Every supported platform backs System.Security.Cryptography.Aes with hardware AES, so this
+        // path replaces the software blocks of the reference evaluator. It needs neither AVX2 nor
+        // GFNI, so the x86 batching and its table scaling do not apply. Counters are compacted, so a
+        // zero monomial costs no AES block.
+        private static void EvaluateManaged(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
             ReadOnlySpan<byte> terms, Span<byte> result)
         {
-            const int Blocks = 2 * GeneratedTerms;
-            const int Chunk = 256;
-            var counter = new byte[Chunk * 16];
-            var cipher = new byte[Chunk * 16];
+            const int Batch = 128; // monomials per batch, two consecutive AES blocks each
+            Span<byte> counter = stackalloc byte[Batch * 32];
+            Span<byte> cipher = stackalloc byte[Batch * 32];
+            Span<int> indices = stackalloc int[Batch];
+            counter.Clear();
             using var aes = System.Security.Cryptography.Aes.Create();
             aes.Mode = CipherMode.ECB;
             aes.Padding = PaddingMode.None;
             aes.Key = seed.ToArray();
-            using var encryptor = aes.CreateEncryptor();
             result.Clear();
-            Span<byte> coefficient = stackalloc byte[VectorBytes];
-            for (int start = 0; start < Blocks; start += Chunk)
+            int count = 0;
+            for (int i = 0; i < GeneratedTerms; i++)
             {
-                int count = Math.Min(Blocks - start, Chunk);
-                for (int j = 0; j < count; j++)
-                    BinaryPrimitives.WriteUInt16BigEndian(counter.AsSpan(j * 16 + 14, 2), (ushort)(start + j));
-                encryptor.TransformBlock(counter, 0, count * 16, cipher, 0);
-                for (int j = 0; j < count; j += 2)
+                if (terms[i] == 0) continue;
+                BinaryPrimitives.WriteUInt32BigEndian(counter.Slice(count * 32 + 12, 4), (uint)(2 * i));
+                BinaryPrimitives.WriteUInt32BigEndian(counter.Slice(count * 32 + 28, 4), (uint)(2 * i + 1));
+                indices[count++] = i;
+                if (count == Batch)
                 {
-                    int i = (start + j) / 2;
-                    if (terms[i] == 0) continue;
-                    cipher.AsSpan(j * 16, VectorBytes).CopyTo(coefficient);
-                    AddScaled(result, coefficient, terms[i]);
+                    AddBatch(aes, counter, cipher, indices, count, terms, result);
+                    count = 0;
                 }
             }
+            AddBatch(aes, counter, cipher, indices, count, terms, result);
             for (int i = 0; i < StoredTerms; i++)
                 AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
+        }
+
+        private static void AddBatch(System.Security.Cryptography.Aes aes, ReadOnlySpan<byte> counter,
+            Span<byte> cipher, ReadOnlySpan<int> indices, int count, ReadOnlySpan<byte> terms, Span<byte> result)
+        {
+            if (count == 0) return;
+            aes.EncryptEcb(counter[..(count * 32)], cipher, PaddingMode.None);
+            Span<byte> coefficient = stackalloc byte[VectorBytes];
+            for (int n = 0; n < count; n++)
+            {
+                cipher.Slice(n * 32, VectorBytes).CopyTo(coefficient);
+                AddScaled(result, coefficient, terms[indices[n]]);
+            }
         }
 
         private static void AddScaled(Span<byte> result, ReadOnlySpan<byte> coefficient, byte factor)
