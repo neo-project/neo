@@ -72,7 +72,8 @@ namespace Neo.UnitTests.Cryptography
             foreach (var item in cases)
                 item.SortSamples();
 
-            Console.WriteLine($"{RuntimeInformation.OSDescription}, {RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}");
+            Console.WriteLine($"{RuntimeInformation.OSDescription}, OS={RuntimeInformation.OSArchitecture}, " +
+                $"process={RuntimeInformation.ProcessArchitecture}, {RuntimeInformation.FrameworkDescription}");
             Console.WriteLine($"x86 AES={X86.Aes.IsSupported}, AVX2={X86.Avx2.IsSupported}, GFNI={X86.Gfni.V256.IsSupported}, " +
                 $"ARM AES={Arm.Aes.IsSupported}, AdvSimd.Arm64={Arm.AdvSimd.Arm64.IsSupported}");
             Console.WriteLine($"Fixed keys, {Warmup} warm-up batches and {Samples} measured batches, per verification");

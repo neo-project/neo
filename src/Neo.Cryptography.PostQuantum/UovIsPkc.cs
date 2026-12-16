@@ -16,6 +16,7 @@ using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Crypto.Engines;
 using Org.BouncyCastle.Crypto.Parameters;
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -44,14 +45,24 @@ namespace Neo.Cryptography.PostQuantum
         // Field tables depend only on the parameter set. All operands in verification are public.
         private static readonly byte[] s_products = CreateProducts();
         private static readonly ulong[] s_matrices = CreateMatrices();
+        private static readonly Lazy<byte[]> s_managedCounters = new(CreateCounters);
 
         private enum Path { Portable, X86, Arm64, Managed }
 
         // Use the platform AES provider when neither SIMD implementation is available.
         // The portable evaluator is only used as a reference in tests.
-        private static Path GetPath() =>
-            Aes.IsSupported && Avx2.IsSupported ? Path.X86 :
-            ArmAes.IsSupported && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian ? Path.Arm64 : Path.Managed;
+        private static Path GetPath()
+        {
+            if (Aes.IsSupported && Avx2.IsSupported)
+            {
+                // Windows x64 emulation on ARM64 can report AES support but produce
+                // incorrect results for the interleaved AES rounds in EvaluateX86.
+                return OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.Arm64
+                    ? Path.Managed : Path.X86;
+            }
+            return ArmAes.IsSupported && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian
+                ? Path.Arm64 : Path.Managed;
+        }
 
         /// <summary>
         /// Verifies a 96-byte signature over a 32-byte digest with a 66,576-byte compressed key.
@@ -124,15 +135,16 @@ namespace Neo.Cryptography.PostQuantum
 
         private static int ScaleRow(byte factor, ReadOnlySpan<byte> row, int count, Span<byte> terms, Path path)
         {
+            // Each input is a single nibble, so one 16-entry table suffices per SIMD lane.
             // Both spans have 31 padding bytes. The next row overwrites any excess.
-            if (path == Path.X86)
+            if (Avx2.IsSupported && path != Path.Portable)
             {
+                var table = Vector256.Create(Vector128.Create<byte>(s_products.AsSpan(factor << 8)));
                 for (int i = 0; i < count; i += VectorBytes)
-                    Scale(Vector256.Create(row[i..]), factor).CopyTo(terms[i..]);
+                    Avx2.Shuffle(table, Vector256.Create(row[i..])).CopyTo(terms[i..]);
             }
-            else if (path == Path.Arm64)
+            else if (AdvSimd.Arm64.IsSupported && path != Path.Portable)
             {
-                // Each input is a single nibble, so the first 16 products fit in one table.
                 var table = Vector128.Create<byte>(s_products.AsSpan(factor << 8));
                 for (int i = 0; i < count; i += 16)
                     AdvSimd.Arm64.VectorTableLookup(table, Vector128.Create(row[i..])).CopyTo(terms[i..]);
@@ -256,8 +268,20 @@ namespace Neo.Cryptography.PostQuantum
                     sums[factors[3]] ^= Finish(b6, b7, k9, k10);
                 }
             }
-            for (int i = 0; i < StoredTerms; i++)
-                sums[terms[GeneratedTerms + i]] ^= Vector256.Create(p3[(i * VectorBytes)..]);
+            FinishMap(p3, terms, sums, result);
+        }
+
+        private static void Accumulate(ReadOnlySpan<byte> data, ReadOnlySpan<byte> terms, Span<Vector256<byte>> sums)
+        {
+            var coefficients = MemoryMarshal.Cast<byte, Vector256<byte>>(data);
+            for (int i = 0; i < coefficients.Length; i++)
+                sums[terms[i]] ^= coefficients[i];
+        }
+
+        private static void FinishMap(ReadOnlySpan<byte> p3, ReadOnlySpan<byte> terms,
+            Span<Vector256<byte>> sums, Span<byte> result)
+        {
+            Accumulate(p3, terms[GeneratedTerms..], sums);
 
             // GF(16) multiplication distributes over XOR. Scale each nonzero weight just once.
             result.Clear();
@@ -266,49 +290,48 @@ namespace Neo.Cryptography.PostQuantum
                 AddScaled(result, coefficients[(factor * VectorBytes)..], factor);
         }
 
-        // Compact the counters so a zero monomial costs no AES blocks.
+        // The two consecutive AES counters per coefficient are independent of the public key.
+        private static byte[] CreateCounters()
+        {
+            var counters = new byte[GeneratedTerms * VectorBytes];
+            for (int i = 0; i < 2 * GeneratedTerms; i++)
+                BinaryPrimitives.WriteUInt32BigEndian(counters.AsSpan(i * 16 + 12), (uint)i);
+            return counters;
+        }
+
         private static void EvaluateManaged(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
             ReadOnlySpan<byte> terms, Span<byte> result)
         {
-            const int Batch = 128; // monomials per batch, two consecutive AES blocks each
-            Span<byte> counter = stackalloc byte[Batch * 32];
-            Span<byte> cipher = stackalloc byte[Batch * 32];
-            Span<int> indices = stackalloc int[Batch];
-            counter.Clear();
+            const int Batch = 256;
+            Span<Vector256<byte>> sums = stackalloc Vector256<byte>[16];
+            sums.Clear();
+
+            var counters = s_managedCounters.Value;
             using var aes = System.Security.Cryptography.Aes.Create();
             aes.Mode = CipherMode.ECB;
             aes.Padding = PaddingMode.None;
-            aes.Key = seed.ToArray();
-            result.Clear();
-            int count = 0;
-            for (int i = 0; i < GeneratedTerms; i++)
+            using var transform = aes.CreateEncryptor(seed.ToArray(), null);
+            var buffer = ArrayPool<byte>.Shared.Rent(Batch * VectorBytes);
+            try
             {
-                if (terms[i] == 0) continue;
-                BinaryPrimitives.WriteUInt32BigEndian(counter.Slice(count * 32 + 12, 4), (uint)(2 * i));
-                BinaryPrimitives.WriteUInt32BigEndian(counter.Slice(count * 32 + 28, 4), (uint)(2 * i + 1));
-                indices[count++] = i;
-                if (count == Batch)
+                for (int start = 0; start < GeneratedTerms; start += Batch)
                 {
-                    AddBatch(aes, counter, cipher, indices, count, terms, result);
-                    count = 0;
+                    int count = Math.Min(Batch, GeneratedTerms - start);
+                    var weights = terms.Slice(start, count);
+                    if (!weights.ContainsAnyExcept((byte)0)) continue;
+
+                    int length = count * VectorBytes;
+                    if (transform.TransformBlock(counters, start * VectorBytes, length, buffer, 0) != length)
+                        throw new CryptographicException();
+
+                    Accumulate(buffer.AsSpan(0, length), weights, sums);
                 }
             }
-            AddBatch(aes, counter, cipher, indices, count, terms, result);
-            for (int i = 0; i < StoredTerms; i++)
-                AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
-        }
-
-        private static void AddBatch(System.Security.Cryptography.Aes aes, ReadOnlySpan<byte> counter,
-            Span<byte> cipher, ReadOnlySpan<int> indices, int count, ReadOnlySpan<byte> terms, Span<byte> result)
-        {
-            if (count == 0) return;
-            aes.EncryptEcb(counter[..(count * 32)], cipher, PaddingMode.None);
-            Span<byte> coefficient = stackalloc byte[VectorBytes];
-            for (int n = 0; n < count; n++)
+            finally
             {
-                cipher.Slice(n * 32, VectorBytes).CopyTo(coefficient);
-                AddScaled(result, coefficient, terms[indices[n]]);
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
             }
+            FinishMap(p3, terms, sums, result);
         }
 
         private static void AddScaled(Span<byte> result, ReadOnlySpan<byte> coefficient, byte factor)

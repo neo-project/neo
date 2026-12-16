@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.PostQuantum;
 using System.IO;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Neo.UnitTests.Cryptography
 {
@@ -64,6 +65,19 @@ namespace Neo.UnitTests.Cryptography
                     field[offset] ^= mask;
                 }
             }
+        }
+
+        [TestMethod]
+        public void ManagedVerificationIsolatesConcurrentKeys()
+        {
+            var vectors = ReadVectors();
+            Parallel.For(0, vectors.Length * 4, i =>
+            {
+                var (digest, key, signature) = vectors[i % vectors.Length];
+                var otherKey = vectors[(i + 1) % vectors.Length].PublicKey;
+                Assert.IsTrue(UovIsPkc.VerifyManaged(digest, key, signature));
+                Assert.IsFalse(UovIsPkc.VerifyManaged(digest, otherKey, signature));
+            });
         }
 
         [TestMethod]

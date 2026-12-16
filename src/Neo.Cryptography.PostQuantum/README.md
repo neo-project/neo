@@ -12,7 +12,9 @@ Each method takes `(digest, pubkey, signature)` and returns a Boolean. For examp
 
 SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike. The check is `publicKey[82] < 2 || signature[198] < 2 || signature[199] < 2`, evaluated before any arithmetic.
 
-UOV regenerates the seeded coefficients for each verification. The x86 path batches the AES blocks and scales the field elements with AVX2. On little-endian ARM64 with AES and NEON, the verifier processes eight AES blocks in parallel and groups coefficients by their GF(16) weights before scaling. Other configurations use `System.Security.Cryptography.Aes`. Tests cross-check the default and managed paths against a software reference evaluator.
+UOV regenerates the seeded coefficients for each verification. The x86 path batches AES blocks and scales field elements with AVX2. Little-endian ARM64 with AES and NEON processes eight AES blocks in parallel. Other configurations use `System.Security.Cryptography.Aes`. This includes x64 processes running under Windows ARM64 emulation, where the interleaved x86 AES rounds failed the verification vectors despite advertised AES and AVX2 support.
+
+The ARM64 and managed paths XOR coefficients with the same GF(16) weight before scaling, leaving just 15 nonzero weights. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare both paths with a software reference evaluator.
 
 SQIsign checks the curve and public basis order before reconstructing the commitment. It represents elements modulo 3 * 2^324 - 1 with six 55-bit limbs during the isogeny chains. The arithmetic tests compare this representation against BigInteger. Both algorithms operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
 
