@@ -133,8 +133,10 @@ namespace Neo.Network.P2P.Payloads
 
         private sealed class PreverifiedWitnessCache(uint network, IPreverifiedWitness?[] entries)
         {
-            public uint Network { get; } = network;
+            private readonly uint _network = network;
             public IPreverifiedWitness?[] Entries { get; } = entries;
+
+            public bool IsCompatible(uint network, int count) => _network == network && Entries.Length == count;
         }
 
         private interface IPreverifiedWitness
@@ -440,11 +442,11 @@ namespace Neo.Network.P2P.Payloads
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
             var cached = _preverifiedWitnesses;
+            if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
-                if (cached is not null && cached.Network == settings.Network
-                    && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
+                if (cached is not null && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
                 {
                     fee = verified.GetFee(settings, snapshot, height);
                 }
@@ -479,7 +481,7 @@ namespace Neo.Network.P2P.Payloads
                 }
             }
             var hashes = GetScriptHashesForVerifying(null!);
-            if (cached is not null && (cached.Network != settings.Network || cached.Entries.Length != hashes.Length)) cached = null;
+            if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
             var verified = new IPreverifiedWitness?[hashes.Length];
             for (var i = 0; i < hashes.Length; i++)
             {
