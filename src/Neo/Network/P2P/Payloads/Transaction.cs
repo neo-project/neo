@@ -116,35 +116,42 @@ namespace Neo.Network.P2P.Payloads
         public long FeePerByte => NetworkFee / Size;
 
         private UInt256? _hash = null;
-        private PreverifiedWitness?[]? _preverifiedWitnesses;
+        private PreverifiedWitnessCache? _preverifiedWitnesses;
 
+        /// <summary>
+        /// Invalidates cached transaction data after mutating a signer, witness, or other mutable content in place.
+        /// Mutating a witness without calling this method can reuse a previously verified signature.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void InvalidateCaches()
+        public void InvalidateCaches()
         {
             _hash = null;
             _preverifiedWitnesses = null;
             _size = 0;
+            _attributesCache = null;
         }
 
-        private sealed record PreverifiedWitness(uint Network, UInt160 Account, int M, int N,
-            OpCode MOpcode, OpCode NOpcode, byte[] InvocationScript, byte[] VerificationScript)
+        private sealed class PreverifiedWitnessCache(uint network, IPreverifiedWitness?[] entries)
         {
-            public static PreverifiedWitness Signature(Witness witness, uint network, UInt160 account) =>
-                new(network, account, 0, 0, default, default, witness.InvocationScript.ToArray(), witness.VerificationScript.ToArray());
+            public uint Network { get; } = network;
+            public IPreverifiedWitness?[] Entries { get; } = entries;
+        }
 
-            public static PreverifiedWitness MultiSignature(Witness witness, uint network, UInt160 account, int m, int n)
-            {
-                var script = witness.VerificationScript.Span;
-                var mOpcode = (OpCode)script[0];
-                var mLength = mOpcode == OpCode.PUSHINT8 ? 2 : mOpcode == OpCode.PUSHINT16 ? 3 : 1;
-                return new(network, account, m, n, mOpcode, (OpCode)script[mLength + n * 35],
-                    witness.InvocationScript.ToArray(), witness.VerificationScript.ToArray());
-            }
+        private interface IPreverifiedWitness
+        {
+            bool Matches(UInt160 account, Witness? witness);
+            long GetFee(ProtocolSettings settings, DataCache snapshot, uint height);
+        }
 
-            public bool Matches(uint network, UInt160 account, Witness? witness) =>
-                witness is not null && Network == network && Account == account
-                && witness.InvocationScript.Span.SequenceEqual(InvocationScript)
-                && witness.VerificationScript.Span.SequenceEqual(VerificationScript);
+        private abstract class PreverifiedWitness(UInt160 account, Witness witness) : IPreverifiedWitness
+        {
+            private readonly UInt160 _account = account;
+            private readonly Witness _witness = witness;
+
+            public bool Matches(UInt160 account, Witness? witness) =>
+                account == _account && ReferenceEquals(_witness, witness);
+
+            protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
 
             public long GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
             {
@@ -152,16 +159,43 @@ namespace Neo.Network.P2P.Payloads
                 var (prices, multiplier) = settings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight)
                     ? (ApplicationEngine.StaticCoefficients, 1L)
                     : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);
-                var opcodeFee = M == 0
-                    ? prices[(byte)OpCode.PUSHDATA1] * 2 + prices[(byte)OpCode.SYSCALL]
-                    : prices[(byte)OpCode.PUSHDATA1] * (M + N) + prices[(byte)MOpcode]
-                      + prices[(byte)NOpcode] + prices[(byte)OpCode.SYSCALL];
+                var (opcodeFee, signatureCount) = GetOpcodeFee(prices);
                 var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
                     hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
-                var fee = opcodeFee * multiplier + checkSigFee * (M == 0 ? 1 : N);
+                var fee = opcodeFee * multiplier + checkSigFee * signatureCount;
                 var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, verificationHeight);
                 return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
             }
+        }
+
+        private sealed class PreverifiedSignature(UInt160 account, Witness witness)
+            : PreverifiedWitness(account, witness)
+        {
+            protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
+                (prices[(byte)OpCode.PUSHDATA1] * 2 + prices[(byte)OpCode.SYSCALL], 1);
+        }
+
+        private sealed class PreverifiedMultiSignature : PreverifiedWitness
+        {
+            private readonly int _m;
+            private readonly int _n;
+            private readonly OpCode _mOpcode;
+            private readonly OpCode _nOpcode;
+
+            public PreverifiedMultiSignature(UInt160 account, Witness witness, int m, int n)
+                : base(account, witness)
+            {
+                var script = witness.VerificationScript.Span;
+                _m = m;
+                _n = n;
+                _mOpcode = (OpCode)script[0];
+                var mLength = _mOpcode == OpCode.PUSHINT8 ? 2 : _mOpcode == OpCode.PUSHINT16 ? 3 : 1;
+                _nOpcode = (OpCode)script[mLength + n * 35];
+            }
+
+            protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
+                (prices[(byte)OpCode.PUSHDATA1] * (_m + _n) + prices[(byte)_mOpcode]
+                    + prices[(byte)_nOpcode] + prices[(byte)OpCode.SYSCALL], _n);
         }
 
         /// <inheritdoc/>
@@ -405,19 +439,17 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
-            var remainingVerificationGas = MaxVerificationGas;
             var cached = _preverifiedWitnesses;
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
-                if (cached is not null && cached[i] is { } verified && verified.Matches(settings.Network, hashes[i], Witnesses[i]))
+                if (cached is not null && cached.Network == settings.Network
+                    && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
                 {
                     fee = verified.GetFee(settings, snapshot, height);
-                    if (fee > remainingVerificationGas) return VerifyResult.Invalid;
                 }
-                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], remainingVerificationGas, out fee))
+                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee))
                     return VerifyResult.Invalid;
-                remainingVerificationGas -= fee;
                 netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
@@ -447,12 +479,12 @@ namespace Neo.Network.P2P.Payloads
                 }
             }
             var hashes = GetScriptHashesForVerifying(null!);
-            if (cached is not null && cached.Length != hashes.Length) cached = null;
-            var verified = new PreverifiedWitness?[hashes.Length];
+            if (cached is not null && (cached.Network != settings.Network || cached.Entries.Length != hashes.Length)) cached = null;
+            var verified = new IPreverifiedWitness?[hashes.Length];
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
-                if (cached is not null && cached[i] is { } previous && previous.Matches(settings.Network, hashes[i], witness))
+                if (cached is not null && cached.Entries[i] is { } previous && previous.Matches(hashes[i], witness))
                 {
                     verified[i] = previous;
                     continue;
@@ -465,7 +497,7 @@ namespace Neo.Network.P2P.Payloads
                     {
                         if (!Crypto.VerifySignature(this.GetSignData(settings.Network), signature.Span, pubkey, ECCurve.Secp256r1))
                             return VerifyResult.InvalidSignature;
-                        verified[i] = PreverifiedWitness.Signature(witness, settings.Network, hashes[i]);
+                        verified[i] = new PreverifiedSignature(hashes[i], witness);
                     }
                     catch
                     {
@@ -487,7 +519,7 @@ namespace Neo.Network.P2P.Payloads
                             if (m - x > n - y)
                                 return VerifyResult.InvalidSignature;
                         }
-                        verified[i] = PreverifiedWitness.MultiSignature(witness, settings.Network, hashes[i], m, n);
+                        verified[i] = new PreverifiedMultiSignature(hashes[i], witness, m, n);
                     }
                     catch
                     {
@@ -495,7 +527,7 @@ namespace Neo.Network.P2P.Payloads
                     }
                 }
             }
-            _preverifiedWitnesses = verified;
+            _preverifiedWitnesses = new PreverifiedWitnessCache(settings.Network, verified);
             return VerifyResult.Succeed;
         }
 

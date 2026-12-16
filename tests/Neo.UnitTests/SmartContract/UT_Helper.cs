@@ -460,6 +460,7 @@ namespace Neo.UnitTests.SmartContract
             var invalidInvocation = tx.Witnesses[0].InvocationScript.ToArray();
             invalidInvocation[^1] ^= 1;
             tx.Witnesses[0].InvocationScript = invalidInvocation;
+            tx.InvalidateCaches();
             Assert.AreEqual(VerifyResult.InvalidSignature, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings, snapshot, null!, []));
 
