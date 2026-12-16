@@ -18,14 +18,14 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Verifies a Falcon-padded-1024 signature over a 32-byte digest.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 18)]
+        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15)]
         public static bool VerifyWithFalconPadded1024(byte[] digest, byte[] pubkey, byte[] signature)
             => LatticeSignatures.VerifyFalconPadded1024(digest, pubkey, signature);
 
         /// <summary>
         /// Verifies an SQIsign-I (p324_3) signature over a 32-byte digest.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 23)]
+        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 22)]
         public static bool VerifyWithSQIsignI(byte[] digest, byte[] pubkey, byte[] signature)
             => SqiSignI.Verify(digest, pubkey, signature);
     }

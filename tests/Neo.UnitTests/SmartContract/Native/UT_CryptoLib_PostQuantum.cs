@@ -43,15 +43,15 @@ namespace Neo.UnitTests.SmartContract.Native
 
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
-            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 18);
+            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 15);
 
         [TestMethod]
         public void VerifyWithSQIsignI() =>
-            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200, 1 << 23);
+            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200, 1 << 22);
 
         [TestMethod]
         public void VerifyWithUovIsPkc() =>
-            VerifyDetachedSignature("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc, 66576, 96, 1 << 15);
+            VerifyDetachedSignature("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc, 66576, 96, 1 << 19);
 
         private static void VerifyDetachedSignature(string method, Func<byte[], byte[], byte[], bool> verify,
             int keySize, int signatureSize, int cpuFee)

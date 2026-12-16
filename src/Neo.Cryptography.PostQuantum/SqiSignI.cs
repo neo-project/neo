@@ -18,7 +18,11 @@ using System.Security.Cryptography;
 
 namespace Neo.Cryptography.PostQuantum
 {
-    /// <summary>Verification for SQIsign-I (p324_3) with direct basis hints.</summary>
+    /// <summary>
+    /// Verification for SQIsign-I (p324_3) restricted to direct basis hints. Hints 0 and 1, which the
+    /// official specification reconstructs through a fallback, are rejected. This restricted profile is
+    /// a Neo consensus rule, so every Neo client has to reject them alike.
+    /// </summary>
     public static partial class SqiSignI
     {
         private const int ResponseBits = 196;
