@@ -86,10 +86,25 @@ namespace Neo.UnitTests.SmartContract
                 Transactions = []
             };
 
-            using (var before = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, CreateBlock(9), settings, 0))
-                Assert.AreEqual(expected, before.ExecFeePicoFactor);
+            using var feeScript = new ScriptBuilder();
+            feeScript.Emit(OpCode.PUSH1);
+            var oneOpcodeScript = feeScript.ToArray();
+            var expectedFemtoGas = expected * ApplicationEngine.OpCodePriceTable[(byte)OpCode.PUSH1] * ApplicationEngine.OpcodePriceMultiplier;
+            var expectedFee = (long)expectedFemtoGas.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+
+            void AssertOneOpcodeFee(TriggerType trigger, Block block)
+            {
+                using var engine = ApplicationEngine.Create(trigger, null, snapshot, block, settings);
+                Assert.AreEqual(expected, engine.ExecFeePicoFactor);
+                engine.LoadScript(oneOpcodeScript);
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                Assert.AreEqual(expectedFee, engine.FeeConsumed);
+            }
+
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(9));
 
             var activationBlock = CreateBlock(10);
+            AssertOneOpcodeFee(TriggerType.OnPersist, activationBlock);
             using (var activation = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, activationBlock, settings, 0))
             {
                 Assert.AreEqual(expected, activation.ExecFeePicoFactor);
@@ -99,11 +114,8 @@ namespace Neo.UnitTests.SmartContract
                 Assert.AreEqual(VMState.HALT, activation.Execute(), activation.FaultException?.ToString());
             }
 
-            using (var atActivation = ApplicationEngine.Create(TriggerType.Application, null, snapshot, activationBlock, settings))
-                Assert.AreEqual(expected, atActivation.ExecFeePicoFactor);
-
-            using (var after = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, CreateBlock(11), settings, 0))
-                Assert.AreEqual(expected, after.ExecFeePicoFactor);
+            AssertOneOpcodeFee(TriggerType.Application, activationBlock);
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(11));
         }
 
         [TestMethod]
