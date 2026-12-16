@@ -23,7 +23,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
-using System.Reflection;
 
 namespace Neo.UnitTests.SmartContract.Native
 {
@@ -43,23 +42,22 @@ namespace Neo.UnitTests.SmartContract.Native
 
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
-            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 16);
+            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280);
 
         [TestMethod]
         public void VerifyWithSQIsignI() =>
-            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200, 1 << 22);
+            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200);
 
         [TestMethod]
         public void VerifyWithUovIsPkc() =>
-            VerifyDetachedSignature("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc, 66576, 96, 1 << 19);
+            VerifyDetachedSignature("verifyWithUovIsPkc", VerifyUov, 66576, 96);
+
+        private static bool VerifyUov(byte[] digest, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithUovIsPkc(digest, key.AsMemory(), signature);
 
         private static void VerifyDetachedSignature(string method, Func<byte[], byte[], byte[], bool> verify,
-            int keySize, int signatureSize, int cpuFee)
+            int keySize, int signatureSize)
         {
-            var attribute = verify.Method.GetCustomAttribute<ContractMethodAttribute>();
-            Assert.AreEqual(Hardfork.HF_Iara, attribute.ActiveIn);
-            Assert.AreEqual(cpuFee, attribute.CpuFee);
-
             var (digest, key, signature) = ReadVector(method);
             Assert.HasCount(32, digest);
             Assert.HasCount(keySize, key);
@@ -89,7 +87,7 @@ namespace Neo.UnitTests.SmartContract.Native
             var random = new Random(4927);
             Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
             Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
-            Check("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc);
+            Check("verifyWithUovIsPkc", VerifyUov);
 
             void Check(string method, Func<byte[], byte[], byte[], bool> verify)
             {
@@ -328,6 +326,12 @@ namespace Neo.UnitTests.SmartContract.Native
                 script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
                 engine.LoadScript(script.ToArray());
                 Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+
+                var methods = crypto.GetContractMethods(engine).Values
+                    .Where(m => m.ActiveIn == Hardfork.HF_Iara).ToDictionary(m => m.Name);
+                Assert.AreEqual(1 << 16, methods["verifyWithFalconPadded1024"].CpuFee);
+                Assert.AreEqual(1 << 22, methods["verifyWithSQIsignI"].CpuFee);
+                Assert.AreEqual(1 << 19, methods["verifyWithUovIsPkc"].CpuFee);
             }
 
             foreach (var method in active.Methods.Skip(original.Length))
