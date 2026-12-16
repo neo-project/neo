@@ -37,6 +37,7 @@ namespace Neo.UnitTests.Cryptography
         {
             var (digest, key, signature) = vector;
             Assert.AreEqual(expected, UovIsPkc.Verify(digest, key, signature), $"Vector {index}, default, {change}");
+            Assert.AreEqual(expected, UovIsPkc.VerifyManaged(digest, key, signature), $"Vector {index}, managed, {change}");
             Assert.AreEqual(expected, UovIsPkc.VerifyPortable(digest, key, signature), $"Vector {index}, portable, {change}");
         }
 

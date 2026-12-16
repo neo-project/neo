@@ -17,11 +17,15 @@ using Org.BouncyCastle.Crypto.Engines;
 using Org.BouncyCastle.Crypto.Parameters;
 using System;
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
+using AdvSimd = System.Runtime.Intrinsics.Arm.AdvSimd;
 using Aes = System.Runtime.Intrinsics.X86.Aes;
+using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 namespace Neo.Cryptography.PostQuantum
 {
@@ -41,12 +45,13 @@ namespace Neo.Cryptography.PostQuantum
         private static readonly byte[] s_products = CreateProducts();
         private static readonly ulong[] s_matrices = CreateMatrices();
 
-        private enum Path { Portable, X86, Managed }
+        private enum Path { Portable, X86, Arm64, Managed }
 
-        // The x86 path batches the AES blocks and scales with AVX2. Every other platform backs
-        // System.Security.Cryptography.Aes with hardware AES, so the software evaluator below only
-        // runs as the reference implementation the tests cross-check against.
-        private static Path GetPath() => Aes.IsSupported && Avx2.IsSupported ? Path.X86 : Path.Managed;
+        // Use the platform AES provider when neither SIMD implementation is available.
+        // The portable evaluator is only used as a reference in tests.
+        private static Path GetPath() =>
+            Aes.IsSupported && Avx2.IsSupported ? Path.X86 :
+            ArmAes.IsSupported && AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian ? Path.Arm64 : Path.Managed;
 
         /// <summary>
         /// Verifies a 96-byte signature over a 32-byte digest with a 66,576-byte compressed key.
@@ -69,7 +74,7 @@ namespace Neo.Cryptography.PostQuantum
                 return false;
 
             Span<byte> terms = stackalloc byte[GeneratedTerms + StoredTerms + VectorBytes - 1];
-            Monomials(signature[..(Variables / 2)], terms, path == Path.X86);
+            Monomials(signature[..(Variables / 2)], terms, path);
             ReadOnlySpan<byte> seed = publicKey[..SeedBytes];
             ReadOnlySpan<byte> p3 = publicKey[SeedBytes..];
             Span<byte> actual = stackalloc byte[VectorBytes];
@@ -77,6 +82,9 @@ namespace Neo.Cryptography.PostQuantum
             {
                 case Path.X86:
                     EvaluateX86(seed, p3, terms).CopyTo(actual);
+                    break;
+                case Path.Arm64:
+                    EvaluateArm64(seed, p3, terms, actual);
                     break;
                 case Path.Managed:
                     EvaluateManaged(seed, p3, terms, actual);
@@ -94,7 +102,7 @@ namespace Neo.Cryptography.PostQuantum
             return CryptographicOperations.FixedTimeEquals(actual, expected);
         }
 
-        private static void Monomials(ReadOnlySpan<byte> signature, Span<byte> terms, bool accelerated)
+        private static void Monomials(ReadOnlySpan<byte> signature, Span<byte> terms, Path path)
         {
             Span<byte> x = stackalloc byte[Variables + VectorBytes - 1];
             x[Variables..].Clear();
@@ -107,20 +115,27 @@ namespace Neo.Cryptography.PostQuantum
             // P1 and P3 are upper triangles including the diagonal. P2 is a rectangle.
             int offset = 0;
             for (int i = 0; i < Vinegar; i++)
-                offset += ScaleRow(x[i], x[i..], Vinegar - i, terms[offset..], accelerated);
+                offset += ScaleRow(x[i], x[i..], Vinegar - i, terms[offset..], path);
             for (int i = 0; i < Vinegar; i++)
-                offset += ScaleRow(x[i], x[Vinegar..], Oil, terms[offset..], accelerated);
+                offset += ScaleRow(x[i], x[Vinegar..], Oil, terms[offset..], path);
             for (int i = Vinegar; i < Variables; i++)
-                offset += ScaleRow(x[i], x[i..], Variables - i, terms[offset..], accelerated);
+                offset += ScaleRow(x[i], x[i..], Variables - i, terms[offset..], path);
         }
 
-        private static int ScaleRow(byte factor, ReadOnlySpan<byte> row, int count, Span<byte> terms, bool accelerated)
+        private static int ScaleRow(byte factor, ReadOnlySpan<byte> row, int count, Span<byte> terms, Path path)
         {
-            if (accelerated)
+            // Both spans have 31 padding bytes. The next row overwrites any excess.
+            if (path == Path.X86)
             {
-                // Both spans have 31 padding bytes. The next row overwrites any excess.
                 for (int i = 0; i < count; i += VectorBytes)
                     Scale(Vector256.Create(row[i..]), factor).CopyTo(terms[i..]);
+            }
+            else if (path == Path.Arm64)
+            {
+                // Each input is a single nibble, so the first 16 products fit in one table.
+                var table = Vector128.Create<byte>(s_products.AsSpan(factor << 8));
+                for (int i = 0; i < count; i += 16)
+                    AdvSimd.Arm64.VectorTableLookup(table, Vector128.Create(row[i..])).CopyTo(terms[i..]);
             }
             else
             {
@@ -154,10 +169,104 @@ namespace Neo.Cryptography.PostQuantum
                 AddScaled(result, p3[(i * VectorBytes)..], terms[GeneratedTerms + i]);
         }
 
-        // Every supported platform backs System.Security.Cryptography.Aes with hardware AES, so this
-        // path replaces the software blocks of the reference evaluator. It needs neither AVX2 nor
-        // GFNI, so the x86 batching and its table scaling do not apply. Counters are compacted, so a
-        // zero monomial costs no AES block.
+        // The 16-byte seed is the public AES-128 key. Replicating the last word across
+        // all four columns makes ShiftRows a no-op, so AESE with a zero key gives SubWord.
+        private static void ExpandArmKey(ReadOnlySpan<byte> seed, Span<Vector128<byte>> keys)
+        {
+            ReadOnlySpan<byte> rcon = [1, 2, 4, 8, 16, 32, 64, 128, 0x1b, 0x36];
+            keys[0] = Vector128.Create(seed);
+            var words = MemoryMarshal.Cast<Vector128<byte>, uint>(keys);
+            for (int i = 0; i < rcon.Length; i++)
+            {
+                int j = i * 4;
+                var last = Vector128.Create(words[j + 3]).AsByte();
+                var sub = ArmAes.Encrypt(last, Vector128<byte>.Zero).AsUInt32().ToScalar();
+                words[j + 4] = words[j] ^ BitOperations.RotateRight(sub, 8) ^ rcon[i];
+                words[j + 5] = words[j + 1] ^ words[j + 4];
+                words[j + 6] = words[j + 2] ^ words[j + 5];
+                words[j + 7] = words[j + 3] ^ words[j + 6];
+            }
+        }
+
+        private static void EvaluateArm64(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
+            ReadOnlySpan<byte> terms, Span<byte> result)
+        {
+            Span<Vector128<byte>> keys = stackalloc Vector128<byte>[11];
+            ExpandArmKey(seed, keys);
+
+            // Group the public coefficients by their four-bit monomial weights.
+            Span<Vector256<byte>> sums = stackalloc Vector256<byte>[16];
+            sums.Clear();
+
+            // AESE applies the round key before SubBytes. Only the final key is XORed separately.
+            static Vector128<byte> Round(Vector128<byte> block, Vector128<byte> key) =>
+                ArmAes.MixColumns(ArmAes.Encrypt(block, key));
+
+            static Vector256<byte> Finish(Vector128<byte> left, Vector128<byte> right,
+                Vector128<byte> k9, Vector128<byte> k10) =>
+                Vector256.Create(ArmAes.Encrypt(left, k9) ^ k10, ArmAes.Encrypt(right, k9) ^ k10);
+
+            static Vector128<byte> FirstTwoRounds(ReadOnlySpan<Vector128<byte>> keys, int block)
+            {
+                var counter = Vector128.Create(0UL, BinaryPrimitives.ReverseEndianness((ulong)block)).AsByte();
+                return Round(Round(counter, keys[0]), keys[1]);
+            }
+
+            // As on x86, the high and low counter bytes affect disjoint columns after
+            // round one. Combine their round-two contributions by XOR, cancelling the
+            // common all-zero counter once. Each term uses counters 2*i and 2*i+1.
+            // All 21,600 counters fit in two bytes. Even the final 48 terms form groups of four.
+            Span<Vector128<byte>> low = stackalloc Vector128<byte>[256];
+            for (int i = 0; i < low.Length; i++)
+                low[i] = FirstTwoRounds(keys, i);
+
+            for (int start = 0; start < GeneratedTerms; start += 128)
+            {
+                var high = FirstTwoRounds(keys, 2 * start) ^ low[0];
+                int count = Math.Min(GeneratedTerms - start, 128);
+                for (int i = 0; i < count; i += 4)
+                {
+                    var blocks = low.Slice(2 * i, 8);
+                    var b0 = blocks[0] ^ high;
+                    var b1 = blocks[1] ^ high;
+                    var b2 = blocks[2] ^ high;
+                    var b3 = blocks[3] ^ high;
+                    var b4 = blocks[4] ^ high;
+                    var b5 = blocks[5] ^ high;
+                    var b6 = blocks[6] ^ high;
+                    var b7 = blocks[7] ^ high;
+                    for (int round = 2; round < 9; round++)
+                    {
+                        var k = keys[round];
+                        b0 = Round(b0, k);
+                        b1 = Round(b1, k);
+                        b2 = Round(b2, k);
+                        b3 = Round(b3, k);
+                        b4 = Round(b4, k);
+                        b5 = Round(b5, k);
+                        b6 = Round(b6, k);
+                        b7 = Round(b7, k);
+                    }
+                    var factors = terms.Slice(start + i, 4);
+                    var k9 = keys[9];
+                    var k10 = keys[10];
+                    sums[factors[0]] ^= Finish(b0, b1, k9, k10);
+                    sums[factors[1]] ^= Finish(b2, b3, k9, k10);
+                    sums[factors[2]] ^= Finish(b4, b5, k9, k10);
+                    sums[factors[3]] ^= Finish(b6, b7, k9, k10);
+                }
+            }
+            for (int i = 0; i < StoredTerms; i++)
+                sums[terms[GeneratedTerms + i]] ^= Vector256.Create(p3[(i * VectorBytes)..]);
+
+            // GF(16) multiplication distributes over XOR. Scale each nonzero weight just once.
+            result.Clear();
+            var coefficients = MemoryMarshal.AsBytes(sums);
+            for (byte factor = 1; factor < sums.Length; factor++)
+                AddScaled(result, coefficients[(factor * VectorBytes)..], factor);
+        }
+
+        // Compact the counters so a zero monomial costs no AES blocks.
         private static void EvaluateManaged(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
             ReadOnlySpan<byte> terms, Span<byte> result)
         {
