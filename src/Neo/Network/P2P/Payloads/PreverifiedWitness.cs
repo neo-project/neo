@@ -13,6 +13,7 @@ using Neo.Extensions;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
+using Neo.VM;
 using System;
 
 namespace Neo.Network.P2P.Payloads
@@ -39,6 +40,35 @@ namespace Neo.Network.P2P.Payloads
             var fee = opcodeFee * multiplier + checkSigFee * signatureCount;
             var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, verificationHeight);
             return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+        }
+
+        internal sealed class Signature(UInt160 account, Witness witness) : PreverifiedWitness(account, witness)
+        {
+            protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
+                (prices[(byte)OpCode.PUSHDATA1] * 2 + prices[(byte)OpCode.SYSCALL], 1);
+        }
+
+        internal sealed class MultiSignature : PreverifiedWitness
+        {
+            private readonly int _m;
+            private readonly int _n;
+            private readonly OpCode _mOpcode;
+            private readonly OpCode _nOpcode;
+
+            public MultiSignature(UInt160 account, Witness witness, int m, int n)
+                : base(account, witness)
+            {
+                var script = witness.VerificationScript.Span;
+                _m = m;
+                _n = n;
+                _mOpcode = (OpCode)script[0];
+                var mLength = _mOpcode == OpCode.PUSHINT8 ? 2 : _mOpcode == OpCode.PUSHINT16 ? 3 : 1;
+                _nOpcode = (OpCode)script[mLength + n * 35];
+            }
+
+            protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
+                (prices[(byte)OpCode.PUSHDATA1] * (_m + _n) + prices[(byte)_mOpcode]
+                    + prices[(byte)_nOpcode] + prices[(byte)OpCode.SYSCALL], _n);
         }
     }
 }

@@ -430,7 +430,7 @@ namespace Neo.Network.P2P.Payloads
                     {
                         if (!Crypto.VerifySignature(this.GetSignData(settings.Network), signature.Span, pubkey, ECCurve.Secp256r1))
                             return VerifyResult.InvalidSignature;
-                        verified[i] = new PreverifiedSignature(hashes[i], witness);
+                        verified[i] = new PreverifiedWitness.Signature(hashes[i], witness);
                     }
                     catch
                     {
@@ -452,7 +452,7 @@ namespace Neo.Network.P2P.Payloads
                             if (m - x > n - y)
                                 return VerifyResult.InvalidSignature;
                         }
-                        verified[i] = new PreverifiedMultiSignature(hashes[i], witness, m, n);
+                        verified[i] = new PreverifiedWitness.MultiSignature(hashes[i], witness, m, n);
                     }
                     catch
                     {
