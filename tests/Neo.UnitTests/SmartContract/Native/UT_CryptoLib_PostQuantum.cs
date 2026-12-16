@@ -46,10 +46,6 @@ namespace Neo.UnitTests.SmartContract.Native
             VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280, 1 << 18);
 
         [TestMethod]
-        public void VerifyWithMLDsa65() =>
-            VerifyDetachedSignature("verifyWithMLDsa65", CryptoLib.VerifyWithMLDsa65, 1952, 3309, 1 << 20);
-
-        [TestMethod]
         public void VerifyWithSQIsignI() =>
             VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200, 1 << 23);
 
@@ -92,7 +88,6 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             var random = new Random(4927);
             Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
-            Check("verifyWithMLDsa65", CryptoLib.VerifyWithMLDsa65);
             Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
             Check("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc);
 
@@ -285,7 +280,7 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreSequenceEqual(original, before.Methods.Select(p => p.ToJson().ToString()));
             var active = crypto.GetContractState(settings, snapshot, height).Manifest.Abi;
             Assert.AreSequenceEqual(original, active.Methods.Take(original.Length).Select(p => p.ToJson().ToString()));
-            Assert.HasCount(original.Length + 4, active.Methods);
+            Assert.HasCount(original.Length + 3, active.Methods);
 
             static Block BlockAt(uint index) => new()
             {

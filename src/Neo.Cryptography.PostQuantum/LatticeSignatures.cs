@@ -9,32 +9,15 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Pqc.Crypto.Falcon;
 using System;
 
 namespace Neo.Cryptography.PostQuantum
 {
-    /// <summary>Fixed-encoding ML-DSA-65 and Falcon-padded-1024 signature verification.</summary>
+    /// <summary>Fixed-encoding Falcon-padded-1024 signature verification.</summary>
     public static class LatticeSignatures
     {
-        /// <summary>
-        /// Verifies an ML-DSA-65 signature over a 32-byte digest with an empty context.
-        /// </summary>
-        public static bool VerifyMLDsa65(byte[] digest, byte[] pubkey, byte[] signature)
-        {
-            if (digest is not { Length: 32 } || pubkey is not { Length: 1952 } ||
-                signature is not { Length: 3309 })
-                return false;
-
-            var parameters = MLDsaParameters.ml_dsa_65;
-            var verifier = new MLDsaSigner(parameters, true);
-            verifier.Init(false, MLDsaPublicKeyParameters.FromEncoding(parameters, pubkey));
-            verifier.BlockUpdate(digest);
-            return verifier.VerifySignature(signature);
-        }
-
         /// <summary>
         /// Verifies a Falcon-padded-1024 signature over a 32-byte digest.
         /// </summary>

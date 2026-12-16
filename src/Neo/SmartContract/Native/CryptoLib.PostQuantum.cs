@@ -16,13 +16,6 @@ namespace Neo.SmartContract.Native
     partial class CryptoLib
     {
         /// <summary>
-        /// Verifies an ML-DSA-65 signature over a 32-byte digest with an empty context.
-        /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 20)]
-        public static bool VerifyWithMLDsa65(byte[] digest, byte[] pubkey, byte[] signature)
-            => LatticeSignatures.VerifyMLDsa65(digest, pubkey, signature);
-
-        /// <summary>
         /// Verifies a Falcon-padded-1024 signature over a 32-byte digest.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 18)]
