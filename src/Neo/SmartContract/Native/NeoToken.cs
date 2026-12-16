@@ -237,10 +237,17 @@ namespace Neo.SmartContract.Native
                 var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
                 bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
                 bool votesChanged = false;
-                for (int i = 0; i < Math.Min(cachedCommittee.Count, computedCommittee.Length); i++)
+                if (!membersChanged)
                 {
-                    membersChanged |= !cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey);
-                    votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                    for (int i = 0; i < cachedCommittee.Count; i++)
+                    {
+                        if (!cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey))
+                        {
+                            membersChanged = true;
+                            break;
+                        }
+                        votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                    }
                 }
                 if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 

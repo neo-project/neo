@@ -99,6 +99,39 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(member, memberCache[committeeKey].GetInteroperable<CachedCommittee>()[0].PublicKey);
         }
 
+        [TestMethod]
+        public void Test_OnPersist_CommitteeChangeSurvivesCommit()
+        {
+            var committeeKey = new KeyBuilder(NativeContract.NEO.Id, 14);
+            var member = TestProtocolSettings.Default.StandbyCommittee[0];
+            var parentCache = _snapshotCache.CloneCache();
+            parentCache.Add(NativeContract.NEO.CreateStorageKey(33, member),
+                new StorageItem(new CandidateState { Registered = true, Votes = 5 }));
+            var blockCache = parentCache.CloneCache();
+            var persistingBlock = new Block
+            {
+                Header = new Header
+                {
+                    Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
+                    Witness = Witness.Empty,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    PrevHash = UInt256.Zero
+                },
+                Transactions = []
+            };
+
+            Assert.AreEqual(0, new StorageItem(parentCache[committeeKey].Value.ToArray())
+                .GetInteroperable<CachedCommittee>()[0].Votes);
+            Assert.IsEmpty(PersistCommittee(blockCache, persistingBlock));
+            blockCache.Commit();
+
+            var persistedValue = parentCache.CloneCache()[committeeKey].Value.ToArray();
+            var persistedCommittee = new StorageItem(persistedValue).GetInteroperable<CachedCommittee>();
+            Assert.AreEqual(member, persistedCommittee[0].PublicKey);
+            Assert.AreEqual(5, persistedCommittee[0].Votes);
+        }
+
         private static NotifyEventArgs[] PersistCommittee(DataCache cache, Block block)
         {
             using var script = new ScriptBuilder();
