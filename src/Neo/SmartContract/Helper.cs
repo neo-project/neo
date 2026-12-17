@@ -284,6 +284,12 @@ namespace Neo.SmartContract
             if (datoshi < 0) return false;
             if (capGas && datoshi > MaxVerificationGas) datoshi = MaxVerificationGas;
 
+            // A v1 header can inherit its verification script from an earlier block.
+            // Resolve it before treating an empty script as a deployed contract.
+            var header = verifiable is Block block ? block.Header : verifiable as Header;
+            if (header is { Version: 1 })
+                return header.VerifyWitness(settings, snapshot, headerCache: null, datoshi);
+
             UInt160[] hashes;
             try
             {

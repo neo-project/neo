@@ -205,7 +205,8 @@ namespace Neo.Wallets
         /// supported wordlist, or no candidate wordlist has a matching checksum.</exception>
         public static Mnemonic Parse(string mnemonic)
         {
-            string[] words = mnemonic.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // The wordlists are in NFKD, as BIP-39 requires; accept phrases typed in composed form.
+            string[] words = mnemonic.Normalize(NormalizationForm.FormKD).Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (words.Length < 12 || words.Length > 24)
                 throw new ArgumentException("Mnemonic word count should be between 12 and 24.", nameof(mnemonic));
             if (words.Length % 3 != 0)

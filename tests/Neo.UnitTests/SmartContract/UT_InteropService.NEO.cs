@@ -60,8 +60,8 @@ namespace Neo.UnitTests.SmartContract
             var pubkey2 = key2.PublicKey;
             var signature2 = Crypto.Sign(message, key2);
 
-            var pubkeys = new[] { pubkey1.EncodePoint(false), pubkey2.EncodePoint(false) };
-            var signatures = new[] { signature1, signature2 };
+            ReadOnlyMemory<byte>[] pubkeys = [pubkey1.EncodePoint(false), pubkey2.EncodePoint(false)];
+            ReadOnlyMemory<byte>[] signatures = [signature1, signature2];
             Assert.IsTrue(engine.CheckMultisig(pubkeys, signatures));
 
             pubkeys = [];
@@ -78,6 +78,39 @@ namespace Neo.UnitTests.SmartContract
             pubkeys = [pubkey1.EncodePoint(false), new byte[70]];
             signatures = [signature1, signature2];
             Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig(pubkeys, signatures));
+        }
+
+        [TestMethod]
+        public void TestCrypto_CheckMultiSig_ValidatesAllKeysFromIara()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var message = tx.GetSignData(TestProtocolSettings.Default.Network);
+            var key1 = new KeyPair(Enumerable.Repeat((byte)0x01, 32).ToArray());
+            var key2 = new KeyPair(Enumerable.Repeat((byte)0x02, 32).ToArray());
+            var pubkey1 = key1.PublicKey.EncodePoint(true);
+            var pubkey2 = key2.PublicKey.EncodePoint(true);
+            var invalidPubkey = new byte[] { 0xff, 0x00, 0x11 };
+            var offCurvePubkey = new byte[65];
+            offCurvePubkey[0] = 0x04;
+            var signature1 = Crypto.Sign(message, key1);
+            var signature2 = Crypto.Sign(message, key2);
+
+            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
+            Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [signature1, signature2]));
+            Assert.IsFalse(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [new byte[64], new byte[64]]));
+
+            var snapshot = _snapshotCache.CloneCache();
+            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
+            snapshot.Add(iaraKey, new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: TestProtocolSettings.Default);
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(engine.CheckMultisig([pubkey1, pubkey2], [signature1, signature2]));
+            Assert.IsFalse(engine.CheckMultisig([pubkey1, pubkey2], [signature2, signature1]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, invalidPubkey, pubkey2], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, offCurvePubkey], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [new byte[64], new byte[64]]));
         }
 
         [TestMethod]

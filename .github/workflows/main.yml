@@ -4,6 +4,9 @@ on:
   push:
     branches: [master-n3]
   pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
 
 env:
   DOTNET_VERSION: 10.0.x
@@ -29,6 +32,9 @@ jobs:
 
   Test:
     timeout-minutes: 15
+    # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
+    env:
+      NuGetAudit: 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +82,7 @@ jobs:
         show: "all"
 
   PublishMyGet:
-    if: github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: [Test]
     runs-on: ubuntu-latest
     steps:
@@ -98,9 +104,12 @@ jobs:
         MYGET_TOKEN: ${{ secrets.MYGET_TOKEN }}
         
   Release:
-    if: github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
     - name: Checkout
       uses: actions/checkout@v6
@@ -128,10 +137,16 @@ jobs:
       uses: actions/setup-dotnet@v5
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: NuGet login (OIDC)
+      if: steps.check_tag.outputs.statusCode == '404'
+      id: login
+      uses: NuGet/login@v1.2.0
+      with:
+        user: ${{ secrets.NUGET_USER }}
     - name: Publish to NuGet
       if: steps.check_tag.outputs.statusCode == '404'
       run: |
         dotnet pack -o out -c Release
         dotnet nuget push out/*.nupkg -s https://api.nuget.org/v3/index.json -k ${NUGET_TOKEN}
       env:
-        NUGET_TOKEN: ${{ secrets.NUGET_TOKEN }}
+        NUGET_TOKEN: ${{ steps.login.outputs.NUGET_API_KEY }}

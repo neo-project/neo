@@ -163,8 +163,9 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void SetPrice_NonPositive_Throws()
         {
+            var committee = NativeContract.NEO.GetCommitteeAddress(_snapshot);
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
-                NativeContract.Oracle.Call(_snapshot, "setPrice",
+                NativeContract.Oracle.Call(_snapshot, new Nep17NativeContractExtensions.ManualWitness(committee), null, "setPrice",
                     new ContractParameter(ContractParameterType.Integer) { Value = 0L }));
         }
 

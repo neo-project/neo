@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Wallets;
 using System;
 using System.Globalization;
+using System.Text;
 
 namespace Neo.UnitTests.Wallets
 {
@@ -281,6 +282,24 @@ namespace Neo.UnitTests.Wallets
             {
                 var created = Mnemonic.Create(entropy, new CultureInfo(name));
                 var parsed = Mnemonic.Parse(created.ToString());
+                Assert.AreEqual(created.ToString(), parsed.ToString(), name);
+                Assert.AreSequenceEqual(created.DeriveSeed(), parsed.DeriveSeed());
+            }
+        }
+
+        [TestMethod]
+        public void Parse_ComposedForm_Succeeds()
+        {
+            // The wordlists are stored in NFKD, as BIP-39 requires, but a phrase typed on a
+            // keyboard is usually composed (NFC): "á" as U+00E1, Hangul as precomposed syllables.
+            byte[] entropy = Convert.FromHexString("9e885d952ad362caeb4efe34a8e91bd2");
+            string[] cultures = ["es", "fr", "ja", "ko"];
+            foreach (var name in cultures)
+            {
+                var created = Mnemonic.Create(entropy, new CultureInfo(name));
+                string composed = created.ToString().Normalize(NormalizationForm.FormC);
+                Assert.AreNotEqual(created.ToString(), composed, name);
+                var parsed = Mnemonic.Parse(composed);
                 Assert.AreEqual(created.ToString(), parsed.ToString(), name);
                 Assert.AreSequenceEqual(created.DeriveSeed(), parsed.DeriveSeed());
             }

@@ -16,9 +16,11 @@ using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
 using Neo.Extensions;
+using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
+using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -398,6 +400,38 @@ namespace Neo.UnitTests.Network.P2P
             // Connection.OnReceived catches Exception and Disconnect(true) → Tcp.Abort.
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Version, MakeVersion())));
             connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_BlockAskedForAgain_IsAcceptedOnceMore()
+        {
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var results = CreateTestProbe();
+            s_system.ActorSystem.EventStream.Subscribe(results.Ref, typeof(Blockchain.RelayResult));
+
+            // The genesis block is known to the chain, so relaying it yields a result without persisting anything.
+            var block = NativeContract.Ledger.GetBlock(s_system.StoreView, 0);
+            Assert.IsNotNull(block);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Block, block)));
+            results.FishForMessage(m => m is Blockchain.RelayResult, TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+
+            // A copy that was already received is dropped: the hash of a block leaves its witness out,
+            // so the copy a node sends again is another witness of the same block.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Block, block)));
+            results.ExpectNoMsg(TimeSpan.FromMilliseconds(400), cancellationToken: CancellationToken.None);
+
+            // The node is asked for the block again: one more copy of it is accepted, and verified.
+            remote.Tell(new RemoteNode.ExpectRepeat(block.Hash));
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Block, block)));
+            results.FishForMessage(m => m is Blockchain.RelayResult, TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+
+            // One more copy only.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Block, block)));
+            results.ExpectNoMsg(TimeSpan.FromMilliseconds(400), cancellationToken: CancellationToken.None);
         }
     }
 }

@@ -720,10 +720,8 @@ namespace Neo.UnitTests.SmartContract.Native
 
             // Since Faun the factor is stored with the decimals.
             Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 10));
-            Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 10));
-            // Before Faun the factor is stored without the decimals.
+            // Before Faun the WithDecimals overload still converts legacy storage.
             Assert.AreEqual(305001 * ApplicationEngine.FeeFactor, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 9));
-            Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
         }
 
         [TestMethod]
@@ -973,6 +971,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMaxValidUntilBlockIncrement");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(123, ret.GetInteger());
+            Assert.AreEqual(123u, NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, TestProtocolSettings.Default));
 
             // Update MaxTraceableBlocks value for further test.
             ret = NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committeeMultiSigAddr), block,
@@ -1046,6 +1045,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMillisecondsPerBlock");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(3_000, ret.GetInteger());
+            Assert.AreEqual(TimeSpan.FromMilliseconds(3_000), snapshot.GetTimePerBlock(TestProtocolSettings.Default));
         }
 
         [TestMethod]
@@ -1325,6 +1325,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMaxTraceableBlocks");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(5761, ret.GetInteger());
+            Assert.AreEqual(5761u, NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, TestProtocolSettings.Default));
 
             // Larger value should be prohibited.
             Assert.ThrowsExactly<InvalidOperationException>(() =>
@@ -1485,22 +1486,31 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void TestSetWhiteListFeeContractWhenNotCommittee()
         {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var tx = new Transaction
-            {
-                Version = 0,
-                Nonce = 1,
-                Signers = [new() { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
-                Attributes = [],
-                Witnesses = [new Witness { }],
-                Script = new byte[1],
-                NetworkFee = 0,
-                SystemFee = 0,
-                ValidUntilBlock = 0
-            };
+            var snapshot = _snapshotCache.CloneCache();
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
+                    "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshotCache, settings: TestProtocolSettings.Default);
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "transfer", 4, 10));
+            Assert.Contains("Invalid committee signature", error.Message);
+        }
+
+        [TestMethod]
+        public void TestSetWhiteListFeeContractChecksCommitteeBeforeArgumentConversion()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
+                    "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[1] },
+                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
+
+            Assert.Contains("Invalid committee signature", error.Message);
         }
 
         [TestMethod]
