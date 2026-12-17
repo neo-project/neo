@@ -288,6 +288,7 @@ namespace Neo.Wallets.NEP6
 
         public override WalletAccount Import(string nep2, string passphrase, int N = 16384, int r = 8, int p = 8)
         {
+            if (password == null) throw new InvalidOperationException("Cannot import account: wallet password is not set.");
             KeyPair key = new(GetPrivateKeyFromNEP2(nep2, passphrase, ProtocolSettings.AddressVersion, N, r, p));
             NEP6Contract contract = new()
             {
@@ -296,11 +297,7 @@ namespace Neo.Wallets.NEP6
                 ParameterNames = new[] { "signature" },
                 Deployed = false
             };
-            NEP6Account account;
-            if (Scrypt.N == 16384 && Scrypt.R == 8 && Scrypt.P == 8)
-                account = new NEP6Account(this, contract.ScriptHash, nep2);
-            else
-                account = new NEP6Account(this, contract.ScriptHash, key, passphrase);
+            NEP6Account account = new(this, contract.ScriptHash, key, password.GetClearText());
             account.Contract = contract;
             AddAccount(account);
             return account;
