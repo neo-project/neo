@@ -20,15 +20,15 @@ namespace Neo.SmartContract.Native
         /// Verifies a Falcon-padded-1024 signature over a 32-byte digest.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 16)]
-        public static bool VerifyWithFalconPadded1024(byte[] digest, byte[] pubkey, byte[] signature)
-            => LatticeSignatures.VerifyFalconPadded1024(digest, pubkey, signature);
+        public static bool VerifyWithFalconPadded1024(byte[] digest, ReadOnlyMemory<byte> pubkey, byte[] signature)
+            => LatticeSignatures.VerifyFalconPadded1024(digest, pubkey.ToArray(), signature);
 
         /// <summary>
         /// Verifies an SQIsign-I (p324_3) signature over a 32-byte digest.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 22)]
-        public static bool VerifyWithSQIsignI(byte[] digest, byte[] pubkey, byte[] signature)
-            => SqiSignI.Verify(digest, pubkey, signature);
+        public static bool VerifyWithSQIsignI(byte[] digest, ReadOnlyMemory<byte> pubkey, byte[] signature)
+            => SqiSignI.Verify(digest, pubkey.Span, signature);
 
         /// <summary>
         /// Verifies a UOV-Is-pkc signature over a 32-byte digest using the compressed public key.

@@ -42,15 +42,21 @@ namespace Neo.UnitTests.SmartContract.Native
 
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
-            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280);
+            VerifyDetachedSignature("verifyWithFalconPadded1024", VerifyFalcon, 1793, 1280);
 
         [TestMethod]
         public void VerifyWithSQIsignI() =>
-            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200);
+            VerifyDetachedSignature("verifyWithSQIsignI", VerifySqi, 83, 200);
 
         [TestMethod]
         public void VerifyWithUovIsPkc() =>
             VerifyDetachedSignature("verifyWithUovIsPkc", VerifyUov, 66576, 96);
+
+        private static bool VerifyFalcon(byte[] digest, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithFalconPadded1024(digest, key.AsMemory(), signature);
+
+        private static bool VerifySqi(byte[] digest, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithSQIsignI(digest, key.AsMemory(), signature);
 
         private static bool VerifyUov(byte[] digest, byte[] key, byte[] signature) =>
             CryptoLib.VerifyWithUovIsPkc(digest, key.AsMemory(), signature);
@@ -85,8 +91,8 @@ namespace Neo.UnitTests.SmartContract.Native
         public void RejectUnrelatedSignaturesOfTheExpectedLengths()
         {
             var random = new Random(4927);
-            Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
-            Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
+            Check("verifyWithFalconPadded1024", VerifyFalcon);
+            Check("verifyWithSQIsignI", VerifySqi);
             Check("verifyWithUovIsPkc", VerifyUov);
 
             void Check(string method, Func<byte[], byte[], byte[], bool> verify)
