@@ -67,4 +67,4 @@ The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d01770
 
 ## Origins
 
-The UOV public map follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt the verification formulas and encoding from [the SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [NOTICE](NOTICE) and [the Apache license](LICENSE-APACHE).
+The UOV public map follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt the verification formulas and encoding from [the SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for both projects' copyright notices and license terms.

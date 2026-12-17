@@ -11,6 +11,7 @@
 
 // Public map adapted from https://github.com/r3e-network/uov-is-pkc
 // at 3e88bb71457f446fac66a65e1e5c78a89c51b4d0, Copyright (c) 2026 r3e-network (MIT).
+// See THIRD-PARTY-NOTICES.txt for the license terms.
 
 using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Crypto.Engines;

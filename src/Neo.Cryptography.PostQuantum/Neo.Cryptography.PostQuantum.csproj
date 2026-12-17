@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <None Remove="../../README.md" />
-    <None Update="README.md;NOTICE;LICENSE-APACHE" Pack="true" PackagePath="" />
+    <None Update="README.md;THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />
   </ItemGroup>
 
 </Project>

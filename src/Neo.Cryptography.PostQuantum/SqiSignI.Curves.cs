@@ -9,7 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-// Adapted from the SQIsign reference implementation (Apache-2.0), see NOTICE.
+// Adapted from the SQIsign reference implementation (Apache-2.0). See THIRD-PARTY-NOTICES.txt.
 
 using System;
 using System.Numerics;
