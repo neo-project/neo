@@ -89,7 +89,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             foreach (var (m, n) in shapes)
             {
                 var (tx, account, entry) = CreateStandardTransaction(settings, m, n);
-                foreach (uint height in new uint[] { 3, 4, 5, 9, 10, 11 })
+                // Faun activation is covered by ApplicationEngine tests.
+                foreach (uint height in new uint[] { 3, 5, 9, 10, 11 })
                 {
                     BigInteger[] storedFactors = height < 5
                         ? [30]

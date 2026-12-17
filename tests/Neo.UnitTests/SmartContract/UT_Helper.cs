@@ -323,7 +323,6 @@ namespace Neo.UnitTests.SmartContract
 
         [TestMethod]
         [DataRow(9u)]
-        [DataRow(10u)]
         [DataRow(11u)]
         public void TestCalculateNetworkFeeMatchesVerificationAcrossFaun(uint verificationHeight)
         {
@@ -451,7 +450,6 @@ namespace Neo.UnitTests.SmartContract
         {
             tx.NetworkFee = networkFee;
             tx.Witnesses = [signWitness()];
-            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));

@@ -270,9 +270,8 @@ namespace Neo.SmartContract
                 else
                 {
                     // The values have the decimals stored starting from OnPersist of Faun's block.
-                    // Verification before that persistence still reads the legacy value.
                     _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    if ((trigger == TriggerType.OnPersist || trigger == TriggerType.Verification) && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
+                    if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
                         _execFeeFactor *= FeeFactor;
                 }
 
