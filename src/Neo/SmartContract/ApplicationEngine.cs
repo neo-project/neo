@@ -310,7 +310,7 @@ namespace Neo.SmartContract
         private static ExecutionEngineLimits GetExecutionEngineLimits(ProtocolSettings settings, DataCache snapshotCache, Block? persistingBlock)
         {
             if (snapshotCache is null)
-                return ExecutionEngineLimits.Default with { ExceptionMessageFormat = ExceptionMessageFormat.Debug };
+                return ExecutionEngineLimits.Default;
 
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
             return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
