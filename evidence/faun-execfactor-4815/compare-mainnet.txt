@@ -1,0 +1,44 @@
+Compared 1.000.000 entries, 0 differences
+Compared 2.000.000 entries, 0 differences
+Compared 3.000.000 entries, 0 differences
+Compared 4.000.000 entries, 0 differences
+Compared 5.000.000 entries, 0 differences
+Compared 6.000.000 entries, 0 differences
+Compared 7.000.000 entries, 0 differences
+Compared 8.000.000 entries, 0 differences
+Compared 9.000.000 entries, 0 differences
+Compared 10.000.000 entries, 0 differences
+Compared 11.000.000 entries, 0 differences
+Compared 12.000.000 entries, 0 differences
+Compared 13.000.000 entries, 0 differences
+Compared 14.000.000 entries, 0 differences
+Compared 15.000.000 entries, 0 differences
+Compared 16.000.000 entries, 0 differences
+Compared 17.000.000 entries, 0 differences
+Compared 18.000.000 entries, 0 differences
+Compared 19.000.000 entries, 0 differences
+Compared 20.000.000 entries, 0 differences
+Compared 21.000.000 entries, 0 differences
+Compared 22.000.000 entries, 0 differences
+Compared 23.000.000 entries, 0 differences
+Compared 24.000.000 entries, 0 differences
+Compared 25.000.000 entries, 0 differences
+Compared 26.000.000 entries, 0 differences
+Compared 27.000.000 entries, 0 differences
+Compared 28.000.000 entries, 0 differences
+Compared 29.000.000 entries, 0 differences
+Compared 30.000.000 entries, 0 differences
+Compared 31.000.000 entries, 0 differences
+Compared 32.000.000 entries, 0 differences
+Compared 33.000.000 entries, 0 differences
+Compared 34.000.000 entries, 0 differences
+Compared 35.000.000 entries, 0 differences
+Compared 36.000.000 entries, 0 differences
+Compared 37.000.000 entries, 0 differences
+Compared 38.000.000 entries, 0 differences
+Compared 39.000.000 entries, 0 differences
+Compared 40.000.000 entries, 0 differences
+Entries compared: 40.563.384
+Differences: 0
+Baseline SHA-256: 8704D3D818FCE710E1CB823268AF5D560D466C9A9C80D056C358EC7D97CAB974
+Variant SHA-256: 8704D3D818FCE710E1CB823268AF5D560D466C9A9C80D056C358EC7D97CAB974
