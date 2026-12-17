@@ -23,11 +23,11 @@ SQIsign checks the curve and public basis order before reconstructing the commit
 | CryptoLib method | CPU fee | Relative to ECDSA |
 | --- | ---: | ---: |
 | verifyWithECDsa (baseline) | 32,768 | 1× |
-| verifyWithFalconPadded1024 | 65,536 | 2× |
-| verifyWithUovIsPkc | 524,288 | 16× |
-| verifyWithSQIsignI | 4,194,304 | 128× |
+| verifyWithFalconPadded1024 | 32,768 | 1× |
+| verifyWithUovIsPkc | 32,768 | 1× |
+| verifyWithSQIsignI | 2,097,152 | 64× |
 
-The CPU fees are fixed at HF_Iara. At the default execution fee factor, a single SQIsign-I call costs about 1.26 GAS before invocation overhead. The transaction witness verification budget is 1.5 GAS. The fee does not depend on the message length, so the 4,096-byte cap bounds the hashing work of a single call. The cap is a consensus rule, so every Neo client has to reject longer messages alike.
+The CPU fees are fixed at HF_Iara. At the default execution fee factor, a single SQIsign-I call costs about 0.63 GAS before invocation overhead, so two calls fit in the 1.5 GAS transaction witness verification budget. The fee does not depend on the message length, so the 4,096-byte cap bounds the hashing work of a single call. The cap is a consensus rule, so every Neo client has to reject longer messages alike.
 
 ### Measuring verification costs
 

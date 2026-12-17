@@ -351,9 +351,9 @@ namespace Neo.UnitTests.SmartContract.Native
 
                 var methods = crypto.GetContractMethods(engine).Values
                     .Where(m => m.ActiveIn == Hardfork.HF_Iara).ToDictionary(m => m.Name);
-                Assert.AreEqual(1 << 16, methods["verifyWithFalconPadded1024"].CpuFee);
-                Assert.AreEqual(1 << 22, methods["verifyWithSQIsignI"].CpuFee);
-                Assert.AreEqual(1 << 19, methods["verifyWithUovIsPkc"].CpuFee);
+                Assert.AreEqual(1 << 15, methods["verifyWithFalconPadded1024"].CpuFee);
+                Assert.AreEqual(1 << 21, methods["verifyWithSQIsignI"].CpuFee);
+                Assert.AreEqual(1 << 15, methods["verifyWithUovIsPkc"].CpuFee);
             }
 
             foreach (var method in active.Methods.Skip(original.Length))
