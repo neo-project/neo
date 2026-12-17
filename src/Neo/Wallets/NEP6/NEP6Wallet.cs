@@ -297,8 +297,10 @@ namespace Neo.Wallets.NEP6
                 ParameterNames = new[] { "signature" },
                 Deployed = false
             };
-            NEP6Account account = new(this, contract.ScriptHash, key, password.GetClearText());
-            account.Contract = contract;
+            NEP6Account account = new(this, contract.ScriptHash, key, password.GetClearText())
+            {
+                Contract = contract
+            };
             AddAccount(account);
             return account;
         }
