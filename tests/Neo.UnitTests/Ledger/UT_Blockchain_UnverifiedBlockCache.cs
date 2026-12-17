@@ -268,6 +268,228 @@ namespace Neo.UnitTests.Ledger
             AssertAccounting(blockchain);
         }
 
+        [TestMethod]
+        public void CloserBlockEvictsSeveralFarthestHeights()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var cache = GetCache(blockchain);
+            const int transactionsPerBlock = 64;
+            var accepted = FillCacheToTheByteLimit(blockchain, cache, firstIndex, transactionsPerBlock);
+
+            var cached = new List<uint>();
+            foreach (DictionaryEntry entry in cache) cached.Add((uint)entry.Key!);
+            Assert.IsGreaterThan(1, cached.Count);
+
+            // A closer block that needs more room than the farthest cached height alone can free.
+            var closer = MakeBlock(currentHeight + 2, 5_000_000, 3 * transactionsPerBlock);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, closer));
+            Assert.IsTrue(cache.Contains(closer.Index));
+
+            var evicted = cached.Where(index => !cache.Contains(index)).ToList();
+            var retained = cached.Where(index => cache.Contains(index)).ToList();
+            Assert.IsGreaterThan(1, evicted.Count, "one eviction is not enough for this block");
+            Assert.IsGreaterThan(0, retained.Count);
+            Assert.IsTrue(retained.Max() < evicted.Min(), "the farthest heights must be evicted first");
+            AssertAccounting(blockchain);
+            Assert.AreEqual(accepted - evicted.Count + 1, cache.Count);
+        }
+
+        [TestMethod]
+        public void BlockThatCannotBeAdmittedEvictsNothing()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var cache = GetCache(blockchain);
+            const int transactionsPerBlock = 64;
+            // The heights are spread out, so a height between two cached ones is still free.
+            const uint stride = 2;
+            var accepted = 0;
+
+            while (true)
+            {
+                var candidate = MakeBlock(firstIndex + (uint)accepted * stride,
+                    (uint)(accepted * transactionsPerBlock), transactionsPerBlock);
+                Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, candidate));
+                AssertAccounting(blockchain);
+                if (!cache.Contains(candidate.Index)) break;
+
+                accepted++;
+                Assert.IsLessThan(100, accepted, "the byte limit was not reached");
+            }
+
+            Assert.IsGreaterThan(1, accepted);
+            var sizeBefore = (long)GetField(blockchain, "_unverifiedBlockCacheSize");
+            var countBefore = (int)GetField(blockchain, "_unverifiedBlockCount");
+            var cachedBefore = cache.Count;
+
+            // Only the farthest cached height is above this one, and evicting it does not free enough
+            // room for a block this large: the block is rejected and the cache must be left as it was.
+            var index = firstIndex + (uint)(accepted - 1) * stride - 1;
+            var tooBig = MakeBlock(index, 9_000_000, 12 * transactionsPerBlock);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, tooBig));
+
+            Assert.IsFalse(cache.Contains(tooBig.Index));
+            Assert.AreEqual(cachedBefore, cache.Count);
+            Assert.AreEqual(sizeBefore, (long)GetField(blockchain, "_unverifiedBlockCacheSize"));
+            Assert.AreEqual(countBefore, (int)GetField(blockchain, "_unverifiedBlockCount"));
+            AssertAccounting(blockchain);
+        }
+
+        private static int FillCacheToTheByteLimit(Blockchain blockchain, IDictionary cache, uint firstIndex, int transactionsPerBlock)
+        {
+            var accepted = 0;
+            while (true)
+            {
+                var candidate = MakeBlock(firstIndex + (uint)accepted,
+                    (uint)(accepted * transactionsPerBlock), transactionsPerBlock);
+                Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, candidate));
+                AssertAccounting(blockchain);
+                if (!cache.Contains(candidate.Index)) break;
+
+                accepted++;
+                Assert.IsLessThan(100, accepted, "the byte limit was not reached");
+            }
+
+            Assert.IsGreaterThan(0, accepted);
+            Assert.IsTrue((long)GetField(blockchain, "_unverifiedBlockCacheSize") > 0);
+            return accepted;
+        }
+
+        private static void SendTimer(Akka.TestKit.TestActorRef<TaskManager> taskManager)
+        {
+            var timerType = typeof(TaskManager).GetNestedType("Timer", BindingFlags.NonPublic)!;
+            taskManager.Receive(Activator.CreateInstance(timerType, true)!, ActorRefs.NoSender);
+        }
+
+        private static GetBlockByIndexPayload ExpectBlockRequest(Akka.TestKit.TestProbe peer)
+        {
+            var message = peer.FishForMessage<Message>(
+                m => m.Command == MessageCommand.GetBlockByIndex,
+                TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            return (GetBlockByIndexPayload)message.Payload!;
+        }
+
+        private static bool Covers(GetBlockByIndexPayload payload, uint index)
+            => payload.IndexStart <= index && index < payload.IndexStart + (uint)payload.Count;
+
+        private static void AssertNoRequestForHeight(Akka.TestKit.TestProbe peer, uint index)
+        {
+            while (peer.ReceiveOne(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None) is { } message)
+            {
+                if (message is not Message request || request.Command != MessageCommand.GetBlockByIndex) continue;
+                Assert.IsFalse(Covers((GetBlockByIndexPayload)request.Payload!, index),
+                    "the deferred height must not be requested while the cache is full");
+            }
+        }
+
+        [TestMethod]
+        public void TaskManagerDefersCapacityRejectedHeightUntilTheCacheHasRoom()
+        {
+            var system = TestBlockchain.GetSystem();
+            var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
+            var peer = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var actor = taskManager.UnderlyingActor;
+
+            var version = new VersionPayload
+            {
+                UserAgent = "cache-test",
+                Nonce = 3,
+                Network = TestProtocolSettings.Default.Network,
+                Timestamp = 1,
+                Version = LocalNode.ProtocolVersion,
+                Capabilities = [new FullNodeCapability(currentHeight + 2)]
+            };
+            taskManager.Receive(new TaskManager.Register(version), peer.Ref);
+            // Registration requests headers from the peer; drain that message.
+            _ = peer.ReceiveOne(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+
+            var sessions = (Dictionary<IActorRef, TaskSession>)typeof(TaskManager)
+                .GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var knownHashes = (HashSetCache<UInt256>)typeof(TaskManager)
+                .GetField("_knownHashes", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var session = sessions[peer.Ref];
+
+            var block = MakeBlock(currentHeight + 2, 70_000);
+            session.ReceivedBlockHashes[block.Index] = block.Hash;
+            knownHashes.TryAdd(block.Hash);
+
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref, CapacityRejected: true), ActorRefs.NoSender);
+            var repeat = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, repeat.Hash);
+            Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
+
+            // An inventory announcement for the same hash must not request it either.
+            taskManager.Receive(new TaskManager.NewTasks(InvPayload.Create(InventoryType.Block, [block.Hash])), peer.Ref);
+            Assert.IsFalse(session.DeferredTasks.ContainsKey(block.Hash));
+            Assert.IsFalse(session.AvailableTasks.Contains(block.Hash));
+            AssertNoRequestForHeight(peer, block.Index);
+
+            // The task timer must not ask for the height again while the cache is still full.
+            for (var i = 0; i < 3; i++)
+            {
+                SendTimer(taskManager);
+                AssertNoRequestForHeight(peer, block.Index);
+            }
+
+            // An evicted block means the cache made room for a closer one.
+            var evicted = MakeBlock(currentHeight + 5, 80_000);
+            taskManager.Receive(new TaskManager.BlockNotCached(evicted.Hash, evicted.Index, peer.Ref), ActorRefs.NoSender);
+            _ = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+
+            SendTimer(taskManager);
+            Assert.IsTrue(Covers(ExpectBlockRequest(peer), block.Index),
+                "the deferred height must be requested again once the cache has room");
+        }
+
+        [TestMethod]
+        public void TaskManagerReleasesCapacityRejectedHeightWhenTheChainAdvances()
+        {
+            var system = TestBlockchain.GetSystem();
+            var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
+            var peer = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var actor = taskManager.UnderlyingActor;
+
+            var version = new VersionPayload
+            {
+                UserAgent = "cache-test",
+                Nonce = 4,
+                Network = TestProtocolSettings.Default.Network,
+                Timestamp = 1,
+                Version = LocalNode.ProtocolVersion,
+                Capabilities = [new FullNodeCapability(currentHeight + 2)]
+            };
+            taskManager.Receive(new TaskManager.Register(version), peer.Ref);
+            _ = peer.ReceiveOne(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+
+            var sessions = (Dictionary<IActorRef, TaskSession>)typeof(TaskManager)
+                .GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var session = sessions[peer.Ref];
+
+            var block = MakeBlock(currentHeight + 2, 71_000);
+            session.ReceivedBlockHashes[block.Index] = block.Hash;
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref, CapacityRejected: true), ActorRefs.NoSender);
+            _ = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            SendTimer(taskManager);
+            AssertNoRequestForHeight(peer, block.Index);
+
+            // Persisting a block takes its height out of the unverified-block cache.
+            taskManager.Receive(new Blockchain.PersistCompleted(MakeBlock(currentHeight, 72_000)), ActorRefs.NoSender);
+
+            SendTimer(taskManager);
+            Assert.IsTrue(Covers(ExpectBlockRequest(peer), block.Index),
+                "the deferred height must be requested again once the chain advances");
+        }
+
         private static void AwaitClose(Akka.TestKit.TestProbe peer)
         {
             var deadline = DateTime.UtcNow.AddSeconds(5);

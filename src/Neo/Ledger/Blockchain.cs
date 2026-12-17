@@ -192,9 +192,9 @@ namespace Neo.Ledger
             {
                 // The block was not cached. The task manager recorded it as received when it came in, so
                 // tell it to forget that receipt; otherwise the height would be treated as received and
-                // the block would never be requested again. The retry is left to the regular task timer,
-                // so a full cache is not turned into a tight request loop.
-                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source));
+                // the block would never be requested again. The block is not asked for again until the
+                // cache has room for it, so a full cache is not turned into a request loop.
+                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source, CapacityRejected: true));
                 return;
             }
 
@@ -220,20 +220,37 @@ namespace Neo.Ledger
         /// Makes room for <paramref name="block"/> by evicting the farthest cached heights when the
         /// incoming block is closer, keeping the blocks that are more likely to be needed first.
         /// </summary>
+        /// <remarks>
+        /// The heights to evict are chosen before anything is removed. Evicting them one by one can
+        /// free less than the incoming block needs, and the block would then be rejected after the
+        /// cache was already cut down: a block that cannot be admitted must cost no cached block.
+        /// </remarks>
         private bool TryMakeRoomForUnverifiedBlock(Block block)
         {
             long blockSize = block.Size;
             if (blockSize > MaxUnverifiedBlockCacheSize) return false;
 
-            while (_unverifiedBlockCount >= MaxUnverifiedBlockCount ||
-                _unverifiedBlockCacheSize + blockSize > MaxUnverifiedBlockCacheSize)
+            // Only the heights above the incoming one can be evicted, the farthest first. Accounting
+            // is kept in sync with the cache, so the totals below never go below zero.
+            List<uint> evictions = [];
+            var remainingCount = _unverifiedBlockCount;
+            long remainingSize = _unverifiedBlockCacheSize;
+            foreach (var index in _blockCacheUnverified.Keys.Where(p => p > block.Index).OrderByDescending(p => p))
             {
-                // Accounting is kept in sync with the cache, so the loop is only entered with at
-                // least one cached block and the farthest height is always defined.
-                uint farthestIndex = _blockCacheUnverified.Keys.Max();
-                if (block.Index >= farthestIndex) return false;
-                RemoveUnverifiedBlocksFromCache(farthestIndex, notifyTaskManager: true);
+                if (remainingCount < MaxUnverifiedBlockCount &&
+                    remainingSize + blockSize <= MaxUnverifiedBlockCacheSize) break;
+                var cached = _blockCacheUnverified[index];
+                remainingCount -= cached.Blocks.Count;
+                foreach (var (unverifiedBlock, _) in cached.Blocks) remainingSize -= unverifiedBlock.Size;
+                evictions.Add(index);
             }
+
+            // Even with every eligible height evicted there is no room: nothing is removed.
+            if (remainingCount >= MaxUnverifiedBlockCount ||
+                remainingSize + blockSize > MaxUnverifiedBlockCacheSize) return false;
+
+            foreach (var index in evictions)
+                RemoveUnverifiedBlocksFromCache(index, notifyTaskManager: true);
             return true;
         }
 
