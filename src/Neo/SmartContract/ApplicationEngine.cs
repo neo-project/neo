@@ -46,7 +46,6 @@ namespace Neo.SmartContract
         public const long TestModeGas = 20_00000000;
 
         private const uint MaxInvocationStackSizeBeforeIara = 1024;
-        private const uint MaxInvocationStackSizeFromIara = 128;
 
         public delegate void OnInstanceHandlerEvent(ApplicationEngine engine);
         public delegate void OnLogEvent(ApplicationEngine engine, LogEventArgs args);
@@ -314,7 +313,7 @@ namespace Neo.SmartContract
 
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
             return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
-                ? ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeFromIara }
+                ? ExecutionEngineLimits.Default
                 : ExecutionEngineLimits.Default with
                 {
                     MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara,
