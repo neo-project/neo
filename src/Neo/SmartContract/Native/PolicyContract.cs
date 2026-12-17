@@ -595,8 +595,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetExecFeeFactor(ApplicationEngine engine, ulong value)
         {
-            // After FAUN hardfork, the max exec fee factor is with decimals defined in ApplicationEngine.FeeFactor
-            var maxValue = engine.IsHardforkEnabled(Hardfork.HF_Faun) ? ApplicationEngine.FeeFactor * MaxExecFeeFactor : MaxExecFeeFactor;
+            var maxValue = ApplicationEngine.FeeFactor * MaxExecFeeFactor;
 
             if (value == 0 || value > maxValue)
                 throw new ArgumentOutOfRangeException(nameof(value), $"ExecFeeFactor must be between [1, {maxValue}], got {value}");
