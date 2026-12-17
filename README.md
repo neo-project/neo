@@ -75,7 +75,7 @@
   <a href="https://deepwiki.com/neo-project/neo">
     <img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki.">
   </a>
-  <a href="https://github.com/neo-project/neo/blob/master/LICENSE">
+  <a href="https://github.com/neo-project/neo/blob/master-n4/LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License.">
   </a>
 </p>
@@ -184,17 +184,17 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
 
 ### Branch Rules
 
-- **`master`** - The NEO-4 development branch.
+- **`master-n4`** - The NEO-4 development branch.
 - **`master-n3`** - The NEO-3 development branch.
 
 ### Pull Request Guidelines
 
-**Important**: All pull requests must be based on the `master` or/and `master-n3` branch.
+**Important**: All pull requests must be based on the `master-n4` or/and `master-n3` branch.
 
-1. **Fork the repository** and create your feature branch from `master` or/and `master-n3`:
+1. **Fork the repository** and create your feature branch from `master-n4` or/and `master-n3`:
    ```bash
-   git checkout master-n3 # or git checkout master
-   git pull origin master-n3 # or git pull origin master
+   git checkout master-n3 # or git checkout master-n4
+   git pull origin master-n3 # or git pull origin master-n4
    git checkout -b feature/your-feature-name # or bugfix/your-bugfix-name
    ```
 
@@ -207,12 +207,12 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
    git commit -m "feature: add new feature description" # or bugfix: fix bug description
    ```
 
-5. **Push to your fork** and create a pull request against the `master` or/and `master-n3` branch:
+5. **Push to your fork** and create a pull request against the `master-n4` or/and `master-n3` branch:
    ```bash
    git push origin feature/your-feature-name # or bugfix/your-bugfix-name
    ```
 
-6. **Create a Pull Request** targeting the `master` or/and `master-n3` branch with:
+6. **Create a Pull Request** targeting the `master-n4` or/and `master-n3` branch with:
    - Clear title and description
    - Reference to any related issues
    - Summary of changes made
@@ -220,12 +220,12 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
 ### Development Workflow
 
 ```
-feature, bugfix, etc. → master or/and master-n3 → release-vX.Y
+feature, bugfix, etc. → master-n4 or/and master-n3 → release-vX.Y
 hotfix → release-vX.Y
 ```
 
-- Feature branches are merged into `master` or/and `master-n3`.
-- Create a release branch from `master` or/and `master-n3` periodically.
+- Feature branches are merged into `master-n4` or/and `master-n3`.
+- Create a release branch from `master-n4` or/and `master-n3` periodically.
 - Only hotfix branches are merged into release branches.
 
 For more detailed contribution guidelines, please check our documentation or reach out to the maintainers.
