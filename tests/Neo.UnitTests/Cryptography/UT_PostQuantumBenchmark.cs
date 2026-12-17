@@ -14,11 +14,16 @@ using Neo.Cryptography.PostQuantum;
 using Neo.Extensions;
 using Neo.Json;
 using Neo.SmartContract.Native;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
+using Org.BouncyCastle.Pqc.Crypto.Falcon;
+using Org.BouncyCastle.Security;
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Arm = System.Runtime.Intrinsics.Arm;
 using X86 = System.Runtime.Intrinsics.X86;
 
@@ -30,22 +35,54 @@ namespace Neo.UnitTests.Cryptography
     [TestCategory("PostQuantum")]
     public class UT_PostQuantumBenchmark
     {
+        private sealed record Vector(byte[] Message, byte[] PublicKey, byte[] Signature);
+        private sealed record Corpus(Vector[] KnownAnswers);
+
         private static readonly JToken s_vectors = JToken.Parse(File.ReadAllBytes(
             Path.Combine("SmartContract", "Native", "TestFile", "post-quantum.json")));
 
-        private static (byte[] Digest, byte[] Key, byte[] Signature) ReadVector(string method)
+        private static readonly Corpus s_sqisign = JsonSerializer.Deserialize<Corpus>(File.ReadAllBytes(
+            Path.Combine("SmartContract", "Native", "TestFile", "sqisign-p324-3.json")));
+
+        private static (byte[] Message, byte[] Key, byte[] Signature) ReadVector(string method)
         {
             var vector = s_vectors[method];
-            return (vector["digest"].AsString().HexToBytes(), vector["pubkey"].AsString().HexToBytes(),
+            return (vector["message"].AsString().HexToBytes(), vector["pubkey"].AsString().HexToBytes(),
                 vector["signature"].AsString().HexToBytes());
         }
 
         [TestMethod]
         public void VerificationTimings()
         {
-            var (uovDigest, uovKey, uovSignature) = ReadVector("verifyWithUovIsPkc");
-            var (sqiDigest, sqiKey, sqiSignature) = ReadVector("verifyWithSQIsignI");
-            var (falDigest, falKey, falSignature) = ReadVector("verifyWithFalconPadded1024");
+            var (uovMessage, uovKey, uovSignature) = ReadVector("verifyWithUovIsPkc");
+            var (sqiMessage, sqiKey, sqiSignature) = ReadVector("verifyWithSQIsignI");
+            var (falMessage, falKey, falSignature) = ReadVector("verifyWithFalconPadded1024");
+
+            // The reference corpus supplies the shortest and the longest available SQIsign messages.
+            var (sqiShortMessage, sqiShortKey, sqiShortSignature) = s_sqisign.KnownAnswers[0];
+            var (sqiLongMessage, sqiLongKey, sqiLongSignature) = s_sqisign.KnownAnswers[^1];
+
+            // Falcon signs in-process, so it can be measured at the exact message sizes of interest.
+            var random = SecureRandom.GetInstance("SHA256PRNG", false);
+            random.SetSeed("Neo Falcon-1024 benchmark"u8.ToArray());
+            var generator = new FalconKeyPairGenerator();
+            generator.Init(new FalconKeyGenerationParameters(random, FalconParameters.falcon_1024));
+            var pair = generator.GenerateKeyPair();
+            byte[] falconKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
+            var falcon36 = new byte[36];
+            var falcon4K = new byte[CryptoLib.MaxPostQuantumMessageBytes];
+
+            byte[] SignFalcon(byte[] input)
+            {
+                var signer = new FalconSigner();
+                signer.Init(true, new ParametersWithRandom(pair.Private, random));
+                var padded = new byte[1280];
+                signer.GenerateSignature(input).CopyTo(padded, 0);
+                return padded;
+            }
+
+            var falcon36Signature = SignFalcon(falcon36);
+            var falcon4KSignature = SignFalcon(falcon4K);
 
             // Use a fixed uncompressed key and let CryptoLib handle decoding and its usual ECDSA cache.
             using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -57,11 +94,15 @@ namespace Neo.UnitTests.Cryptography
             Measurement[] cases =
             [
                 new("ECDSA P-256", 128, () => CryptoLib.VerifyWithECDsaV2(message, pubkey, signature, NamedCurveHash.secp256r1SHA256)),
-                new("UOV-Is-pkc (default)", 128, () => CryptoLib.VerifyWithUovIsPkc(uovDigest, uovKey, uovSignature)),
-                new("UOV-Is-pkc (managed AES)", 128, () => UovIsPkc.VerifyManaged(uovDigest, uovKey, uovSignature)),
-                new("UOV-Is-pkc (reference)", 16, () => UovIsPkc.VerifyPortable(uovDigest, uovKey, uovSignature)),
-                new("Falcon-padded-1024", 128, () => CryptoLib.VerifyWithFalconPadded1024(falDigest, falKey, falSignature)),
-                new("SQIsign-I", 8, () => CryptoLib.VerifyWithSQIsignI(sqiDigest, sqiKey, sqiSignature))
+                new("UOV-Is-pkc (default)", 128, () => CryptoLib.VerifyWithUovIsPkc(uovMessage, uovKey, uovSignature)),
+                new("UOV-Is-pkc (managed AES)", 128, () => UovIsPkc.VerifyManaged(uovMessage, uovKey, uovSignature)),
+                new("UOV-Is-pkc (reference)", 16, () => UovIsPkc.VerifyPortable(uovMessage, uovKey, uovSignature)),
+                new("Falcon-padded-1024", 128, () => CryptoLib.VerifyWithFalconPadded1024(falMessage, falKey, falSignature)),
+                new("Falcon-padded-1024 (36 B message)", 128, () => CryptoLib.VerifyWithFalconPadded1024(falcon36, falconKey, falcon36Signature)),
+                new("Falcon-padded-1024 (4 KiB message)", 128, () => CryptoLib.VerifyWithFalconPadded1024(falcon4K, falconKey, falcon4KSignature)),
+                new("SQIsign-I", 8, () => CryptoLib.VerifyWithSQIsignI(sqiMessage, sqiKey, sqiSignature)),
+                new("SQIsign-I (33 B message)", 8, () => CryptoLib.VerifyWithSQIsignI(sqiShortMessage, sqiShortKey, sqiShortSignature)),
+                new("SQIsign-I (3,300 B message)", 8, () => CryptoLib.VerifyWithSQIsignI(sqiLongMessage, sqiLongKey, sqiLongSignature))
             ];
 
             // Rotate the starting case and warm up all paths before collecting any samples.

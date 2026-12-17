@@ -1,6 +1,6 @@
 # Neo.Cryptography.PostQuantum
 
-This .NET 10 library verifies detached signatures over exactly 32 bytes. It has no chain state, signing keys, native build steps or platform-specific packages. Neo exposes these operations through CryptoLib at HF_Iara. Callers supply the digest without any further framing.
+This .NET 10 library verifies detached signatures over messages of any length. It has no chain state, signing keys, native build steps or platform-specific packages. Neo exposes these operations through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
 
 | CryptoLib method | Public key (bytes) | Signature (bytes) | Encoding |
 | --- | ---: | ---: | --- |
@@ -8,7 +8,7 @@ This .NET 10 library verifies detached signatures over exactly 32 bytes. It has 
 | verifyWithSQIsignI | 83 | 200 | p324_3, direct basis hints only |
 | verifyWithFalconPadded1024 | 1,793 | 1,280 | Falcon-1024 with canonical zero padding |
 
-Each method takes `(digest, pubkey, signature)` and returns a Boolean. For example, `UovIsPkc.Verify(digest, publicKey, signature)` returns true for the corresponding triple in [the test vectors](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/post-quantum.json). Invalid lengths, invalid encodings and signature mismatches return false.
+Each method takes `(message, pubkey, signature)` and returns a Boolean. For example, `UovIsPkc.Verify(message, publicKey, signature)` returns true for the corresponding triple in [the test vectors](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/post-quantum.json). Invalid key and signature lengths, invalid encodings and signature mismatches return false. CryptoLib additionally returns false for a message longer than 4,096 bytes.
 
 SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike. The check is `publicKey[82] < 2 || signature[198] < 2 || signature[199] < 2`, evaluated before any arithmetic.
 
@@ -27,7 +27,7 @@ SQIsign checks the curve and public basis order before reconstructing the commit
 | verifyWithUovIsPkc | 524,288 | 16× |
 | verifyWithSQIsignI | 4,194,304 | 128× |
 
-The CPU fees are fixed at HF_Iara. At the default execution fee factor, a single SQIsign-I call costs about 1.26 GAS before invocation overhead. The transaction witness verification budget is 1.5 GAS.
+The CPU fees are fixed at HF_Iara. At the default execution fee factor, a single SQIsign-I call costs about 1.26 GAS before invocation overhead. The transaction witness verification budget is 1.5 GAS. The fee does not depend on the message length, so the 4,096-byte cap bounds the hashing work of a single call. The cap is a consensus rule, so every Neo client has to reject longer messages alike.
 
 ### Measuring verification costs
 
@@ -58,12 +58,12 @@ All fixtures contain public data only.
 | Test area | Checks |
 | --- | --- |
 | CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1 |
-| SQIsign-I | 100 official p324_3 messages and 65 distinct signed digests, including 16 from sqisign-rs 0.7.0. The public API rejects every variable-length reference message. |
+| SQIsign-I | 100 official p324_3 messages of 33 to 3,300 bytes, verified through CryptoLib, and 65 distinct signed 32-byte messages, including 16 from sqisign-rs 0.7.0. |
 | SQIsign arithmetic | Arithmetic modulo `3 * 2^324 - 1` and its quadratic extension against BigInteger, including canonical ordering, three-product multiplication, inversion and the exact choice of square root |
-| UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default, managed and reference evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); because CryptoLib accepts only a 32-byte digest, the signed message is SHA3-256 of the 33-byte KAT message and the signature is produced by the pqov-compatible reference signer. |
+| UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default, managed and reference evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); the available reference signature is over SHA3-256 of the 33-byte KAT message, so the vector keeps that digest as its message and the signature is produced by the pqov-compatible reference signer. |
 | Falcon | Independent public vectors and managed signing round trips. Each Falcon coefficient ends with a one bit, so the last byte of compressed data is nonzero. |
 
-The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d017708db403bf83977fa70770fc4f7f9e9ff21/KAT/PQCsignKAT_270_SQIsign_p324_3.rsp) contains messages of 33 to 3,300 bytes. The tests use the public key, message and first 200 bytes of each signed message. They call the internal verifier for these messages and exercise the 32-byte restriction separately through CryptoLib. The 65 digest cases consist of five in the CryptoLib fixture and 60 additional cases. The test project requires neither signing tools nor network access to load the vectors.
+The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d017708db403bf83977fa70770fc4f7f9e9ff21/KAT/PQCsignKAT_270_SQIsign_p324_3.rsp) contains messages of 33 to 3,300 bytes. The tests use the public key, message and first 200 bytes of each signed message. They verify these messages through CryptoLib, whose 4,096-byte cap covers the whole set. The 65 32-byte cases consist of five in the CryptoLib fixture and 60 additional cases. The test project requires neither signing tools nor network access to load the vectors.
 
 ## Origins
 

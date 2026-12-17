@@ -33,16 +33,18 @@ namespace Neo.UnitTests.Cryptography
             File.ReadAllBytes(Path.Combine("SmartContract", "Native", "TestFile", "sqisign-p324-3.json")));
 
         [TestMethod]
-        public void ReferenceMessagesAreValidOutsideTheDigestApi()
+        public void ReferenceMessagesVerifyThroughCryptoLib()
         {
             Assert.HasCount(100, s_vectors.KnownAnswers);
             for (var i = 0; i < s_vectors.KnownAnswers.Length; i++)
             {
                 var (message, key, signature) = s_vectors.KnownAnswers[i];
                 Assert.HasCount(33 * (i + 1), message);
-                Assert.IsTrue(SqiSignI.VerifyMessage(message, key, signature), $"KAT {i}");
-                Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(message, key, signature), $"KAT {i}");
+                Assert.IsTrue(SqiSignI.Verify(message, key, signature), $"KAT {i}");
+                Assert.IsTrue(CryptoLib.VerifyWithSQIsignI(message, key, signature), $"KAT {i}");
             }
+            // The longest reference message stays inside the CryptoLib cap.
+            Assert.IsTrue(s_vectors.KnownAnswers[^1].Message.Length <= CryptoLib.MaxPostQuantumMessageBytes);
         }
 
         [TestMethod]

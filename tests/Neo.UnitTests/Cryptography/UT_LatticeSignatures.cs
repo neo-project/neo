@@ -30,8 +30,8 @@ namespace Neo.UnitTests.Cryptography
         [DataRow(20, 0)] // The terminator ends exactly on the byte boundary.
         public void FalconPreservesFinalCoefficient(int firstByte, int unusedBits)
         {
-            var digest = new byte[32];
-            digest[0] = (byte)firstByte;
+            var message = new byte[32];
+            message[0] = (byte)firstByte;
             var random = SecureRandom.GetInstance("SHA256PRNG", false);
             random.SetSeed("Neo Falcon-1024 interoperability"u8.ToArray());
             var generator = new FalconKeyPairGenerator();
@@ -39,9 +39,9 @@ namespace Neo.UnitTests.Cryptography
             var pair = generator.GenerateKeyPair();
             var signer = new FalconSigner();
             signer.Init(true, new ParametersWithRandom(pair.Private, random));
-            var raw = signer.GenerateSignature(digest);
+            var raw = signer.GenerateSignature(message);
             signer.Init(false, pair.Public);
-            Assert.IsTrue(signer.VerifySignature(digest, raw));
+            Assert.IsTrue(signer.VerifySignature(message, raw));
 
             // The last coefficient ends in a one bit, even with seven unused low bits.
             Assert.AreEqual(unusedBits, BitOperations.TrailingZeroCount((uint)raw[^1]));
@@ -49,15 +49,45 @@ namespace Neo.UnitTests.Cryptography
             Assert.IsLessThanOrEqualTo(padded.Length, raw.Length);
             raw.CopyTo(padded, 0);
             byte[] publicKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
-            Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(digest, publicKey, padded));
+            Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded));
 
             // CryptoLib can receive a key at a nonzero offset in a larger VM buffer.
             byte[] buffer = [0xff, .. publicKey, 0xff];
             var key = buffer.AsMemory(1, publicKey.Length);
-            Assert.IsTrue(CryptoLib.VerifyWithFalconPadded1024(digest, key, padded));
+            Assert.IsTrue(CryptoLib.VerifyWithFalconPadded1024(message, key, padded));
             padded[raw.Length - 1] = 0;
-            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(digest, publicKey, padded));
-            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, padded));
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded));
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(message, key, padded));
+        }
+
+        [TestMethod]
+        public void FalconAcceptsMessagesUpToTheCap()
+        {
+            var random = SecureRandom.GetInstance("SHA256PRNG", false);
+            random.SetSeed("Neo Falcon-1024 message lengths"u8.ToArray());
+            var generator = new FalconKeyPairGenerator();
+            generator.Init(new FalconKeyGenerationParameters(random, FalconParameters.falcon_1024));
+            var pair = generator.GenerateKeyPair();
+            byte[] publicKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
+
+            // CryptoLib caps the message; the library itself accepts any length.
+            foreach (var length in new[] { 36, CryptoLib.MaxPostQuantumMessageBytes, CryptoLib.MaxPostQuantumMessageBytes + 1 })
+            {
+                var message = new byte[length];
+                for (var i = 0; i < message.Length; i++)
+                    message[i] = (byte)i;
+
+                var signer = new FalconSigner();
+                signer.Init(true, new ParametersWithRandom(pair.Private, random));
+                var padded = new byte[1280];
+                var raw = signer.GenerateSignature(message);
+                Assert.IsTrue(raw.Length <= padded.Length, $"signature length {raw.Length}");
+                raw.CopyTo(padded, 0);
+
+                Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded), $"library, {length} bytes");
+                Assert.AreEqual(length <= CryptoLib.MaxPostQuantumMessageBytes,
+                    CryptoLib.VerifyWithFalconPadded1024(message, publicKey, padded), $"CryptoLib, {length} bytes");
+            }
         }
     }
 }

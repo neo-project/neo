@@ -33,10 +33,10 @@ namespace Neo.UnitTests.SmartContract.Native
         private static readonly JToken s_vectors = JToken.Parse(File.ReadAllBytes(
             Path.Combine("SmartContract", "Native", "TestFile", "post-quantum.json")));
 
-        private static (byte[] Digest, byte[] Key, byte[] Signature) ReadVector(string method)
+        private static (byte[] Message, byte[] Key, byte[] Signature) ReadVector(string method)
         {
             var vector = s_vectors[method];
-            return (vector["digest"].AsString().HexToBytes(), vector["pubkey"].AsString().HexToBytes(),
+            return (vector["message"].AsString().HexToBytes(), vector["pubkey"].AsString().HexToBytes(),
                 vector["signature"].AsString().HexToBytes());
         }
 
@@ -52,25 +52,25 @@ namespace Neo.UnitTests.SmartContract.Native
         public void VerifyWithUovIsPkc() =>
             VerifyDetachedSignature("verifyWithUovIsPkc", VerifyUov, 66576, 96);
 
-        private static bool VerifyFalcon(byte[] digest, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithFalconPadded1024(digest, key.AsMemory(), signature);
+        private static bool VerifyFalcon(byte[] message, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithFalconPadded1024(message, key.AsMemory(), signature);
 
-        private static bool VerifySqi(byte[] digest, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithSQIsignI(digest, key.AsMemory(), signature);
+        private static bool VerifySqi(byte[] message, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithSQIsignI(message, key.AsMemory(), signature);
 
-        private static bool VerifyUov(byte[] digest, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithUovIsPkc(digest, key.AsMemory(), signature);
+        private static bool VerifyUov(byte[] message, byte[] key, byte[] signature) =>
+            CryptoLib.VerifyWithUovIsPkc(message, key.AsMemory(), signature);
 
         private static void VerifyDetachedSignature(string method, Func<byte[], byte[], byte[], bool> verify,
             int keySize, int signatureSize)
         {
-            var (digest, key, signature) = ReadVector(method);
-            Assert.HasCount(32, digest);
+            var (message, key, signature) = ReadVector(method);
+            Assert.HasCount(32, message);
             Assert.HasCount(keySize, key);
             Assert.HasCount(signatureSize, signature);
-            Assert.IsTrue(verify(digest, key, signature));
+            Assert.IsTrue(verify(message, key, signature));
 
-            byte[][] args = [digest, key, signature];
+            byte[][] args = [message, key, signature];
             for (int i = 0; i < args.Length; i++)
             {
                 var original = args[i];
@@ -81,10 +81,10 @@ namespace Neo.UnitTests.SmartContract.Native
                 }
                 args[i] = original;
                 original[0] ^= 1;
-                Assert.IsFalse(verify(digest, key, signature));
+                Assert.IsFalse(verify(message, key, signature));
                 original[0] ^= 1;
             }
-            Assert.IsTrue(verify(digest, key, signature));
+            Assert.IsTrue(verify(message, key, signature));
         }
 
         [TestMethod]
@@ -97,27 +97,42 @@ namespace Neo.UnitTests.SmartContract.Native
 
             void Check(string method, Func<byte[], byte[], byte[], bool> verify)
             {
-                var (digest, key, signature) = ReadVector(method);
+                var (message, key, signature) = ReadVector(method);
                 // Keep a valid key and the encoding prefix so length and header checks alone cannot pass the test.
                 for (var i = 0; i < 1000; i++)
                 {
                     random.NextBytes(signature.AsSpan(1));
-                    Assert.IsFalse(verify(digest, key, signature), $"{method}, sample {i}");
+                    Assert.IsFalse(verify(message, key, signature), $"{method}, sample {i}");
                 }
+            }
+        }
+
+        [TestMethod]
+        public void MessagesAboveTheCapAreRejected()
+        {
+            var over = new byte[CryptoLib.MaxPostQuantumMessageBytes + 1];
+            Check("verifyWithFalconPadded1024", VerifyFalcon);
+            Check("verifyWithSQIsignI", VerifySqi);
+            Check("verifyWithUovIsPkc", VerifyUov);
+
+            void Check(string method, Func<byte[], byte[], byte[], bool> verify)
+            {
+                var (_, key, signature) = ReadVector(method);
+                Assert.IsFalse(verify(over, key, signature), method);
             }
         }
 
         [TestMethod]
         public void UovPortableMatchesDefault()
         {
-            var (digest, key, signature) = ReadVector("verifyWithUovIsPkc");
-            Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
+            var (message, key, signature) = ReadVector("verifyWithUovIsPkc");
+            Assert.IsTrue(UovIsPkc.VerifyPortable(message, key, signature));
             foreach (var (input, index) in new[] { (key, 15), (key, 16), (key, key.Length - 1),
-                (signature, 79), (signature, 80), (digest, 31) })
+                (signature, 79), (signature, 80), (message, 31) })
             {
                 input[index] ^= 1;
-                Assert.IsFalse(UovIsPkc.VerifyPortable(digest, key, signature));
-                Assert.IsFalse(UovIsPkc.Verify(digest, key, signature));
+                Assert.IsFalse(UovIsPkc.VerifyPortable(message, key, signature));
+                Assert.IsFalse(UovIsPkc.Verify(message, key, signature));
                 input[index] ^= 1;
             }
         }
@@ -153,42 +168,42 @@ namespace Neo.UnitTests.SmartContract.Native
             // Both square classes of A and different parities of the two scalar pairs.
             for (int i = 1; i <= 4; i++)
             {
-                var (digest, key, signature) = ReadVector($"sqisignBasis{i}");
-                Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
+                var (message, key, signature) = ReadVector($"sqisignBasis{i}");
+                Assert.IsTrue(SqiSignI.Verify(message, key, signature));
                 signature[182] ^= 1;
-                Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+                Assert.IsFalse(SqiSignI.Verify(message, key, signature));
             }
         }
 
         [TestMethod]
         public void SQIsignRejectsInvalidBasis()
         {
-            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var (message, key, signature) = ReadVector("verifyWithSQIsignI");
             var wrongHint = key.ToArray();
             wrongHint[^1] ^= 1;
-            Assert.IsFalse(SqiSignI.Verify(digest, wrongHint, signature));
+            Assert.IsFalse(SqiSignI.Verify(message, wrongHint, signature));
             foreach (int offset in new[] { 82, 107, 132, 157 })
             {
                 var invalid = signature.ToArray();
                 invalid.AsSpan(offset, 25).Clear();
                 invalid[offset + 24] = 0x40; // 2^198
-                Assert.IsFalse(SqiSignI.Verify(digest, key, invalid));
+                Assert.IsFalse(SqiSignI.Verify(message, key, invalid));
             }
             signature.AsSpan(82, 100).Clear();
-            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            Assert.IsFalse(SqiSignI.Verify(message, key, signature));
             signature[106] = 0x20;
             signature[131] = 0x20;
             signature[156] = 0x20;
             signature[181] = 0x20;
-            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            Assert.IsFalse(SqiSignI.Verify(message, key, signature));
             signature[82] = 1; // first nonzero entry above the normalization midpoint
-            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            Assert.IsFalse(SqiSignI.Verify(message, key, signature));
         }
 
         [TestMethod]
         public void SQIsignRejectsEquivalentNegativeMatrix()
         {
-            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var (message, key, signature) = ReadVector("verifyWithSQIsignI");
             var order = BigInteger.One << 198;
             for (var offset = 82; offset < 182; offset += 25)
             {
@@ -197,13 +212,13 @@ namespace Neo.UnitTests.SmartContract.Native
                 bytes.Clear();
                 Assert.IsTrue(((order - entry) % order).TryWriteBytes(bytes, out _, isUnsigned: true));
             }
-            Assert.IsFalse(SqiSignI.Verify(digest, key, signature));
+            Assert.IsFalse(SqiSignI.Verify(message, key, signature));
         }
 
         [TestMethod]
         public void SQIsignRejectsDegenerateCurvesAndKernels()
         {
-            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var (message, key, signature) = ReadVector("verifyWithSQIsignI");
             var prime = (new BigInteger(3) << 324) - 1;
             foreach (var a in new BigInteger[] { 0, 1, 2, prime - 2, prime - 1 })
             {
@@ -211,12 +226,12 @@ namespace Neo.UnitTests.SmartContract.Native
                 alteredKey.AsSpan(0, 82).Clear();
                 Assert.IsTrue(a.TryWriteBytes(alteredKey, out _, isUnsigned: true));
                 alteredKey[^1] |= 1;
-                Assert.IsFalse(SqiSignI.Verify(digest, alteredKey, signature));
+                Assert.IsFalse(SqiSignI.Verify(message, alteredKey, signature));
 
                 var alteredSignature = signature.ToArray();
                 alteredSignature.AsSpan(0, 82).Clear();
                 Assert.IsTrue(a.TryWriteBytes(alteredSignature, out _, isUnsigned: true));
-                Assert.IsFalse(SqiSignI.Verify(digest, key, alteredSignature));
+                Assert.IsFalse(SqiSignI.Verify(message, key, alteredSignature));
             }
             // The first column gives [k]P with zero Q coefficient.
             foreach (var k in new byte[] { 0, 1, 2, 3, 6 })
@@ -225,31 +240,31 @@ namespace Neo.UnitTests.SmartContract.Native
                 altered.AsSpan(82, 25).Clear();
                 altered.AsSpan(132, 25).Clear();
                 altered[82] = k;
-                Assert.IsFalse(SqiSignI.Verify(digest, key, altered));
+                Assert.IsFalse(SqiSignI.Verify(message, key, altered));
             }
         }
 
         [TestMethod]
         public void FalconRequiresCanonicalPadding()
         {
-            var (digest, key, signature) = ReadVector("verifyWithFalconPadded1024");
+            var (message, key, signature) = ReadVector("verifyWithFalconPadded1024");
             signature[^1] = 1;
-            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, signature));
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(message, key, signature));
             signature.AsSpan(41).Clear();
-            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, signature));
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(message, key, signature));
         }
 
         [TestMethod]
         public void SQIsignRequiresDirectHintsAndCanonicalFields()
         {
-            var (digest, key, signature) = ReadVector("verifyWithSQIsignI");
+            var (message, key, signature) = ReadVector("verifyWithSQIsignI");
             foreach (var (input, index) in new[] { (key, 82), (signature, 198), (signature, 199) })
             {
                 var original = input[index];
                 for (byte hint = 0; hint < 2; hint++)
                 {
                     input[index] = hint;
-                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(message, key, signature));
                 }
                 input[index] = original;
             }
@@ -262,9 +277,9 @@ namespace Neo.UnitTests.SmartContract.Native
                     var original = field.ToArray();
                     field.Fill(0xff);
                     field[^1] = 0x2f; // p = 3 * 2^324 - 1
-                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(message, key, signature));
                     field[^1] = 0x30;
-                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
+                    Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(message, key, signature));
                     original.CopyTo(field);
                 }
             }
@@ -300,10 +315,10 @@ namespace Neo.UnitTests.SmartContract.Native
                 Transactions = []
             };
 
-            bool? Invoke(uint index, string method, byte[] digest, byte[] key, byte[] signature)
+            bool? Invoke(uint index, string method, byte[] message, byte[] key, byte[] signature)
             {
                 using var script = new ScriptBuilder();
-                script.EmitDynamicCall(crypto.Hash, method, CallFlags.ReadOnly, digest, key, signature);
+                script.EmitDynamicCall(crypto.Hash, method, CallFlags.ReadOnly, message, key, signature);
                 using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(),
                     BlockAt(index), settings);
                 engine.LoadScript(script.ToArray());
@@ -323,8 +338,8 @@ namespace Neo.UnitTests.SmartContract.Native
             foreach (var method in active.Methods.Skip(original.Length))
             {
                 Assert.IsNull(before.GetMethod(method.Name, 3));
-                var (digest, key, signature) = ReadVector(method.Name);
-                Assert.IsNull(Invoke(height - 1, method.Name, digest, key, signature));
+                var (message, key, signature) = ReadVector(method.Name);
+                Assert.IsNull(Invoke(height - 1, method.Name, message, key, signature));
             }
 
             using (var script = new ScriptBuilder())
@@ -345,11 +360,11 @@ namespace Neo.UnitTests.SmartContract.Native
             {
                 Assert.IsTrue(method.Safe);
                 Assert.AreEqual(ContractParameterType.Boolean, method.ReturnType);
-                var (digest, key, signature) = ReadVector(method.Name);
-                Assert.AreEqual(true, Invoke(height, method.Name, digest, key, signature));
-                Assert.AreEqual(true, Invoke(height + 1, method.Name, digest, key, signature));
-                digest[0] ^= 1;
-                Assert.AreEqual(false, Invoke(height + 1, method.Name, digest, key, signature));
+                var (message, key, signature) = ReadVector(method.Name);
+                Assert.AreEqual(true, Invoke(height, method.Name, message, key, signature));
+                Assert.AreEqual(true, Invoke(height + 1, method.Name, message, key, signature));
+                message[0] ^= 1;
+                Assert.AreEqual(false, Invoke(height + 1, method.Name, message, key, signature));
             }
         }
     }

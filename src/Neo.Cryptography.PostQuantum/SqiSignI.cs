@@ -32,12 +32,8 @@ namespace Neo.Cryptography.PostQuantum
         private const int ScalarBytes = 25;
         private const int ChallengeBytes = 16;
 
-        /// <summary>Verifies a detached 200-byte signature over a 32-byte digest.</summary>
-        public static bool Verify(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => digest.Length == 32 && VerifyMessage(digest, publicKey, signature);
-
-        // The p324_3 transcript accepts variable-length messages. Neo only exposes digest verification.
-        internal static bool VerifyMessage(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+        /// <summary>Verifies a detached 200-byte signature over a message of any length.</summary>
+        public static bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
         {
             if (publicKey.Length != CurveBytes + 1 || signature.Length != 200)
                 return false;

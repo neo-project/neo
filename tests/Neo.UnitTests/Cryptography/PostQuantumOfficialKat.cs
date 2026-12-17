@@ -14,10 +14,10 @@ namespace Neo.UnitTests.Cryptography
     // UOV-Is-pkc vector built on the official pqov NIST round-3 KAT count 0 key pair
     // (OV(16,160,64)-pkc, PQCgenKAT_sign.c, PROJ=Is_pkc). The compressed public key is
     // regenerated from the KAT seed 7c9935a0...7f2d and its SHA-256 matches the reference pin
-    // e0f7c8851e0542040e9265964b3079dda4ed6400027172bc9d39bd9625bd85cb. CryptoLib only accepts a
-    // 32-byte digest, so the signed message is SHA3-256 of the 33-byte KAT message; the signature
-    // over that digest and the KAT salt is produced by the pqov-compatible reference signer
-    // (r3e-network/uov-is-pkc, byte-identical to the pqov reference implementation).
+    // e0f7c8851e0542040e9265964b3079dda4ed6400027172bc9d39bd9625bd85cb. The available reference
+    // signature is over SHA3-256 of the 33-byte KAT message, so the vector keeps that digest as its
+    // message; the signature over it and the KAT salt is produced by the pqov-compatible reference
+    // signer (r3e-network/uov-is-pkc, byte-identical to the pqov reference implementation).
     internal static class PostQuantumOfficialKat
     {
         public const string KatDigest = "afaa93992f510b7892aa9a70542e819c73a95f1c7bda6d3f2b2fad23e21e80a6";

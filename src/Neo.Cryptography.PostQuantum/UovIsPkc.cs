@@ -66,22 +66,22 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         /// <summary>
-        /// Verifies a 96-byte signature over a 32-byte digest with a 66,576-byte compressed key.
+        /// Verifies a 96-byte signature over a message of any length with a 66,576-byte compressed key.
         /// The seed regenerates the first two parts of the public map on every call.
         /// </summary>
-        public static bool Verify(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => VerifyCore(digest, publicKey, signature, GetPath());
+        public static bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+            => VerifyCore(message, publicKey, signature, GetPath());
 
-        internal static bool VerifyPortable(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => VerifyCore(digest, publicKey, signature, Path.Portable);
+        internal static bool VerifyPortable(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+            => VerifyCore(message, publicKey, signature, Path.Portable);
 
-        internal static bool VerifyManaged(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
-            => VerifyCore(digest, publicKey, signature, Path.Managed);
+        internal static bool VerifyManaged(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
+            => VerifyCore(message, publicKey, signature, Path.Managed);
 
-        private static bool VerifyCore(ReadOnlySpan<byte> digest, ReadOnlySpan<byte> publicKey,
+        private static bool VerifyCore(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey,
             ReadOnlySpan<byte> signature, Path path)
         {
-            if (digest.Length != 32 || publicKey.Length != SeedBytes + StoredTerms * VectorBytes ||
+            if (publicKey.Length != SeedBytes + StoredTerms * VectorBytes ||
                 signature.Length != Variables / 2 + SaltBytes)
                 return false;
 
@@ -108,7 +108,7 @@ namespace Neo.Cryptography.PostQuantum
 
             Span<byte> expected = stackalloc byte[VectorBytes];
             var shake = new ShakeDigest(256);
-            shake.BlockUpdate(digest);
+            shake.BlockUpdate(message);
             shake.BlockUpdate(signature[^SaltBytes..]);
             shake.OutputFinal(expected);
             return CryptographicOperations.FixedTimeEquals(actual, expected);

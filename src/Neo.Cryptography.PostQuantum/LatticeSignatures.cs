@@ -19,17 +19,17 @@ namespace Neo.Cryptography.PostQuantum
     public static class LatticeSignatures
     {
         /// <summary>
-        /// Verifies a Falcon-padded-1024 signature over a 32-byte digest.
+        /// Verifies a Falcon-padded-1024 signature over a message of any length.
         /// </summary>
-        public static bool VerifyFalconPadded1024(byte[] digest, byte[] pubkey, byte[] signature)
-            => VerifyFalconPadded1024(digest, pubkey.AsSpan(), signature);
+        public static bool VerifyFalconPadded1024(byte[] message, byte[] pubkey, byte[] signature)
+            => VerifyFalconPadded1024(message, pubkey.AsSpan(), signature);
 
         /// <summary>
         /// Verifies a Falcon-padded-1024 signature using a public key supplied as a span.
         /// </summary>
-        public static bool VerifyFalconPadded1024(byte[] digest, ReadOnlySpan<byte> pubkey, byte[] signature)
+        public static bool VerifyFalconPadded1024(byte[] message, ReadOnlySpan<byte> pubkey, byte[] signature)
         {
-            if (digest is not { Length: 32 } || pubkey.Length != 1793 ||
+            if (message is null || pubkey.Length != 1793 ||
                 signature is not { Length: 1280 } || pubkey[0] != 0x0a || signature[0] != 0x3a)
                 return false;
 
@@ -41,7 +41,7 @@ namespace Neo.Cryptography.PostQuantum
 
             var verifier = new FalconSigner();
             verifier.Init(false, new FalconPublicKeyParameters(FalconParameters.falcon_1024, pubkey[1..].ToArray()));
-            return verifier.VerifySignature(digest, compressed.ToArray());
+            return verifier.VerifySignature(message, compressed.ToArray());
         }
     }
 }

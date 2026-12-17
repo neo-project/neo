@@ -42,7 +42,8 @@ namespace Neo.UnitTests.Cryptography
             Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
             Assert.IsTrue(CryptoLib.VerifyWithSQIsignI(digest, key, signature));
 
-            // Wrong lengths are rejected before any arithmetic.
+            // Wrong key and signature lengths are rejected before any arithmetic; a shortened
+            // message is a different message and fails the final comparison.
             Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest[..^1], key, signature));
             Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key[..^1], signature));
             Assert.IsFalse(CryptoLib.VerifyWithSQIsignI(digest, key, signature[..^1]));
@@ -95,7 +96,8 @@ namespace Neo.UnitTests.Cryptography
             Assert.IsTrue(UovIsPkc.VerifyPortable(digest, key, signature));
             Assert.IsTrue(CryptoLib.VerifyWithUovIsPkc(digest, key, signature));
 
-            // Wrong lengths are rejected before the public map is regenerated.
+            // Wrong key and signature lengths are rejected before the public map is regenerated; a
+            // shortened message is a different message and fails the final comparison.
             Assert.IsFalse(CryptoLib.VerifyWithUovIsPkc(digest[..^1], key, signature));
             Assert.IsFalse(CryptoLib.VerifyWithUovIsPkc(digest, key[..^1], signature));
             Assert.IsFalse(CryptoLib.VerifyWithUovIsPkc(digest, key, signature[..^1]));
