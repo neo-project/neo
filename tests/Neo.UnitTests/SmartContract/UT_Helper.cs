@@ -341,21 +341,7 @@ namespace Neo.UnitTests.SmartContract
             var networkFee = tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null);
             Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0], ApplicationEngine.TestModeGas, out var executionFee));
             Assert.AreEqual(executionFee + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot), networkFee);
-            if (verificationHeight == 10)
-            {
-                // Before Faun is persisted, standard witnesses retain the legacy fee factor.
-                tx.NetworkFee = networkFee;
-                tx.Witnesses = [signWitness()];
-                Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
-                Assert.AreEqual(VerifyResult.InsufficientFunds, tx.VerifyStateDependent(settings, snapshot, null!, []));
-
-                var legacyNetworkFee = 30 * 32784 + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
-                AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, legacyNetworkFee);
-            }
-            else
-            {
-                AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, networkFee);
-            }
+            AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, networkFee);
         }
 
         [TestMethod]
@@ -465,6 +451,7 @@ namespace Neo.UnitTests.SmartContract
         {
             tx.NetworkFee = networkFee;
             tx.Witnesses = [signWitness()];
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(settings));
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));

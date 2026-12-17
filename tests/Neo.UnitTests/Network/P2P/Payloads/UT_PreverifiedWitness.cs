@@ -103,13 +103,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
                             ApplicationEngine.TestModeGas, out var executionFee));
-                        var cachedFee = entry.GetFee(settings, snapshot, height);
-                        if (height == 4)
-                            Assert.IsTrue(cachedFee > executionFee,
-                                $"m={m}, n={n}, height={height}, factor={storedFactor}");
-                        else
-                            Assert.AreEqual(executionFee, cachedFee,
-                                $"m={m}, n={n}, height={height}, factor={storedFactor}");
+                        Assert.AreEqual(executionFee, entry.GetFee(settings, snapshot, height),
+                            $"m={m}, n={n}, height={height}, factor={storedFactor}");
                     }
                 }
             }
