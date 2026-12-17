@@ -192,9 +192,9 @@ namespace Neo.Ledger
             {
                 // The block was not cached. The task manager recorded it as received when it came in, so
                 // tell it to forget that receipt; otherwise the height would be treated as received and
-                // the block would never be requested again. The block is not asked for again until the
-                // cache has room for it, so a full cache is not turned into a request loop.
-                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source, CapacityRejected: true));
+                // the block would never be requested again. The retry waits for the chain to advance,
+                // so a full cache is not turned into a request loop.
+                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source));
                 return;
             }
 
@@ -229,6 +229,8 @@ namespace Neo.Ledger
         {
             long blockSize = block.Size;
             if (blockSize > MaxUnverifiedBlockCacheSize) return false;
+            if (_unverifiedBlockCount < MaxUnverifiedBlockCount &&
+                _unverifiedBlockCacheSize + blockSize <= MaxUnverifiedBlockCacheSize) return true;
 
             // Only the heights above the incoming one can be evicted, the farthest first. Accounting
             // is kept in sync with the cache, so the totals below never go below zero.

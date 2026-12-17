@@ -388,7 +388,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TaskManagerDefersCapacityRejectedHeightUntilTheCacheHasRoom()
+        public void TaskManagerKeepsCapacityRejectedHeightsDeferredAfterEviction()
         {
             var system = TestBlockchain.GetSystem();
             var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
@@ -421,7 +421,7 @@ namespace Neo.UnitTests.Ledger
             session.ReceivedBlockHashes[block.Index] = block.Hash;
             knownHashes.TryAdd(block.Hash);
 
-            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref, CapacityRejected: true), ActorRefs.NoSender);
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref), ActorRefs.NoSender);
             var repeat = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
             Assert.AreEqual(block.Hash, repeat.Hash);
             Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
@@ -439,14 +439,20 @@ namespace Neo.UnitTests.Ledger
                 AssertNoRequestForHeight(peer, block.Index);
             }
 
-            // An evicted block means the cache made room for a closer one.
+            // Evicting a farthest block to admit a closer one may leave the cache full.
+            // The evicted height and the previously rejected height must both wait.
             var evicted = MakeBlock(currentHeight + 5, 80_000);
             taskManager.Receive(new TaskManager.BlockNotCached(evicted.Hash, evicted.Index, peer.Ref), ActorRefs.NoSender);
             _ = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
 
+            // Neither hash becomes requestable just because a closer block displaced another one.
+            taskManager.Receive(new TaskManager.NewTasks(InvPayload.Create(InventoryType.Block, [block.Hash, evicted.Hash])), peer.Ref);
+            Assert.IsFalse(session.DeferredTasks.ContainsKey(block.Hash));
+            Assert.IsFalse(session.DeferredTasks.ContainsKey(evicted.Hash));
+            Assert.IsFalse(session.AvailableTasks.Contains(block.Hash));
+            Assert.IsFalse(session.AvailableTasks.Contains(evicted.Hash));
             SendTimer(taskManager);
-            Assert.IsTrue(Covers(ExpectBlockRequest(peer), block.Index),
-                "the deferred height must be requested again once the cache has room");
+            AssertNoRequestForHeight(peer, block.Index);
         }
 
         [TestMethod]
@@ -477,7 +483,7 @@ namespace Neo.UnitTests.Ledger
 
             var block = MakeBlock(currentHeight + 2, 71_000);
             session.ReceivedBlockHashes[block.Index] = block.Hash;
-            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref, CapacityRejected: true), ActorRefs.NoSender);
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref), ActorRefs.NoSender);
             _ = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
             SendTimer(taskManager);
             AssertNoRequestForHeight(peer, block.Index);

@@ -47,9 +47,7 @@ namespace Neo.Network.P2P
         /// <param name="Hash">The hash of the block that was not kept.</param>
         /// <param name="Index">The height of the block that was not kept.</param>
         /// <param name="Source">The node that sent the block, when there is one.</param>
-        /// <param name="CapacityRejected">The block was refused because the unverified-block cache had
-        /// no room for it, as opposed to being evicted to make room for a closer block.</param>
-        internal record BlockNotCached(UInt256 Hash, uint Index, IActorRef? Source, bool CapacityRejected = false);
+        internal record BlockNotCached(UInt256 Hash, uint Index, IActorRef? Source);
 
         private record Timer;
 
@@ -68,7 +66,7 @@ namespace Neo.Network.P2P
         // Retain at most one full inventory announcement beyond the active task budget per peer.
         private const int MaxDeferredTasks = InvPayload.MaxHashesCount;
         // The number of blocks whose retry can be deferred while the unverified-block cache is full.
-        private const int MaxCapacityRejectedBlocks = InvPayload.MaxHashesCount;
+        private const int MaxDeferredUnverifiedBlocks = InvPayload.MaxHashesCount;
 
         private readonly NeoSystem system;
         /// <summary>
@@ -88,14 +86,12 @@ namespace Neo.Network.P2P
         /// </summary>
         private readonly WitnessInvalidCache _witnessInvalidBlocks = new(InvPayload.MaxHashesCount);
         /// <summary>
-        /// The blocks Blockchain had no room for in its unverified-block cache, by hash and by the
-        /// height they were for, and the heights that follow from them. Asking for such a block again
-        /// while the cache is still full only makes a peer send a block that is rejected once more, so
-        /// nothing is requested for these until the cache has room: an eviction, or a persisted block,
-        /// releases them.
+        /// The rejected or evicted blocks, by hash and height. An eviction admits a closer block and
+        /// does not necessarily leave room for the displaced block or any previously rejected block.
+        /// Their retries wait until the chain advances.
         /// </summary>
-        private readonly Dictionary<UInt256, uint> _capacityRejectedBlocks = [];
-        private readonly HashSet<uint> _capacityRejectedIndices = [];
+        private readonly Dictionary<UInt256, uint> _deferredUnverifiedBlocks = [];
+        private readonly HashSet<uint> _deferredUnverifiedIndices = [];
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
@@ -192,7 +188,7 @@ namespace Neo.Network.P2P
 
             foreach (UInt256 hash in payload.Hashes)
             {
-                if (_knownHashes.Contains(hash) || _capacityRejectedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                if (_knownHashes.Contains(hash) || _deferredUnverifiedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
                     continue;
                 if (session.DeferredTasks.Count < MaxDeferredTasks)
                     session.DeferredTasks.TryAdd(hash, payload.Type);
@@ -205,9 +201,8 @@ namespace Neo.Network.P2P
             lastSeenPersistedIndex = block.Index;
             // A copy of the hash is persisted: the receipts of it that follow are not asked for again.
             _witnessInvalidBlocks.Remove(block.Hash);
-            // The chain advanced, which takes the persisted heights out of the unverified-block cache:
-            // the blocks it had no room for can be requested again.
-            ReleaseCapacityRejectedBlocks();
+            // The chain advanced, so deferred blocks can be requested again.
+            ReleaseDeferredUnverifiedBlocks();
 
             foreach (var (actor, session) in sessions)
             {
@@ -246,7 +241,7 @@ namespace Neo.Network.P2P
                     OnRestartTasks(restart.Payload);
                     break;
                 case BlockNotCached notCached:
-                    OnBlockNotCached(notCached.Hash, notCached.Index, notCached.Source, notCached.CapacityRejected);
+                    OnBlockNotCached(notCached.Hash, notCached.Index, notCached.Source);
                     break;
                 case Header[] headers:
                     OnHeaders(headers);
@@ -312,16 +307,12 @@ namespace Neo.Network.P2P
         /// </summary>
         /// <remarks>
         /// A block the cache had no room for is deferred: the task timer would otherwise ask for it on
-        /// every tick, and the peer would keep sending a block that is rejected again. An evicted block
-        /// means the cache made room for a closer one, so the deferred blocks are released.
+        /// every tick. An evicted block is deferred too, since its replacement may leave the cache full.
         /// </remarks>
-        private void OnBlockNotCached(UInt256 hash, uint index, IActorRef? source, bool capacityRejected)
+        private void OnBlockNotCached(UInt256 hash, uint index, IActorRef? source)
         {
             _knownHashes.Remove(hash);
-            if (capacityRejected)
-                DeferCapacityRejectedBlock(hash, index);
-            else
-                ReleaseCapacityRejectedBlocks();
+            DeferUnverifiedBlock(hash, index);
 
             var sourceNotified = false;
             foreach (var (actor, session) in sessions)
@@ -337,38 +328,38 @@ namespace Neo.Network.P2P
         }
 
         /// <summary>
-        /// Defers the retry of a block the unverified-block cache had no room for. Only the heights
+        /// Defers the retry of a block the unverified-block cache could not keep. Only the heights
         /// this actor tracks are deferred, and the number of deferred blocks is capped, so a peer
         /// cannot grow the set without bound by sending blocks at many heights.
         /// </summary>
-        private void DeferCapacityRejectedBlock(UInt256 hash, uint index)
+        private void DeferUnverifiedBlock(UInt256 hash, uint index)
         {
-            if (_capacityRejectedBlocks.ContainsKey(hash) || _capacityRejectedBlocks.Count >= MaxCapacityRejectedBlocks)
+            if (_deferredUnverifiedBlocks.ContainsKey(hash) || _deferredUnverifiedBlocks.Count >= MaxDeferredUnverifiedBlocks)
                 return;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
             if (index <= currentHeight || index - currentHeight > InvPayload.MaxHashesCount) return;
-            _capacityRejectedBlocks.Add(hash, index);
-            _capacityRejectedIndices.Add(index);
+            _deferredUnverifiedBlocks.Add(hash, index);
+            _deferredUnverifiedIndices.Add(index);
         }
 
         /// <summary>
-        /// Releases the deferred blocks: the unverified-block cache has room for them again, so the
-        /// regular task requests can ask for them once more.
+        /// Releases deferred blocks after the chain advances, so regular task requests can ask for
+        /// them once more.
         /// </summary>
-        private void ReleaseCapacityRejectedBlocks()
+        private void ReleaseDeferredUnverifiedBlocks()
         {
-            _capacityRejectedBlocks.Clear();
-            _capacityRejectedIndices.Clear();
+            _deferredUnverifiedBlocks.Clear();
+            _deferredUnverifiedIndices.Clear();
         }
 
         /// <summary>
         /// Stops deferring a block that has been received again.
         /// </summary>
-        private void ForgetCapacityRejectedBlock(UInt256 hash)
+        private void ForgetDeferredUnverifiedBlock(UInt256 hash)
         {
-            if (!_capacityRejectedBlocks.Remove(hash, out var index)) return;
+            if (!_deferredUnverifiedBlocks.Remove(hash, out var index)) return;
             // Another hash deferred at the same height keeps that height deferred.
-            if (!_capacityRejectedBlocks.ContainsValue(index)) _capacityRejectedIndices.Remove(index);
+            if (!_deferredUnverifiedBlocks.ContainsValue(index)) _deferredUnverifiedIndices.Remove(index);
         }
 
         private void OnTaskCompleted(IInventory inventory)
@@ -379,8 +370,8 @@ namespace Neo.Network.P2P
             if (inventory is Block block)
             {
                 globalIndexTasks.Remove(block.Index);
-                // The block is here again, so its retry no longer waits for the cache to have room.
-                ForgetCapacityRejectedBlock(block.Hash);
+                // The block is here again, so its retry no longer waits for the chain to advance.
+                ForgetDeferredUnverifiedBlock(block.Hash);
             }
 
             // Clear the entry from every session, not only the sender's: with
@@ -581,7 +572,7 @@ namespace Neo.Network.P2P
             {
                 if (session.HasTooManyTasks) break;
                 processed.Add(hash);
-                if (_knownHashes.Contains(hash) || _capacityRejectedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                if (_knownHashes.Contains(hash) || _deferredUnverifiedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
                     continue;
                 if (globalInvTasks.ContainsKey(hash))
                 {
@@ -615,9 +606,8 @@ namespace Neo.Network.P2P
             {
                 session.AvailableTasks.Remove(_knownHashes);
                 session.AvailableTasks.Remove(session.InvTasks);
-                // A block whose retry is deferred until the unverified-block cache has room is not
-                // asked for here either.
-                session.AvailableTasks.RemoveWhere(p => _capacityRejectedBlocks.ContainsKey(p));
+                // A block whose retry is deferred until the chain advances is not asked for here.
+                session.AvailableTasks.RemoveWhere(p => _deferredUnverifiedBlocks.ContainsKey(p));
                 // Search any similar hash that is on Singleton's knowledge, which means, on the way or already processed
                 session.AvailableTasks.RemoveWhere(p => NativeContract.Ledger.ContainsBlock(snapshot, p));
                 HashSet<UInt256> hashes = new();
@@ -661,7 +651,7 @@ namespace Neo.Network.P2P
                 uint startHeight = currentHeight + 1;
                 // Bound the scan by uint.MaxValue so it cannot wrap to 0 if every height up to
                 // uint.MaxValue is already tracked (mirrors the endHeight scan guard below).
-                while (startHeight < uint.MaxValue && (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight) || _capacityRejectedIndices.Contains(startHeight))) { startHeight++; }
+                while (startHeight < uint.MaxValue && (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight) || _deferredUnverifiedIndices.Contains(startHeight))) { startHeight++; }
                 // Avoid uint overflow: compare via subtraction (startHeight >= currentHeight here) instead of currentHeight + MaxHashesCount
                 // which can wrap when currentHeight is near uint.MaxValue.
                 // The loop above may leave startHeight == uint.MaxValue still tracked (it stopped there instead of wrapping) so re-check it explicitly rather than assuming it is free.
@@ -669,13 +659,13 @@ namespace Neo.Network.P2P
                     startHeight - currentHeight >= InvPayload.MaxHashesCount ||
                     globalIndexTasks.ContainsKey(startHeight) ||
                     session.ReceivedBlockHashes.ContainsKey(startHeight) ||
-                    _capacityRejectedIndices.Contains(startHeight)) return;
+                    _deferredUnverifiedIndices.Contains(startHeight)) return;
 
                 uint endHeight = startHeight;
                 while (endHeight < uint.MaxValue)
                 {
                     var next = endHeight + 1;
-                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || _capacityRejectedIndices.Contains(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
+                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || _deferredUnverifiedIndices.Contains(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
                         break;
                     endHeight = next;
                 }
