@@ -26,24 +26,24 @@ namespace Neo.SmartContract.Native
         /// Verifies a Falcon-padded-1024 signature over a message of at most 4096 bytes.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15)]
-        public static bool VerifyWithFalconPadded1024(byte[] message, ReadOnlyMemory<byte> pubkey, byte[] signature)
-            => message is { Length: <= MaxPostQuantumMessageBytes } &&
-                LatticeSignatures.VerifyFalconPadded1024(message, pubkey.Span, signature);
+        public static bool VerifyWithFalconPadded1024(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
+            => message.Length <= MaxPostQuantumMessageBytes &&
+                LatticeSignatures.VerifyFalconPadded1024(message, pubkey.Span, signature.Span);
 
         /// <summary>
         /// Verifies an SQIsign-I (p324_3) signature over a message of at most 4096 bytes.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 21)]
-        public static bool VerifyWithSQIsignI(byte[] message, ReadOnlyMemory<byte> pubkey, byte[] signature)
-            => message is { Length: <= MaxPostQuantumMessageBytes } &&
-                SqiSignI.Verify(message, pubkey.Span, signature);
+        public static bool VerifyWithSQIsignI(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
+            => message.Length <= MaxPostQuantumMessageBytes &&
+                SqiSignI.Verify(message.Span, pubkey.Span, signature.Span);
 
         /// <summary>
         /// Verifies a UOV-Is-pkc signature over a message of at most 4096 bytes using the compressed public key.
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 15)]
-        public static bool VerifyWithUovIsPkc(byte[] message, ReadOnlyMemory<byte> pubkey, byte[] signature)
-            => message is { Length: <= MaxPostQuantumMessageBytes } &&
-                UovIsPkc.Verify(message, pubkey.Span, signature);
+        public static bool VerifyWithUovIsPkc(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
+            => message.Length <= MaxPostQuantumMessageBytes &&
+                UovIsPkc.Verify(message.Span, pubkey.Span, signature.Span);
     }
 }

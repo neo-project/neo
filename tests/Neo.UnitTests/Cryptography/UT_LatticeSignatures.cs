@@ -73,7 +73,7 @@ namespace Neo.UnitTests.Cryptography
             byte[] publicKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
 
             // CryptoLib caps the message; the library itself accepts any length.
-            foreach (var length in new[] { 36, CryptoLib.MaxPostQuantumMessageBytes, CryptoLib.MaxPostQuantumMessageBytes + 1 })
+            foreach (var length in new[] { 0, 36, CryptoLib.MaxPostQuantumMessageBytes, CryptoLib.MaxPostQuantumMessageBytes + 1 })
             {
                 var message = new byte[length];
                 for (var i = 0; i < message.Length; i++)
@@ -87,8 +87,9 @@ namespace Neo.UnitTests.Cryptography
                 raw.CopyTo(padded, 0);
 
                 Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded), $"library, {length} bytes");
+                ReadOnlyMemory<byte> input = length == 0 ? ReadOnlyMemory<byte>.Empty : message;
                 Assert.AreEqual(length <= CryptoLib.MaxPostQuantumMessageBytes,
-                    CryptoLib.VerifyWithFalconPadded1024(message, publicKey, padded), $"CryptoLib, {length} bytes");
+                    CryptoLib.VerifyWithFalconPadded1024(input, publicKey, padded), $"CryptoLib, {length} bytes");
             }
         }
 

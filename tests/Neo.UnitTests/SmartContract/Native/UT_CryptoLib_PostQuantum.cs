@@ -40,35 +40,35 @@ namespace Neo.UnitTests.SmartContract.Native
                 vector["signature"].AsString().HexToBytes());
         }
 
+        private delegate bool VerifySignature(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey,
+            ReadOnlyMemory<byte> signature);
+
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
-            VerifyDetachedSignature("verifyWithFalconPadded1024", VerifyFalcon, 1793, 1280);
+            VerifyDetachedSignature("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024, 1793, 1280);
 
         [TestMethod]
         public void VerifyWithSQIsignI() =>
-            VerifyDetachedSignature("verifyWithSQIsignI", VerifySqi, 83, 200);
+            VerifyDetachedSignature("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI, 83, 200);
 
         [TestMethod]
         public void VerifyWithUovIsPkc() =>
-            VerifyDetachedSignature("verifyWithUovIsPkc", VerifyUov, 66576, 96);
+            VerifyDetachedSignature("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc, 66576, 96);
 
-        private static bool VerifyFalcon(byte[] message, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithFalconPadded1024(message, key.AsMemory(), signature);
-
-        private static bool VerifySqi(byte[] message, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithSQIsignI(message, key.AsMemory(), signature);
-
-        private static bool VerifyUov(byte[] message, byte[] key, byte[] signature) =>
-            CryptoLib.VerifyWithUovIsPkc(message, key.AsMemory(), signature);
-
-        private static void VerifyDetachedSignature(string method, Func<byte[], byte[], byte[], bool> verify,
-            int keySize, int signatureSize)
+        private static void VerifyDetachedSignature(string method, VerifySignature verify, int keySize, int signatureSize)
         {
+            static ReadOnlyMemory<byte> Slice(byte[] value)
+            {
+                byte[] buffer = [0xff, .. value, 0xff];
+                return buffer.AsMemory(1, value.Length);
+            }
+
             var (message, key, signature) = ReadVector(method);
             Assert.HasCount(32, message);
             Assert.HasCount(keySize, key);
             Assert.HasCount(signatureSize, signature);
             Assert.IsTrue(verify(message, key, signature));
+            Assert.IsTrue(verify(Slice(message), Slice(key), Slice(signature)));
 
             byte[][] args = [message, key, signature];
             for (int i = 0; i < args.Length; i++)
@@ -91,11 +91,11 @@ namespace Neo.UnitTests.SmartContract.Native
         public void RejectUnrelatedSignaturesOfTheExpectedLengths()
         {
             var random = new Random(4927);
-            Check("verifyWithFalconPadded1024", VerifyFalcon);
-            Check("verifyWithSQIsignI", VerifySqi);
-            Check("verifyWithUovIsPkc", VerifyUov);
+            Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
+            Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
+            Check("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc);
 
-            void Check(string method, Func<byte[], byte[], byte[], bool> verify)
+            void Check(string method, VerifySignature verify)
             {
                 var (message, key, signature) = ReadVector(method);
                 // Keep a valid key and the encoding prefix so length and header checks alone cannot pass the test.
@@ -111,11 +111,11 @@ namespace Neo.UnitTests.SmartContract.Native
         public void MessagesAboveTheCapAreRejected()
         {
             var over = new byte[CryptoLib.MaxPostQuantumMessageBytes + 1];
-            Check("verifyWithFalconPadded1024", VerifyFalcon);
-            Check("verifyWithSQIsignI", VerifySqi);
-            Check("verifyWithUovIsPkc", VerifyUov);
+            Check("verifyWithFalconPadded1024", CryptoLib.VerifyWithFalconPadded1024);
+            Check("verifyWithSQIsignI", CryptoLib.VerifyWithSQIsignI);
+            Check("verifyWithUovIsPkc", CryptoLib.VerifyWithUovIsPkc);
 
-            void Check(string method, Func<byte[], byte[], byte[], bool> verify)
+            void Check(string method, VerifySignature verify)
             {
                 var (_, key, signature) = ReadVector(method);
                 Assert.IsFalse(verify(over, key, signature), method);
