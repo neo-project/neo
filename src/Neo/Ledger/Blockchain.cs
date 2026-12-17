@@ -228,8 +228,8 @@ namespace Neo.Ledger
             while (_unverifiedBlockCount >= MaxUnverifiedBlockCount ||
                 _unverifiedBlockCacheSize + blockSize > MaxUnverifiedBlockCacheSize)
             {
-                if (_blockCacheUnverified.Count == 0) return false;
-
+                // Accounting is kept in sync with the cache, so the loop is only entered with at
+                // least one cached block and the farthest height is always defined.
                 uint farthestIndex = _blockCacheUnverified.Keys.Max();
                 if (block.Index >= farthestIndex) return false;
                 RemoveUnverifiedBlocksFromCache(farthestIndex, notifyTaskManager: true);

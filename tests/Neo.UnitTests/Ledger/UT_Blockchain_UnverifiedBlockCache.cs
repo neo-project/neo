@@ -234,6 +234,55 @@ namespace Neo.UnitTests.Ledger
             AssertAccounting(blockchain);
         }
 
+        [TestMethod]
+        public void DifferentHashesAtSameHeightTrackEachSenderAndRejectConflicts()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchainActor = ActorOfAsTestActorRef(() => new Blockchain(system));
+            var blockchain = blockchainActor.UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var index = currentHeight + 3;
+            var cache = GetCache(blockchain);
+            var firstPeer = CreateTestProbe();
+            var secondPeer = CreateTestProbe();
+
+            var first = MakeBlock(index, 100);
+            var second = MakeBlock(index, 200);
+
+            blockchainActor.Tell(first, firstPeer.Ref);
+            _ = AwaitRelayResult(firstPeer);
+            blockchainActor.Tell(second, secondPeer.Ref);
+            _ = AwaitRelayResult(secondPeer);
+
+            var list = cache[index]!;
+            Assert.AreEqual(2, GetBlocks(list).Count);
+            var nodes = (HashSet<IActorRef>)list.GetType().GetProperty("Nodes")!.GetValue(list)!;
+            Assert.IsTrue(nodes.Contains(secondPeer.Ref));
+
+            // A second distinct hash at the same height from a peer that already proposed a block is
+            // a conflicting proposal and disconnects it.
+            var conflicting = MakeBlock(index, 300);
+            blockchainActor.Tell(conflicting, secondPeer.Ref);
+            AwaitClose(secondPeer);
+            Assert.AreEqual(2, GetBlocks(cache[index]!).Count);
+            AssertAccounting(blockchain);
+        }
+
+        private static void AwaitClose(Akka.TestKit.TestProbe peer)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                var message = peer.ReceiveOne(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+                if (message is Connection.Close close)
+                {
+                    Assert.IsTrue(close.Abort);
+                    return;
+                }
+            }
+            Assert.Fail("the conflicting peer was not disconnected");
+        }
+
         private static Blockchain.RelayResult AwaitRelayResult(Akka.TestKit.TestProbe peer)
         {
             var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -288,6 +337,68 @@ namespace Neo.UnitTests.Ledger
             var repeat = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
             Assert.AreEqual(block.Hash, repeat.Hash);
             peer.ExpectNoMsg(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+        }
+
+        private static void RegisterPeer(Akka.TestKit.TestActorRef<TaskManager> taskManager, Akka.TestKit.TestProbe peer, uint currentHeight, uint nonce)
+        {
+            var version = new VersionPayload
+            {
+                UserAgent = "cache-test",
+                Nonce = nonce,
+                Network = TestProtocolSettings.Default.Network,
+                Timestamp = 1,
+                Version = LocalNode.ProtocolVersion,
+                Capabilities = [new FullNodeCapability(currentHeight + 100)]
+            };
+
+            taskManager.Receive(new TaskManager.Register(version), peer.Ref);
+            // Registration requests headers from the peer; drain that message.
+            _ = peer.ReceiveOne(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void TaskManagerNotifiesSourceAndSkipsUnrelatedSessions()
+        {
+            var system = TestBlockchain.GetSystem();
+            var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
+            var registered = CreateTestProbe();
+            var unrelated = CreateTestProbe();
+            var unregistered = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var actor = taskManager.UnderlyingActor;
+
+            RegisterPeer(taskManager, registered, currentHeight, 1);
+            RegisterPeer(taskManager, unrelated, currentHeight, 2);
+
+            var block = MakeBlock(currentHeight + 2, 60_000);
+            var sessions = (Dictionary<IActorRef, TaskSession>)typeof(TaskManager)
+                .GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var knownHashes = (HashSetCache<UInt256>)typeof(TaskManager)
+                .GetField("_knownHashes", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var session = sessions[registered.Ref];
+
+            // Only one registered peer recorded this block; the other session is unrelated and the
+            // source is a peer that is not registered at all.
+            session.ReceivedBlockHashes[block.Index] = block.Hash;
+            knownHashes.TryAdd(block.Hash);
+
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, unregistered.Ref), ActorRefs.NoSender);
+
+            Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
+            Assert.IsFalse(knownHashes.Contains(block.Hash));
+            var registeredRepeat = registered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, registeredRepeat.Hash);
+            var sourceRepeat = unregistered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, sourceRepeat.Hash);
+            unrelated.ExpectNoMsg(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+
+            // A missing source still clears the receipt and does not throw.
+            session.ReceivedBlockHashes[block.Index] = block.Hash;
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, ActorRefs.NoSender), ActorRefs.NoSender);
+            Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
+            _ = registered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
         }
     }
 }
