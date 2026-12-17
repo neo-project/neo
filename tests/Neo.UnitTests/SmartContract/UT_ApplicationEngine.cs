@@ -57,16 +57,15 @@ namespace Neo.UnitTests.SmartContract
         [DataRow(9u, false)]
         [DataRow(10u, true)]
         [DataRow(11u, true)]
-        public void TestPendingExceptionRefTrackingFromHuyao(uint height, bool enabled)
+        public void TestPendingExceptionRefTrackingFromIara(uint height, bool enabled)
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Huyao")), () => new StorageItem()).Set(10u);
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(10u));
             var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 0);
             block.Header.Index = height;
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, block, TestProtocolSettings.Default);
             Assert.AreEqual(enabled, engine.Limits.EnablePendingExceptionRefTracking);
-            // The invocation stack limit keeps its own Iara gate.
-            Assert.AreEqual(1024u, engine.Limits.MaxInvocationStackSize);
+            Assert.AreEqual(enabled ? 128u : 1024u, engine.Limits.MaxInvocationStackSize);
 
             using var script = new ScriptBuilder();
             script.Emit(OpCode.TRY, new byte[] { 0, 5 });
@@ -89,11 +88,11 @@ namespace Neo.UnitTests.SmartContract
         [DataRow(true, true, OpCode.ENDFINALLY, false)]
         [DataRow(false, true, OpCode.RET, false)]
         [DataRow(true, true, OpCode.RET, false)]
-        public void TestChildSnapshotOnFinallyExit(bool huyao, bool throws, OpCode exit, bool committed)
+        public void TestChildSnapshotOnFinallyExit(bool iara, bool throws, OpCode exit, bool committed)
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
-            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Huyao")), () => new StorageItem())
-                .Set(huyao ? 0u : uint.MaxValue);
+            if (iara)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
 
             using var body = new ScriptBuilder();
             body.EmitPush(new byte[] { 1 });
@@ -123,7 +122,7 @@ namespace Neo.UnitTests.SmartContract
             caller.Nef.Tokens = [new MethodToken { Hash = callee.Hash, Method = "write", CallFlags = CallFlags.All }];
             caller.Nef.CheckSum = NefFile.ComputeChecksum(caller.Nef);
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
-            Assert.AreEqual(huyao, engine.Limits.EnablePendingExceptionRefTracking);
+            Assert.AreEqual(iara, engine.Limits.EnablePendingExceptionRefTracking);
             engine.LoadContract(caller, caller.Manifest.Abi.GetMethod("main", 0), CallFlags.All);
             Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
             Assert.AreEqual(committed, snapshot.Contains(StorageKey.Create(callee.Id, 42)));
