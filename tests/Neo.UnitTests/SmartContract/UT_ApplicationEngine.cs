@@ -54,10 +54,86 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(9u, false)]
+        [DataRow(10u, true)]
+        [DataRow(11u, true)]
+        public void TestPendingExceptionRefTrackingFromIara(uint height, bool enabled)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(10u));
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 0);
+            block.Header.Index = height;
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, block, TestProtocolSettings.Default);
+            Assert.AreEqual(enabled, engine.Limits.EnablePendingExceptionRefTracking);
+            Assert.AreEqual(enabled ? 128u : 1024u, engine.Limits.MaxInvocationStackSize);
+
+            using var script = new ScriptBuilder();
+            script.Emit(OpCode.TRY, new byte[] { 0, 5 });
+            script.Emit(OpCode.PUSH1);
+            script.Emit(OpCode.THROW);
+            script.Emit(OpCode.ENDFINALLY);
+            engine.LoadScript(script.ToArray());
+            var debugger = new Debugger(engine);
+            for (int i = 0; i < 3; i++)
+                Assert.AreEqual(VMState.BREAK, debugger.StepInto());
+            Assert.AreEqual(enabled ? 1 : 0, engine.ReferenceCounter.Count);
+            Assert.AreEqual(VMState.FAULT, debugger.StepInto());
+            Assert.AreEqual(0, engine.ReferenceCounter.Count);
+        }
+
+        [TestMethod]
+        [DataRow(false, false, OpCode.RET, true)]
+        [DataRow(true, false, OpCode.RET, true)]
+        [DataRow(false, true, OpCode.ENDFINALLY, false)]
+        [DataRow(true, true, OpCode.ENDFINALLY, false)]
+        [DataRow(false, true, OpCode.RET, false)]
+        [DataRow(true, true, OpCode.RET, false)]
+        public void TestChildSnapshotOnFinallyExit(bool iara, bool throws, OpCode exit, bool committed)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iara)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
+
+            using var body = new ScriptBuilder();
+            body.EmitPush(new byte[] { 1 });
+            body.EmitPush(new byte[] { 42 });
+            body.EmitSysCall(ApplicationEngine.System_Storage_GetContext);
+            body.EmitSysCall(ApplicationEngine.System_Storage_Put);
+            if (throws)
+            {
+                body.Emit(OpCode.TRY, new byte[] { 0, 5 });
+                body.Emit(OpCode.PUSH1);
+                body.Emit(OpCode.THROW);
+            }
+            body.Emit(exit);
+            var callee = TestUtils.GetContract(body.ToArray(), TestUtils.CreateManifest("write", ContractParameterType.Void));
+            snapshot.AddContract(callee.Hash, callee);
+
+            // Catch a rethrow in the caller so the final state exposes the child's commit decision.
+            using var script = new ScriptBuilder();
+            script.Emit(OpCode.TRY, new byte[] { 8, 0 });
+            script.Emit(OpCode.CALLT, new byte[] { 0, 0 });
+            script.Emit(OpCode.ENDTRY, new byte[] { 5 });
+            script.Emit(OpCode.DROP);
+            script.Emit(OpCode.ENDTRY, new byte[] { 2 });
+            script.Emit(OpCode.RET);
+            var caller = TestUtils.GetContract(script.ToArray(), TestUtils.CreateManifest("main", ContractParameterType.Void));
+            caller.Id = 2;
+            caller.Nef.Tokens = [new MethodToken { Hash = callee.Hash, Method = "write", CallFlags = CallFlags.All }];
+            caller.Nef.CheckSum = NefFile.ComputeChecksum(caller.Nef);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iara, engine.Limits.EnablePendingExceptionRefTracking);
+            engine.LoadContract(caller, caller.Manifest.Abi.GetMethod("main", 0), CallFlags.All);
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(committed, snapshot.Contains(StorageKey.Create(callee.Id, 42)));
+        }
+
+        [TestMethod]
         public void TestInvocationStackLimitWithoutSnapshot()
         {
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
             Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
+            Assert.IsFalse(engine.Limits.EnablePendingExceptionRefTracking);
         }
 
         [TestMethod]

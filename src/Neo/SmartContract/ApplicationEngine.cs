@@ -313,7 +313,7 @@ namespace Neo.SmartContract
 
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
             return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
-                ? ExecutionEngineLimits.Default
+                ? ExecutionEngineLimits.Default with { EnablePendingExceptionRefTracking = true }
                 : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
         }
 
