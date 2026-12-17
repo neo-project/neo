@@ -44,11 +44,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void EntryMatchesAccountAndWitnessIdentity(bool multisig)
+        public void EntryMatchesAccountAndWitnessContent(bool multisig)
         {
+            var invocationBytes = new byte[] { 1, 2, 3 };
             var witness = new Witness
             {
-                InvocationScript = new byte[] { 1, 2, 3 },
+                InvocationScript = invocationBytes,
                 VerificationScript = multisig
                     ? Contract.CreateMultiSigRedeemScript(1, [CreateKey(1).PublicKey])
                     : ReadOnlyMemory<byte>.Empty
@@ -60,9 +61,15 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             Assert.IsTrue(entry.Matches(account, witness));
             Assert.IsFalse(entry.Matches(UInt160.Zero, witness));
-            Assert.IsFalse(entry.Matches(account, new Witness { InvocationScript = witness.InvocationScript }));
+            Assert.IsTrue(entry.Matches(account, witness.Clone()));
+            Assert.IsFalse(entry.Matches(account, new Witness
+            {
+                InvocationScript = new byte[] { 4, 5, 6 },
+                VerificationScript = witness.VerificationScript
+            }));
             Assert.IsFalse(entry.Matches(account, null));
-            witness.InvocationScript = new byte[] { 4, 5, 6 };
+            invocationBytes[0] = 4;
+            // Changing the backing array still requires Transaction.InvalidateCaches().
             Assert.IsTrue(entry.Matches(account, witness));
         }
 
@@ -96,11 +103,31 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
                             ApplicationEngine.TestModeGas, out var executionFee));
-                        Assert.AreEqual(executionFee, entry.GetFee(settings, snapshot, height),
-                            $"m={m}, n={n}, height={height}, factor={storedFactor}");
+                        var cachedFee = entry.GetFee(settings, snapshot, height);
+                        if (height == 4)
+                            Assert.IsTrue(cachedFee > executionFee,
+                                $"m={m}, n={n}, height={height}, factor={storedFactor}");
+                        else
+                            Assert.AreEqual(executionFee, cachedFee,
+                                $"m={m}, n={n}, height={height}, factor={storedFactor}");
                     }
                 }
             }
+        }
+
+        [TestMethod]
+        public void CachedFeeUsesLegacyFactorBeforeFaunActivation()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Faun, 5).SetItem(Hardfork.HF_Huyao, 10)
+            };
+            var (_, _, entry) = CreateStandardTransaction(settings, 0, 0);
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set((BigInteger)30);
+
+            Assert.AreEqual(30 * 32784, entry.GetFee(settings, snapshot, 4));
         }
 
         private static (Transaction Tx, UInt160 Account, IPreverifiedWitness Entry) CreateStandardTransaction(

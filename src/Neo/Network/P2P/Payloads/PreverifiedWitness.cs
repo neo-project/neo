@@ -23,8 +23,9 @@ namespace Neo.Network.P2P.Payloads
         private readonly UInt160 _account = account;
         private readonly Witness _witness = witness;
 
+        // Call Transaction.InvalidateCaches() after modifying a transaction's witness in place.
         public bool Matches(UInt160 account, Witness? witness) =>
-            account == _account && ReferenceEquals(_witness, witness);
+            account == _account && _witness.Equals(witness);
 
         protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
 
@@ -38,7 +39,8 @@ namespace Neo.Network.P2P.Payloads
             var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
                 hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
             var fee = opcodeFee * multiplier + checkSigFee * signatureCount;
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, verificationHeight);
+            // The stored policy factor still uses the persisted height before Faun activates.
+            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
             return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
         }
 

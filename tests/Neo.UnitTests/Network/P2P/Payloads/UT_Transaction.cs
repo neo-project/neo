@@ -1420,7 +1420,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(wrongData.Completed);
 
             tx.Signers[0].Account = acc.ScriptHash; // get back the original value of Sender's scripthash.
-            tx.Witnesses[0].InvocationScript = wrongData.GetWitnesses()[0].InvocationScript.ToArray();
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = wrongData.GetWitnesses()[0].InvocationScript.ToArray(),
+                VerificationScript = originalWitness.VerificationScript
+            };
             tx.InvalidateCaches();
             Assert.AreEqual(VerifyResult.InvalidSignature, tx.VerifyStateIndependent(TestProtocolSettings.Default));
         }

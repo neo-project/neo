@@ -21,7 +21,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a witness of an <see cref="IVerifiable"/> object.
     /// </summary>
-    public class Witness : ISerializable
+    public class Witness : ISerializable, IEquatable<Witness>
     {
         // This is designed to allow a MultiSig 21/11 (committee)
         // Invocation = 11 * (64 + 2) = 726
@@ -30,15 +30,18 @@ namespace Neo.Network.P2P.Payloads
         // Verification = m + (PUSH_PubKey * 21) + length + null + syscall = 1 + ((2 + 33) * 21) + 2 + 1 + 5 = 744
         public const int MaxVerificationScript = 1024;
 
+        private ReadOnlyMemory<byte> _invocationScript;
+        private ReadOnlyMemory<byte> _verificationScript;
+
         /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
         /// </summary>
-        public ReadOnlyMemory<byte> InvocationScript;
+        public ReadOnlyMemory<byte> InvocationScript { get => _invocationScript; init => _invocationScript = value; }
 
         /// <summary>
         /// The verification script of the witness. It can be empty if the contract is deployed.
         /// </summary>
-        public ReadOnlyMemory<byte> VerificationScript;
+        public ReadOnlyMemory<byte> VerificationScript { get => _verificationScript; init => _verificationScript = value; }
 
         /// <summary>
         /// The hash of the <see cref="VerificationScript"/>.
@@ -62,8 +65,8 @@ namespace Neo.Network.P2P.Payloads
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            InvocationScript = reader.ReadVarMemory(MaxInvocationScript);
-            VerificationScript = reader.ReadVarMemory(MaxVerificationScript);
+            _invocationScript = reader.ReadVarMemory(MaxInvocationScript);
+            _verificationScript = reader.ReadVarMemory(MaxVerificationScript);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)
@@ -82,6 +85,31 @@ namespace Neo.Network.P2P.Payloads
             json["invocation"] = Convert.ToBase64String(InvocationScript.Span);
             json["verification"] = Convert.ToBase64String(VerificationScript.Span);
             return json;
+        }
+
+        /// <summary>
+        /// Determines whether this witness has the same scripts as <paramref name="other"/>.
+        /// </summary>
+        /// <param name="other">The witness to compare with this witness.</param>
+        /// <returns><see langword="true"/> if both witnesses have the same invocation and verification scripts; otherwise, <see langword="false"/>.</returns>
+        public bool Equals(Witness? other)
+        {
+            if (ReferenceEquals(this, other))
+                return true;
+
+            if (other is null) return false;
+            return InvocationScript.Span.SequenceEqual(other.InvocationScript.Span)
+                && VerificationScript.Span.SequenceEqual(other.VerificationScript.Span);
+        }
+
+        public override bool Equals(object? obj)
+        {
+            return obj is Witness other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(InvocationScript.Span.XxHash3_32(), VerificationScript.Span.XxHash3_32());
         }
 
         public Witness Clone()
