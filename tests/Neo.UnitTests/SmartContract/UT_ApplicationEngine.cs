@@ -59,7 +59,7 @@ namespace Neo.UnitTests.SmartContract
         public void TestInvocationStackLimitWithoutSnapshot()
         {
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
-            Assert.AreEqual(ExceptionMessageFormat.Debug, engine.Limits.ExceptionMessageFormat);
+            Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
         }
 
         [TestMethod]
