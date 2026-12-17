@@ -31,6 +31,19 @@ namespace Neo.Network.P2P.Payloads
         public const int MaxVerificationScript = 1024;
 
         /// <summary>
+        /// The maximum length of the invocation script of a <see cref="Transaction"/> witness.
+        /// </summary>
+        /// <remarks>
+        /// A transaction witness has to be able to carry one post-quantum public key or signature as a single
+        /// data push: UOV-Is-pkc needs a 66,576-byte public key and Falcon-padded-1024 a 1,280-byte signature,
+        /// both far beyond <see cref="MaxInvocationScript"/>. Only transactions use this limit; the witness of
+        /// a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A transaction is
+        /// still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest transaction on the wire
+        /// does not grow: the bytes move from the script to the witness.
+        /// </remarks>
+        public const int MaxTransactionInvocationScript = 67072;
+
+        /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
         /// </summary>
         public ReadOnlyMemory<byte> InvocationScript;
@@ -60,9 +73,16 @@ namespace Neo.Network.P2P.Payloads
             VerificationScript = ReadOnlyMemory<byte>.Empty,
         };
 
-        void ISerializable.Deserialize(ref MemoryReader reader)
+        void ISerializable.Deserialize(ref MemoryReader reader) => Deserialize(ref reader, MaxInvocationScript);
+
+        /// <summary>
+        /// Reads the witness from a <see cref="MemoryReader"/> with an explicit invocation script limit.
+        /// </summary>
+        /// <param name="reader">The reader to read from.</param>
+        /// <param name="maxInvocationScript">The maximum length of the invocation script.</param>
+        internal void Deserialize(ref MemoryReader reader, int maxInvocationScript)
         {
-            InvocationScript = reader.ReadVarMemory(MaxInvocationScript);
+            InvocationScript = reader.ReadVarMemory(maxInvocationScript);
             VerificationScript = reader.ReadVarMemory(MaxVerificationScript);
         }
 

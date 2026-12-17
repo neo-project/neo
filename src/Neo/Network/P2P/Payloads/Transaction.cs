@@ -159,12 +159,31 @@ namespace Neo.Network.P2P.Payloads
         {
             int startPosition = reader.Position;
             DeserializeUnsigned(ref reader);
-            Witnesses = reader.ReadSerializableArray<Witness>(Signers.Length);
+            Witnesses = DeserializeWitnesses(ref reader, Signers.Length);
             if (Witnesses.Length != Signers.Length)
                 throw new FormatException($"Witnesses.Length({Witnesses.Length}) != Signers.Length({Signers.Length})");
             _size = reader.Position - startPosition;
             if (_size > MaxTransactionSize)
                 throw new FormatException($"Transaction size exceeds the maximum of {MaxTransactionSize} bytes.");
+        }
+
+        /// <summary>
+        /// Reads the witnesses of a transaction. Unlike the witnesses of the other payloads, a transaction
+        /// witness may carry an invocation script of up to <see cref="Witness.MaxTransactionInvocationScript"/>
+        /// bytes, because it has to be able to hold a post-quantum public key or signature.
+        /// </summary>
+        /// <param name="reader">The reader to read from.</param>
+        /// <param name="maxCount">The maximum number of witnesses.</param>
+        /// <returns>The witnesses read from the reader.</returns>
+        private static Witness[] DeserializeWitnesses(ref MemoryReader reader, int maxCount)
+        {
+            var witnesses = new Witness[reader.ReadVarInt((ulong)maxCount)];
+            for (int i = 0; i < witnesses.Length; i++)
+            {
+                witnesses[i] = new Witness();
+                witnesses[i].Deserialize(ref reader, Witness.MaxTransactionInvocationScript);
+            }
+            return witnesses;
         }
 
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
