@@ -65,8 +65,8 @@ namespace Neo.Network.P2P
         private const int MaxConcurrentTasks = 3;
         // Retain at most one full inventory announcement beyond the active task budget per peer.
         private const int MaxDeferredTasks = InvPayload.MaxHashesCount;
-        // The number of blocks whose retry can be deferred while the unverified-block cache is full.
-        private const int MaxDeferredUnverifiedBlocks = InvPayload.MaxHashesCount;
+        // The number of heights whose retry can be deferred while the unverified-block cache is full.
+        private const int MaxDeferredUnverifiedHeights = InvPayload.MaxHashesCount;
 
         private readonly NeoSystem system;
         /// <summary>
@@ -86,9 +86,10 @@ namespace Neo.Network.P2P
         /// </summary>
         private readonly WitnessInvalidCache _witnessInvalidBlocks = new(InvPayload.MaxHashesCount);
         /// <summary>
-        /// The rejected or evicted blocks, by hash and height. An eviction admits a closer block and
-        /// does not necessarily leave room for the displaced block or any previously rejected block.
-        /// Their retries wait until the chain advances.
+        /// One rejected or evicted block hash per height, and the corresponding heights. Keeping only
+        /// one hash per height prevents many proposals at the same height from exhausting the limit.
+        /// An eviction admits a closer block and does not necessarily leave room for the displaced
+        /// block or any previously rejected block. Their retries wait until the chain advances.
         /// </summary>
         private readonly Dictionary<UInt256, uint> _deferredUnverifiedBlocks = [];
         private readonly HashSet<uint> _deferredUnverifiedIndices = [];
@@ -334,7 +335,7 @@ namespace Neo.Network.P2P
         /// </summary>
         private void DeferUnverifiedBlock(UInt256 hash, uint index)
         {
-            if (_deferredUnverifiedBlocks.ContainsKey(hash) || _deferredUnverifiedBlocks.Count >= MaxDeferredUnverifiedBlocks)
+            if (_deferredUnverifiedIndices.Contains(index) || _deferredUnverifiedBlocks.Count >= MaxDeferredUnverifiedHeights)
                 return;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
             if (index <= currentHeight || index - currentHeight > InvPayload.MaxHashesCount) return;
@@ -358,8 +359,7 @@ namespace Neo.Network.P2P
         private void ForgetDeferredUnverifiedBlock(UInt256 hash)
         {
             if (!_deferredUnverifiedBlocks.Remove(hash, out var index)) return;
-            // Another hash deferred at the same height keeps that height deferred.
-            if (!_deferredUnverifiedBlocks.ContainsValue(index)) _deferredUnverifiedIndices.Remove(index);
+            _deferredUnverifiedIndices.Remove(index);
         }
 
         private void OnTaskCompleted(IInventory inventory)

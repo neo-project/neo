@@ -456,6 +456,43 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void TaskManagerBoundsDeferredHashesByHeight()
+        {
+            var system = TestBlockchain.GetSystem();
+            var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
+            var peer = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            RegisterPeer(taskManager, peer, currentHeight, 5);
+
+            var actor = taskManager.UnderlyingActor;
+            var deferred = (Dictionary<UInt256, uint>)typeof(TaskManager)
+                .GetField("_deferredUnverifiedBlocks", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+            var indices = (HashSet<uint>)typeof(TaskManager)
+                .GetField("_deferredUnverifiedIndices", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(actor)!;
+
+            // Many different proposals at one rejected height must not consume the whole limit.
+            var rejectedIndex = currentHeight + 3;
+            for (uint i = 0; i < InvPayload.MaxHashesCount; i++)
+            {
+                var block = MakeBlock(rejectedIndex, 100_000 + i);
+                taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, null), ActorRefs.NoSender);
+            }
+            Assert.AreEqual(1, deferred.Count);
+            Assert.AreEqual(1, indices.Count);
+
+            // Another rejected height must still be deferred and not requested by the timer.
+            var next = MakeBlock(currentHeight + 2, 200_000);
+            taskManager.Receive(new TaskManager.BlockNotCached(next.Hash, next.Index, peer.Ref), ActorRefs.NoSender);
+            _ = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(2, deferred.Count);
+            Assert.IsTrue(indices.Contains(next.Index));
+            SendTimer(taskManager);
+            AssertNoRequestForHeight(peer, next.Index);
+        }
+
+        [TestMethod]
         public void TaskManagerReleasesCapacityRejectedHeightWhenTheChainAdvances()
         {
             var system = TestBlockchain.GetSystem();
