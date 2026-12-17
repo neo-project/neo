@@ -396,6 +396,35 @@ namespace Neo.UnitTests.Wallets.NEP6
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestImportNep2UsesWalletPassword(bool defaultScrypt)
+        {
+            if (defaultScrypt) File.Delete(wPath);
+            var wallet = new NEP6Wallet(wPath, "wallet-password", TestProtocolSettings.Default);
+            var importedKey = keyPair.Export("import-passphrase", TestProtocolSettings.Default.AddressVersion, 2, 1, 1);
+
+            var account = wallet.Import(importedKey, "import-passphrase", 2, 1, 1);
+            wallet.Save();
+
+            var reopened = new NEP6Wallet(wPath, "wallet-password", TestProtocolSettings.Default);
+            Assert.AreSequenceEqual(keyPair.PrivateKey, reopened.GetAccount(account.ScriptHash).GetKey().PrivateKey);
+
+            var locked = new NEP6Wallet(wPath, null, TestProtocolSettings.Default);
+            Assert.IsFalse(locked.VerifyPassword("import-passphrase"));
+            Assert.IsTrue(locked.VerifyPassword("wallet-password"));
+        }
+
+        [TestMethod]
+        public void TestImportNep2RequiresWalletPassword()
+        {
+            var wallet = new NEP6Wallet(wPath, null, TestProtocolSettings.Default);
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => wallet.Import(nep2key, "123", 2, 1, 1));
+            Assert.IsFalse(wallet.Contains(testScriptHash));
+        }
+
+        [TestMethod]
         public void TestMigrate()
         {
             var path = GetRandomPath(".json");
