@@ -21,7 +21,7 @@ namespace Neo.SmartContract.Native
         /// </summary>
         [ContractMethod(Hardfork.HF_Iara, CpuFee = 1 << 16)]
         public static bool VerifyWithFalconPadded1024(byte[] digest, ReadOnlyMemory<byte> pubkey, byte[] signature)
-            => LatticeSignatures.VerifyFalconPadded1024(digest, pubkey.ToArray(), signature);
+            => LatticeSignatures.VerifyFalconPadded1024(digest, pubkey.Span, signature);
 
         /// <summary>
         /// Verifies an SQIsign-I (p324_3) signature over a 32-byte digest.

@@ -11,10 +11,12 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.PostQuantum;
+using Neo.SmartContract.Native;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Pqc.Crypto.Falcon;
 using Org.BouncyCastle.Security;
+using System;
 using System.Numerics;
 
 namespace Neo.UnitTests.Cryptography
@@ -48,8 +50,14 @@ namespace Neo.UnitTests.Cryptography
             raw.CopyTo(padded, 0);
             byte[] publicKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
             Assert.IsTrue(LatticeSignatures.VerifyFalconPadded1024(digest, publicKey, padded));
+
+            // CryptoLib can receive a key at a nonzero offset in a larger VM buffer.
+            byte[] buffer = [0xff, .. publicKey, 0xff];
+            var key = buffer.AsMemory(1, publicKey.Length);
+            Assert.IsTrue(CryptoLib.VerifyWithFalconPadded1024(digest, key, padded));
             padded[raw.Length - 1] = 0;
             Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(digest, publicKey, padded));
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(digest, key, padded));
         }
     }
 }
