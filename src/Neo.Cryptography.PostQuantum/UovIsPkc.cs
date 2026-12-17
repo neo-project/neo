@@ -19,6 +19,7 @@ using Org.BouncyCastle.Crypto.Parameters;
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -184,6 +185,8 @@ namespace Neo.Cryptography.PostQuantum
 
         // The 16-byte seed is the public AES-128 key. Replicating the last word across
         // all four columns makes ShiftRows a no-op, so AESE with a zero key gives SubWord.
+        // Coverage is collected on x64 only, so the AdvSimd evaluator never runs in CI.
+        [ExcludeFromCodeCoverage]
         private static void ExpandArmKey(ReadOnlySpan<byte> seed, Span<Vector128<byte>> keys)
         {
             ReadOnlySpan<byte> rcon = [1, 2, 4, 8, 16, 32, 64, 128, 0x1b, 0x36];
@@ -201,6 +204,7 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
+        [ExcludeFromCodeCoverage]
         private static void EvaluateArm64(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3,
             ReadOnlySpan<byte> terms, Span<byte> result)
         {

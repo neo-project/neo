@@ -55,6 +55,8 @@ namespace Neo.UnitTests.Cryptography
             byte[] buffer = [0xff, .. publicKey, 0xff];
             var key = buffer.AsMemory(1, publicKey.Length);
             Assert.IsTrue(CryptoLib.VerifyWithFalconPadded1024(message, key, padded));
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(null, publicKey, padded));
+            Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(null, key, padded));
             padded[raw.Length - 1] = 0;
             Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded));
             Assert.IsFalse(CryptoLib.VerifyWithFalconPadded1024(message, key, padded));
@@ -88,6 +90,39 @@ namespace Neo.UnitTests.Cryptography
                 Assert.AreEqual(length <= CryptoLib.MaxPostQuantumMessageBytes,
                     CryptoLib.VerifyWithFalconPadded1024(message, publicKey, padded), $"CryptoLib, {length} bytes");
             }
+        }
+
+        [TestMethod]
+        public void FalconRejectsMalformedEncodings()
+        {
+            var message = new byte[32];
+            var random = SecureRandom.GetInstance("SHA256PRNG", false);
+            random.SetSeed("Neo Falcon-1024 encodings"u8.ToArray());
+            var generator = new FalconKeyPairGenerator();
+            generator.Init(new FalconKeyGenerationParameters(random, FalconParameters.falcon_1024));
+            var pair = generator.GenerateKeyPair();
+            byte[] publicKey = [0x0a, .. ((FalconPublicKeyParameters)pair.Public).GetEncoded()];
+
+            var signer = new FalconSigner();
+            signer.Init(true, new ParametersWithRandom(pair.Private, random));
+            var padded = new byte[1280];
+            signer.GenerateSignature(message).CopyTo(padded, 0);
+
+            // Key and signature lengths and the fixed header bytes are checked before decoding.
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey[..^1], padded));
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, padded[..^1]));
+            var badKey = (byte[])publicKey.Clone();
+            badKey[0] = 0x09;
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, badKey, padded));
+            var badSignature = (byte[])padded.Clone();
+            badSignature[0] = 0x39;
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, badSignature));
+
+            // Trailing zero bytes are stripped, so a signature that is mostly padding is too
+            // short to hold 1,024 coefficients of at least nine bits each.
+            var truncated = new byte[1280];
+            truncated[0] = 0x3a;
+            Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, truncated));
         }
     }
 }

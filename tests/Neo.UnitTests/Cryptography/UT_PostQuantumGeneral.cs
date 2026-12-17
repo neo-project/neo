@@ -83,6 +83,68 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
+        public void SqiSignRejectsMalformedCurvesAndMatrices()
+        {
+            var digest = Bytes(PostQuantumGeneralVectors.SqiSignDigest);
+            var key = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
+            var signature = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
+
+            // Curve coefficients at or above p are rejected before any arithmetic.
+            var wideKey = key.ToArray();
+            wideKey.AsSpan(0, 41).Fill(0xff);
+            Assert.IsFalse(SqiSignI.Verify(digest, wideKey, signature));
+            wideKey = key.ToArray();
+            wideKey.AsSpan(41, 41).Fill(0xff);
+            Assert.IsFalse(SqiSignI.Verify(digest, wideKey, signature));
+
+            // The encoded matrix is normalized modulo 2^198, so entries at or above that bound
+            // are rejected, and so is an entry above 2^197 before the sign has been fixed.
+            var wideMatrix = signature.ToArray();
+            wideMatrix.AsSpan(82, 25).Fill(0xff);
+            Assert.IsFalse(SqiSignI.Verify(digest, key, wideMatrix));
+
+            var unnormalized = signature.ToArray();
+            unnormalized.AsSpan(82, 25).Clear();
+            unnormalized[82] = 1;
+            unnormalized[106] = 0x20; // 2^197 + 1
+            Assert.IsFalse(SqiSignI.Verify(digest, key, unnormalized));
+
+            // Only the last entry is nonzero, which keeps the matrix normalized and leaves the
+            // first linear combination without a scalar.
+            var zeroMatrix = signature.ToArray();
+            zeroMatrix.AsSpan(82, 100).Clear();
+            zeroMatrix[181] = 1;
+            Assert.IsFalse(SqiSignI.Verify(digest, key, zeroMatrix));
+
+            // A zero auxiliary curve coefficient selects the fixed base curve generators.
+            var baseCurve = signature.ToArray();
+            baseCurve.AsSpan(0, 82).Clear();
+            Assert.IsFalse(SqiSignI.Verify(digest, key, baseCurve));
+        }
+
+        [TestMethod]
+        public void SqiSignRejectsMutatedVectors()
+        {
+            var digest = Bytes(PostQuantumGeneralVectors.SqiSignDigest);
+            var key = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
+            var signature = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
+
+            // Every key and signature byte feeds the transcript or a basis computation, so a
+            // single flipped bit has to be rejected wherever the rejection happens.
+            var random = new Random(4929);
+            for (var i = 0; i < 128; i++)
+            {
+                var input = random.Next(2) == 0 ? key : signature;
+                var index = random.Next(input.Length);
+                var original = input[index];
+                input[index] = (byte)(original ^ (1 << random.Next(8)));
+                Assert.IsFalse(SqiSignI.Verify(digest, key, signature), $"byte {index} of {input.Length}");
+                input[index] = original;
+            }
+            Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
+        }
+
+        [TestMethod]
         public void UovDetachedSignature()
         {
             var digest = Bytes(PostQuantumGeneralVectors.UovDigest);
@@ -208,6 +270,34 @@ namespace Neo.UnitTests.Cryptography
             var difference = Fp.UnreducedDifference(last, default);
             Assert.AreEqual((last + last) * last, sum * difference);
             Assert.AreEqual((last + last) * (last + last), sum * sum);
+        }
+
+        [TestMethod]
+        public void FpComparisonOrdersEveryLimb()
+        {
+            // CompareValue walks the limbs from the top, so each pair differs in exactly one limb.
+            var one = Fp.FromInteger(1);
+            for (var limb = 0; limb < 6; limb++)
+            {
+                var bigger = Fp.FromInteger(BigInteger.One + (BigInteger.One << (55 * limb)));
+                Assert.IsTrue(one.CompareValue(bigger) < 0, $"limb {limb}");
+                Assert.IsTrue(bigger.CompareValue(one) > 0, $"limb {limb}");
+            }
+            Assert.AreEqual(0, one.CompareValue(Fp.FromInteger(1)));
+
+            // FromInteger reduces negative inputs modulo p.
+            Assert.AreEqual(Fp.FromInteger(s_prime - 1), Fp.FromInteger(-1));
+        }
+
+        [TestMethod]
+        public void Fp2SmallIntegerConversions()
+        {
+            Assert.AreEqual(default(Fp2), (Fp2)0);
+            Assert.AreEqual(BigInteger.One, ((Fp2)1).Re);
+            Assert.AreEqual(new BigInteger(2), ((Fp2)2).Re);
+            Assert.AreEqual(s_prime - 2, ((Fp2)(-2)).Re);
+            Assert.AreEqual(new BigInteger(3), ((Fp2)3).Re);
+            Assert.AreEqual(s_prime - 1, ((Fp2)(-1)).Re);
         }
 
         [TestMethod]
