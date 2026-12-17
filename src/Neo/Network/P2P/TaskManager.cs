@@ -40,6 +40,12 @@ namespace Neo.Network.P2P
         /// <param name="Payload">The inventories that need to restart.</param>
         public record RestartTasks(InvPayload Payload);
 
+        /// <summary>
+        /// Sent when a block that was accepted as a task completion could not be kept, so the receipt
+        /// must be forgotten and the block requested again once there is room for it.
+        /// </summary>
+        internal record BlockNotCached(UInt256 Hash, uint Index, IActorRef? Source);
+
         private record Timer;
 
         private sealed record WitnessInvalidBlock(UInt256 Hash, HashSet<IActorRef> Sources, HashSet<IActorRef> AwaitingRepeat);
@@ -220,6 +226,9 @@ namespace Neo.Network.P2P
                 case RestartTasks restart:
                     OnRestartTasks(restart.Payload);
                     break;
+                case BlockNotCached notCached:
+                    OnBlockNotCached(notCached.Hash, notCached.Index, notCached.Source);
+                    break;
                 case Header[] headers:
                     OnHeaders(headers);
                     break;
@@ -274,6 +283,29 @@ namespace Neo.Network.P2P
             {
                 system.LocalNode.Tell(Message.Create(MessageCommand.GetData, group));
             }
+        }
+
+        /// <summary>
+        /// Forgets that a block was received when the blockchain could not keep it. The receipt is
+        /// cleared so the height can be requested again, and the sender is allowed to send the same
+        /// hash again (the block hash leaves the witness out, so a repeated copy is otherwise dropped
+        /// as already known). No request is issued here: the regular task timer drives the retry, so a
+        /// full unverified-block cache cannot turn into a request loop.
+        /// </summary>
+        private void OnBlockNotCached(UInt256 hash, uint index, IActorRef? source)
+        {
+            _knownHashes.Remove(hash);
+            var sourceNotified = false;
+            foreach (var (actor, session) in sessions)
+            {
+                if (!session.ReceivedBlockHashes.TryGetValue(index, out var receivedHash) || receivedHash != hash)
+                    continue;
+                session.ReceivedBlockHashes.Remove(index);
+                actor.Tell(new RemoteNode.ExpectRepeat(hash));
+                if (actor.Equals(source)) sourceNotified = true;
+            }
+            if (!sourceNotified && source is not null && source != ActorRefs.NoSender)
+                source.Tell(new RemoteNode.ExpectRepeat(hash));
         }
 
         private void OnTaskCompleted(IInventory inventory)

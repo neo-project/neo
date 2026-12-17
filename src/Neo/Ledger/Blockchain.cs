@@ -102,6 +102,14 @@ namespace Neo.Ledger
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
         /// <summary>
+        /// The maximum number of blocks, and the maximum total serialized size, kept in
+        /// <see cref="_blockCacheUnverified"/>. The cache exists to speed up the sync of blocks that
+        /// arrived before the headers they follow; keeping it bounded stops a peer from pinning an
+        /// unbounded amount of memory with blocks that cannot be applied yet.
+        /// </summary>
+        private const int MaxUnverifiedBlockCount = InvPayload.MaxHashesCount;
+        private const long MaxUnverifiedBlockCacheSize = 64L * 1024 * 1024;
+        /// <summary>
         /// The number of copies kept for a block hash while the node waits for the block before it. The
         /// hash of a block leaves its witness out, so nodes can send the same block with different witnesses.
         /// </summary>
@@ -109,6 +117,8 @@ namespace Neo.Ledger
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
+        private int _unverifiedBlockCount;
+        private long _unverifiedBlockCacheSize;
         private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
         static Blockchain()
@@ -153,16 +163,11 @@ namespace Neo.Ledger
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
         {
             // Check if any block proposal for height `block.Index` exists
-            if (!_blockCacheUnverified.TryGetValue(block.Index, out var list))
-            {
-                // There are no blocks, a new UnverifiedBlocksList is created and, consequently, the current block is added to the list
-                list = new UnverifiedBlocksList();
-                _blockCacheUnverified.Add(block.Index, list);
-            }
-            else
+            _blockCacheUnverified.TryGetValue(block.Index, out var list);
+            var knownHash = false;
+            if (list is not null)
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
-                var knownHash = false;
                 var copies = 0;
                 foreach (var unverifiedBlock in list.Blocks)
                 {
@@ -175,7 +180,7 @@ namespace Neo.Ledger
                         return;
                 }
 
-                if (!knownHash && !list.Nodes.Add(Sender))
+                if (!knownHash && list.Nodes.Contains(Sender))
                 {
                     // Same index with different hash
                     Sender.Tell(new Connection.Close { Abort = true });
@@ -183,7 +188,66 @@ namespace Neo.Ledger
                 }
             }
 
+            if (!TryMakeRoomForUnverifiedBlock(block))
+            {
+                // The block was not cached. The task manager recorded it as received when it came in, so
+                // tell it to forget that receipt; otherwise the height would be treated as received and
+                // the block would never be requested again. The retry is left to the regular task timer,
+                // so a full cache is not turned into a tight request loop.
+                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source));
+                return;
+            }
+
+            if (list is null)
+            {
+                // There are no blocks, a new UnverifiedBlocksList is created and, consequently, the current block is added to the list
+                list = new UnverifiedBlocksList();
+                _blockCacheUnverified.Add(block.Index, list);
+            }
+            else if (!knownHash)
+            {
+                // Register the sender only after the block is admitted, so a rejected proposal does not
+                // leave the sender recorded for a block that was never cached.
+                list.Nodes.Add(Sender);
+            }
+
             list.Blocks.Add((block, source));
+            _unverifiedBlockCount++;
+            _unverifiedBlockCacheSize += block.Size;
+        }
+
+        /// <summary>
+        /// Makes room for <paramref name="block"/> by evicting the farthest cached heights when the
+        /// incoming block is closer, keeping the blocks that are more likely to be needed first.
+        /// </summary>
+        private bool TryMakeRoomForUnverifiedBlock(Block block)
+        {
+            long blockSize = block.Size;
+            if (blockSize > MaxUnverifiedBlockCacheSize) return false;
+
+            while (_unverifiedBlockCount >= MaxUnverifiedBlockCount ||
+                _unverifiedBlockCacheSize + blockSize > MaxUnverifiedBlockCacheSize)
+            {
+                if (_blockCacheUnverified.Count == 0) return false;
+
+                uint farthestIndex = _blockCacheUnverified.Keys.Max();
+                if (block.Index >= farthestIndex) return false;
+                RemoveUnverifiedBlocksFromCache(farthestIndex, notifyTaskManager: true);
+            }
+            return true;
+        }
+
+        private UnverifiedBlocksList? RemoveUnverifiedBlocksFromCache(uint index, bool notifyTaskManager)
+        {
+            if (!_blockCacheUnverified.Remove(index, out var list)) return null;
+            _unverifiedBlockCount -= list.Blocks.Count;
+            foreach (var (unverifiedBlock, source) in list.Blocks)
+            {
+                _unverifiedBlockCacheSize -= unverifiedBlock.Size;
+                if (notifyTaskManager)
+                    _system.TaskManager.Tell(new TaskManager.BlockNotCached(unverifiedBlock.Hash, index, source));
+            }
+            return list;
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -289,7 +353,7 @@ namespace Neo.Ledger
                     : 0;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
-                    _blockCacheUnverified.Remove(blockToPersist.Index);
+                    RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
                     Persist(blockToPersist);
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
@@ -300,7 +364,7 @@ namespace Neo.Ledger
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
                 var nextIndex = blocksToPersistList[^1].Index + 1;
-                if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
+                if (RemoveUnverifiedBlocksFromCache(nextIndex, notifyTaskManager: false) is { } unverifiedBlocks)
                 {
                     // The block is replayed as the node that sent it, so that a failure of its witness
                     // alone is still reported against it.

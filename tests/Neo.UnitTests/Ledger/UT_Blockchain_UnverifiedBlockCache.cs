@@ -1,0 +1,316 @@
+// Copyright (C) 2015-2026 The Neo Project.
+//
+// UT_Blockchain_UnverifiedBlockCache.cs file belongs to the neo project and is free
+// software distributed under the MIT software license, see the
+// accompanying file LICENSE in the main directory of the
+// repository or http://www.opensource.org/licenses/mit-license.php
+// for more details.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+//
+//   1. Redistributions of source code must retain the above copyright
+//      notice, this list of conditions and the following disclaimer.
+//
+//   2. Redistributions in binary form must reproduce the above copyright
+//      notice, this list of conditions and the following disclaimer in the
+//      documentation and/or other materials provided with the distribution.
+//
+//   3. Neither the name of the Neo Project nor the names of its
+//      contributors may be used to endorse or promote products derived from
+//      this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+// LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+// CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+// SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+// INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+// CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+// ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+// POSSIBILITY OF SUCH DAMAGE.
+
+using Akka.Actor;
+using Akka.TestKit.MsTest;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
+using Neo.IO.Caching;
+using Neo.Ledger;
+using Neo.Network.P2P;
+using Neo.Network.P2P.Capabilities;
+using Neo.Network.P2P.Payloads;
+using Neo.SmartContract.Native;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+
+namespace Neo.UnitTests.Ledger
+{
+    [TestClass]
+    public class UT_Blockchain_UnverifiedBlockCache : TestKit
+    {
+        private static readonly MethodInfo s_onNewBlock = typeof(Blockchain)
+            .GetMethod("OnNewBlock", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        private static Block MakeBlock(uint index, uint nonce, int transactionCount = 0, byte[] invocationScript = null)
+        {
+            var transactions = new Transaction[transactionCount];
+            for (uint i = 0; i < transactionCount; i++)
+            {
+                transactions[i] = new Transaction
+                {
+                    Version = 0,
+                    Nonce = nonce + i,
+                    SystemFee = 0,
+                    NetworkFee = 0,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = new byte[65_535],
+                    Witnesses = [Witness.Empty]
+                };
+            }
+
+            return new Block
+            {
+                Header = new Header
+                {
+                    Version = 0,
+                    Index = index,
+                    Timestamp = 1,
+                    Nonce = nonce,
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = MerkleTree.ComputeRoot([.. transactions.Select(p => p.Hash)]),
+                    NextConsensus = UInt160.Zero,
+                    Witness = invocationScript is null
+                        ? Witness.Empty
+                        : new Witness { InvocationScript = invocationScript, VerificationScript = ReadOnlyMemory<byte>.Empty }
+                },
+                Transactions = transactions
+            };
+        }
+
+        private static VerifyResult OnNewBlock(Blockchain blockchain, Block block)
+        {
+            var result = s_onNewBlock.Invoke(blockchain, [block])!;
+            return (VerifyResult)result.GetType().GetField("Item1")!.GetValue(result)!;
+        }
+
+        private static IDictionary GetCache(Blockchain blockchain)
+        {
+            return (IDictionary)GetField(blockchain, "_blockCacheUnverified")!;
+        }
+
+        private static object GetField(Blockchain blockchain, string name)
+        {
+            return typeof(Blockchain).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(blockchain)!;
+        }
+
+        private static T GetConstant<T>(string name)
+        {
+            return (T)typeof(Blockchain).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!
+                .GetRawConstantValue()!;
+        }
+
+        private static IList GetBlocks(object list)
+        {
+            return (IList)list.GetType().GetProperty("Blocks")!.GetValue(list)!;
+        }
+
+        private static Block GetBlock(object entry)
+        {
+            return (Block)entry.GetType().GetField("Item1")!.GetValue(entry)!;
+        }
+
+        private static void AssertAccounting(Blockchain blockchain)
+        {
+            var expectedCount = 0;
+            long expectedSize = 0;
+            foreach (DictionaryEntry entry in GetCache(blockchain))
+            {
+                var blocks = GetBlocks(entry.Value!);
+                foreach (var item in blocks)
+                {
+                    expectedCount++;
+                    expectedSize += GetBlock(item).Size;
+                }
+            }
+
+            Assert.AreEqual(expectedCount, (int)GetField(blockchain, "_unverifiedBlockCount"));
+            Assert.AreEqual(expectedSize, (long)GetField(blockchain, "_unverifiedBlockCacheSize"));
+            Assert.IsTrue(expectedCount <= GetConstant<int>("MaxUnverifiedBlockCount"));
+            Assert.IsTrue(expectedSize <= GetConstant<long>("MaxUnverifiedBlockCacheSize"));
+        }
+
+        [TestMethod]
+        public void CountLimitRejectsFartherBlocksAndEvictsFarthestForCloserBlocks()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var maxCount = GetConstant<int>("MaxUnverifiedBlockCount");
+            var cache = GetCache(blockchain);
+
+            for (var i = 0; i < maxCount; i++)
+                Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, MakeBlock(firstIndex + (uint)i, (uint)i)));
+
+            Assert.AreEqual(maxCount, cache.Count);
+            Assert.AreEqual(maxCount, (int)GetField(blockchain, "_unverifiedBlockCount"));
+            AssertAccounting(blockchain);
+
+            // A further copy of a cached block is not kept and changes no accounting.
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, MakeBlock(firstIndex, 0)));
+            Assert.AreEqual(maxCount, cache.Count);
+            AssertAccounting(blockchain);
+
+            // A block farther than every cached height is rejected once the cache is full.
+            var farther = MakeBlock(firstIndex + (uint)maxCount, 10_000);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, farther));
+            Assert.IsFalse(cache.Contains(farther.Index));
+            Assert.AreEqual(maxCount, cache.Count);
+            AssertAccounting(blockchain);
+
+            // A closer block evicts the farthest cached height instead.
+            var farthestIndex = firstIndex + (uint)maxCount - 1;
+            var closer = MakeBlock(currentHeight + 2, 20_000);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, closer));
+            Assert.IsTrue(cache.Contains(closer.Index));
+            Assert.IsFalse(cache.Contains(farthestIndex));
+            Assert.AreEqual(maxCount, cache.Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void ByteLimitRejectsFartherBlocksAndEvictsFarthestForCloserBlocks()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var cache = GetCache(blockchain);
+            const int transactionsPerBlock = 64;
+            var accepted = 0;
+
+            while (true)
+            {
+                var candidate = MakeBlock(firstIndex + (uint)accepted,
+                    (uint)(accepted * transactionsPerBlock), transactionsPerBlock);
+                Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, candidate));
+                AssertAccounting(blockchain);
+                if (!cache.Contains(candidate.Index)) break;
+
+                accepted++;
+                Assert.IsLessThan(100, accepted, "the byte limit was not reached");
+            }
+
+            Assert.IsGreaterThan(0, accepted);
+            Assert.IsTrue((long)GetField(blockchain, "_unverifiedBlockCacheSize") > 0);
+
+            var farthestIndex = firstIndex + (uint)accepted - 1;
+            var closer = MakeBlock(currentHeight + 2, 1_000_000, transactionsPerBlock);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, closer));
+            Assert.IsTrue(cache.Contains(closer.Index));
+            Assert.IsFalse(cache.Contains(farthestIndex));
+            Assert.AreEqual(accepted, cache.Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void CapacityRejectionDoesNotRecordTheSender()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchainActor = ActorOfAsTestActorRef(() => new Blockchain(system));
+            var blockchain = blockchainActor.UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var maxCount = GetConstant<int>("MaxUnverifiedBlockCount");
+            var cache = GetCache(blockchain);
+
+            for (var i = 0; i < maxCount; i++)
+                OnNewBlock(blockchain, MakeBlock(firstIndex + (uint)i, (uint)i));
+
+            // A different hash at the farthest cached height is rejected: the cache is full and the
+            // proposal is not closer than any cached height.
+            var peer = CreateTestProbe();
+            var rejectedIndex = firstIndex + (uint)maxCount - 1;
+            var rejected = MakeBlock(rejectedIndex, 30_000);
+
+            blockchainActor.Tell(rejected, peer.Ref);
+            _ = AwaitRelayResult(peer);
+
+            // The rejected proposal must not record the sender in the height's nodes, otherwise the
+            // retry would be treated as a conflicting proposal and the peer disconnected.
+            var list = cache[rejectedIndex]!;
+            var nodes = (HashSet<IActorRef>)list.GetType().GetProperty("Nodes")!.GetValue(list)!;
+            Assert.IsFalse(nodes.Contains(peer.Ref));
+
+            blockchainActor.Tell(rejected, peer.Ref);
+            _ = AwaitRelayResult(peer);
+            Assert.AreEqual(maxCount, cache.Count);
+            AssertAccounting(blockchain);
+        }
+
+        private static Blockchain.RelayResult AwaitRelayResult(Akka.TestKit.TestProbe peer)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                var message = peer.ReceiveOne(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+                if (message is Connection.Close)
+                    Assert.Fail("the peer was disconnected for a rejected proposal");
+                if (message is Blockchain.RelayResult result)
+                    return result;
+            }
+            Assert.Fail("no RelayResult was received");
+            return null!;
+        }
+
+        [TestMethod]
+        public void TaskManagerForgetsReceiptOfNotCachedBlock()
+        {
+            var system = TestBlockchain.GetSystem();
+            var taskManager = ActorOfAsTestActorRef<TaskManager>(() => new TaskManager(system));
+            var peer = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var version = new VersionPayload
+            {
+                UserAgent = "cache-test",
+                Nonce = 1,
+                Network = TestProtocolSettings.Default.Network,
+                Timestamp = 1,
+                Version = LocalNode.ProtocolVersion,
+                Capabilities = [new FullNodeCapability(currentHeight + 100)]
+            };
+
+            taskManager.Receive(new TaskManager.Register(version), peer.Ref);
+            // Registration requests headers from the peer; drain that message.
+            _ = peer.ReceiveOne(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+
+            var block = MakeBlock(currentHeight + 2, 50_000);
+            var sessions = (Dictionary<IActorRef, TaskSession>)typeof(TaskManager)
+                .GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(taskManager.UnderlyingActor)!;
+            var session = sessions[peer.Ref];
+            session.ReceivedBlockHashes[block.Index] = block.Hash;
+            var knownHashes = (HashSetCache<UInt256>)typeof(TaskManager)
+                .GetField("_knownHashes", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(taskManager.UnderlyingActor)!;
+            knownHashes.TryAdd(block.Hash);
+
+            taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, peer.Ref), ActorRefs.NoSender);
+
+            Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
+            Assert.IsFalse(knownHashes.Contains(block.Hash));
+            var repeat = peer.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(block.Hash, repeat.Hash);
+            peer.ExpectNoMsg(TimeSpan.FromMilliseconds(200), cancellationToken: CancellationToken.None);
+        }
+    }
+}
