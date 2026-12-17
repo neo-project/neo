@@ -159,12 +159,32 @@ namespace Neo.Network.P2P.Payloads
         {
             int startPosition = reader.Position;
             DeserializeUnsigned(ref reader);
-            Witnesses = reader.ReadSerializableArray<Witness>(Signers.Length);
+            Witnesses = DeserializeWitnesses(ref reader, Signers.Length);
             if (Witnesses.Length != Signers.Length)
                 throw new FormatException($"Witnesses.Length({Witnesses.Length}) != Signers.Length({Signers.Length})");
             _size = reader.Position - startPosition;
             if (_size > MaxTransactionSize)
                 throw new FormatException($"Transaction size exceeds the maximum of {MaxTransactionSize} bytes.");
+        }
+
+        /// <summary>
+        /// Reads the witnesses of a transaction. Unlike the witnesses of the other payloads, a transaction
+        /// witness may carry an invocation script of up to <see cref="Witness.MaxTransactionInvocationScript"/>
+        /// bytes and a verification script of up to <see cref="Witness.MaxTransactionVerificationScript"/>
+        /// bytes, because it has to be able to hold a post-quantum public key or signature.
+        /// </summary>
+        /// <param name="reader">The reader to read from.</param>
+        /// <param name="maxCount">The maximum number of witnesses.</param>
+        /// <returns>The witnesses read from the reader.</returns>
+        private static Witness[] DeserializeWitnesses(ref MemoryReader reader, int maxCount)
+        {
+            var witnesses = new Witness[reader.ReadVarInt((ulong)maxCount)];
+            for (int i = 0; i < witnesses.Length; i++)
+            {
+                witnesses[i] = new Witness();
+                witnesses[i].Deserialize(ref reader, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
+            }
+            return witnesses;
         }
 
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
@@ -340,6 +360,18 @@ namespace Neo.Network.P2P.Payloads
                 return VerifyResult.Expired;
             if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
                 return VerifyResult.NotYetValid;
+            // The wider transaction witness limits only apply from HF_Iara. Before that a witness has to stay
+            // within the limits every payload uses, so a node that has not activated the hardfork never accepts
+            // a transaction that an unupgraded node could not even have deserialized.
+            if (!PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height))
+            {
+                foreach (Witness witness in Witnesses)
+                {
+                    if (witness.InvocationScript.Length > Witness.MaxInvocationScript
+                        || witness.VerificationScript.Length > Witness.MaxVerificationScript)
+                        return VerifyResult.OverSize;
+                }
+            }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
             foreach (UInt160 hash in hashes)
                 if (NativeContract.Policy.IsBlocked(snapshot, hash))

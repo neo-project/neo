@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
+using Neo.IO;
 using Neo.Json;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
@@ -120,6 +121,70 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var uut = new Witness() { InvocationScript = new byte[] { 0, 32, 32, 20, 32, 32 } };
             Assert.AreEqual(6, uut.InvocationScript.Length);
             Assert.AreEqual("002020142020", uut.InvocationScript.Span.ToHexString());
+        }
+
+        private static Witness DeserializeWithLimits(byte[] bytes, int maxInvocationScript, int maxVerificationScript)
+        {
+            var reader = new MemoryReader(bytes);
+            var witness = new Witness();
+            witness.Deserialize(ref reader, maxInvocationScript, maxVerificationScript);
+            return witness;
+        }
+
+        [TestMethod]
+        public void MaxTransactionInvocationScript()
+        {
+            var witness = new Witness
+            {
+                InvocationScript = new byte[Witness.MaxTransactionInvocationScript],
+                VerificationScript = new byte[10]
+            };
+            var bytes = witness.ToArray();
+
+            // A transaction witness may carry an invocation script of up to MaxTransactionInvocationScript.
+            var copy = DeserializeWithLimits(bytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
+            Assert.AreEqual(Witness.MaxTransactionInvocationScript, copy.InvocationScript.Length);
+
+            // One byte more is rejected.
+            var tooLarge = new Witness
+            {
+                InvocationScript = new byte[Witness.MaxTransactionInvocationScript + 1],
+                VerificationScript = new byte[10]
+            };
+            var tooLargeBytes = tooLarge.ToArray();
+            Assert.ThrowsExactly<FormatException>(() =>
+                _ = DeserializeWithLimits(tooLargeBytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript));
+
+            // Every other payload keeps MaxInvocationScript.
+            Assert.ThrowsExactly<FormatException>(() => _ = bytes.AsSerializable<Witness>());
+        }
+
+        [TestMethod]
+        public void MaxTransactionVerificationScript()
+        {
+            var witness = new Witness
+            {
+                InvocationScript = new byte[10],
+                VerificationScript = new byte[Witness.MaxTransactionVerificationScript]
+            };
+            var bytes = witness.ToArray();
+
+            // A transaction witness may carry a verification script of up to MaxTransactionVerificationScript.
+            var copy = DeserializeWithLimits(bytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
+            Assert.AreEqual(Witness.MaxTransactionVerificationScript, copy.VerificationScript.Length);
+
+            // One byte more is rejected.
+            var tooLarge = new Witness
+            {
+                InvocationScript = new byte[10],
+                VerificationScript = new byte[Witness.MaxTransactionVerificationScript + 1]
+            };
+            var tooLargeBytes = tooLarge.ToArray();
+            Assert.ThrowsExactly<FormatException>(() =>
+                _ = DeserializeWithLimits(tooLargeBytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript));
+
+            // Every other payload keeps MaxVerificationScript.
+            Assert.ThrowsExactly<FormatException>(() => _ = bytes.AsSerializable<Witness>());
         }
 
         private static Witness MakeWitnessWithValues(int lenghtInvocation, int lengthVerification)

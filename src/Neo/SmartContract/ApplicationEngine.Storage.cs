@@ -30,6 +30,17 @@ namespace Neo.SmartContract
         public const int MaxStorageValueSize = ushort.MaxValue;
 
         /// <summary>
+        /// The maximum size of storage values from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        /// <remarks>
+        /// A post-quantum public key has to fit into a single storage value: UOV-Is-pkc needs 66,576 bytes,
+        /// which is beyond <see cref="MaxStorageValueSize"/> and would otherwise force a contract to split one
+        /// key across several entries. This limit must stay within the largest item the VM can hold, so that a
+        /// contract can read the value back.
+        /// </remarks>
+        public const int MaxStorageValueSizeFromIara = 67072;
+
+        /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Storage.GetContext.
         /// Gets the storage context for the current contract.
         /// </summary>
@@ -303,8 +314,9 @@ namespace Neo.SmartContract
         {
             if (key.Length > MaxStorageKeySize)
                 throw new ArgumentException($"Key length {key.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(key));
-            if (value.Length > MaxStorageValueSize)
-                throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {MaxStorageValueSize} bytes.", nameof(value));
+            int maxValueSize = IsHardforkEnabled(Hardfork.HF_Iara) ? MaxStorageValueSizeFromIara : MaxStorageValueSize;
+            if (value.Length > maxValueSize)
+                throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {maxValueSize} bytes.", nameof(value));
             if (context.IsReadOnly) throw new ArgumentException("StorageContext is read-only", nameof(context));
 
             StorageKey skey = new()
