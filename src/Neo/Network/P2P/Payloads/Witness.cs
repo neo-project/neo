@@ -52,8 +52,8 @@ namespace Neo.Network.P2P.Payloads
         /// <see cref="MaxVerificationScript"/>: pushing a Falcon-padded-1024 public key takes 1,796 bytes and
         /// pushing a UOV-Is-pkc public key 66,581 bytes, both beyond 1,024. Only transactions use this limit;
         /// the witness of a block header or of an extensible payload keeps <see cref="MaxVerificationScript"/>.
-        /// The limit is the smallest multiple of 512 bytes that holds the 66,586-byte UOV-Is-pkc verification
-        /// script.
+        /// The limit is the smallest multiple of 512 bytes that holds the 66,581-byte push of a UOV-Is-pkc public
+        /// key.
         /// </remarks>
         public const int MaxTransactionVerificationScript = 67072;
 
