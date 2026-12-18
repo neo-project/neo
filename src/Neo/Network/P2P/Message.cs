@@ -111,7 +111,6 @@ namespace Neo.Network.P2P
                 throw new FormatException($"The {command} message must not contain a payload.");
 
             message._payloadRaw = payload?.ToArray() ?? Array.Empty<byte>();
-
             message._payloadCompressed = message._payloadRaw;
 
             // Try compression
