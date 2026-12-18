@@ -128,11 +128,10 @@ namespace Neo.Network.P2P
 
         private void DecompressPayload()
         {
-            if (IsCompressed && _payloadCompressed.IsEmpty)
-                throw new FormatException("Compressed payload is empty.");
+            var compressed = IsCompressed;
             if (!CanCarryPayload)
             {
-                if (_payloadCompressed.Length != 0)
+                if (_payloadCompressed.Length != 0 || compressed)
                     throw new FormatException($"The {Command} message must not contain a payload.");
                 return;
             }
@@ -140,8 +139,10 @@ namespace Neo.Network.P2P
             if (Command == MessageCommand.Transaction)
                 maxLength = Transaction.MaxTransactionSize;
             ReadOnlyMemory<byte> decompressed;
-            if (IsCompressed)
+            if (compressed)
             {
+                if (_payloadCompressed.IsEmpty)
+                    throw new FormatException("Compressed payload is empty.");
                 decompressed = _payloadCompressed.Span.DecompressLz4(maxLength);
             }
             else
