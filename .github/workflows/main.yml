@@ -35,6 +35,7 @@ jobs:
     # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
     env:
       NuGetAudit: 'false'
+      TEST_FILTER_ARGS: ${{ github.event_name != 'workflow_dispatch' && '--filter TestCategory!=PostQuantumBenchmark' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,12 +60,12 @@ jobs:
     - name: Test (ALL OS)
       if: matrix.os != 'ubuntu-latest'
       run: |
-        dotnet test --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
+        dotnet test ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
     - name: Test (ubuntu)
       if: matrix.os == 'ubuntu-latest'
       run: |
         find tests -name *.csproj | xargs -I % dotnet add % package coverlet.msbuild
-        dotnet test /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
+        dotnet test ${{ env.TEST_FILTER_ARGS }} /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
     - name: Codecov
       if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@v6

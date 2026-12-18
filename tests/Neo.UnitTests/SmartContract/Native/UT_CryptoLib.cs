@@ -1101,6 +1101,33 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        [DataRow("verifyWithUovIsPkc")]
+        [DataRow("verifyWithSQIsignI")]
+        [DataRow("verifyWithFalconPadded1024")]
+        public void PostQuantumArgumentsReuseVmMemory(string methodName)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            var method = NativeContract.CryptoLib.GetContractMethods(engine).Values.Single(m => m.Name == methodName);
+            string[] names = ["message", "pubkey", "signature"];
+            Assert.HasCount(names.Length, method.Parameters);
+
+            var bytes = new VM.Types.ByteString(new byte[66578].AsMemory(1, 66576));
+            var buffer = new VM.Types.Buffer(bytes.GetSpan());
+            for (int i = 0; i < names.Length; i++)
+            {
+                var parameter = method.Parameters[i];
+                Assert.AreEqual(names[i], parameter.Name);
+                Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
+                Assert.AreEqual(bytes.Memory, (ReadOnlyMemory<byte>)engine.Convert(bytes, parameter));
+                Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(VM.Types.StackItem.Null, parameter));
+            }
+        }
+
+        [TestMethod]
         public void TestVerifyWithECDsa()
         {
             byte[] privR1 = "6e63fda41e9e3aba9bb5696d58a75731f044a9bdc48fe546da571543b2fa460e".HexToBytes();
