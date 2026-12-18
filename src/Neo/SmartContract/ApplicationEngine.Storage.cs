@@ -35,8 +35,9 @@ namespace Neo.SmartContract
         /// <remarks>
         /// A post-quantum public key has to fit into a single storage value: UOV-Is-pkc needs 66,576 bytes,
         /// which is beyond <see cref="MaxStorageValueSize"/> and would otherwise force a contract to split one
-        /// key across several entries. This limit must stay within the largest item the VM can hold, so that a
-        /// contract can read the value back.
+        /// key across several entries. The limit is the smallest multiple of 512 bytes that holds a UOV-Is-pkc
+        /// public key, and it stays well within the largest item the VM can hold, so that a contract can read
+        /// the value back.
         /// </remarks>
         public const int MaxStorageValueSizeFromIara = 67072;
 

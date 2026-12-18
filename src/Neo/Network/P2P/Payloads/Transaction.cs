@@ -366,11 +366,8 @@ namespace Neo.Network.P2P.Payloads
             if (!PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height))
             {
                 foreach (Witness witness in Witnesses)
-                {
-                    if (witness.InvocationScript.Length > Witness.MaxInvocationScript
-                        || witness.VerificationScript.Length > Witness.MaxVerificationScript)
+                    if (witness.ExceedsPayloadScriptLimits())
                         return VerifyResult.OverSize;
-                }
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
             foreach (UInt160 hash in hashes)

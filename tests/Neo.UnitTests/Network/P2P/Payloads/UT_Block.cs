@@ -18,6 +18,8 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Runtime.CompilerServices;
+using System.Text;
+using WitnessPayload = Neo.Network.P2P.Payloads.Witness;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
 {
@@ -184,6 +186,29 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(0, txObj["version"].AsNumber());
             Assert.IsEmpty((JArray)txObj["attributes"]);
             Assert.AreEqual("0", txObj["netfee"].AsString());
+        }
+
+        [TestMethod]
+        public void VerifyTransactionWitnesses_FollowsIara()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
+            Assert.IsTrue(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, snapshot));
+
+            // Before Iara a transaction witness over the limits every payload uses makes the block invalid.
+            Assert.IsFalse(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxInvocationScript + 1] }
+            ];
+            Assert.IsFalse(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, snapshot));
+
+            // From Iara the wider transaction witness limits apply.
+            var iaraSnapshot = snapshot.CloneCache();
+            iaraSnapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(0u));
+            Assert.IsTrue(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, iaraSnapshot));
         }
 
         [TestMethod]

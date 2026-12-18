@@ -39,7 +39,8 @@ namespace Neo.Network.P2P.Payloads
         /// both far beyond <see cref="MaxInvocationScript"/>. Only transactions use this limit; the witness of
         /// a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A transaction is
         /// still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest transaction on the wire
-        /// does not grow: the bytes move from the script to the witness.
+        /// does not grow: the bytes move from the script to the witness. The limit is the smallest multiple of
+        /// 512 bytes that holds the 66,581-byte push of a UOV-Is-pkc public key.
         /// </remarks>
         public const int MaxTransactionInvocationScript = 67072;
 
@@ -51,6 +52,8 @@ namespace Neo.Network.P2P.Payloads
         /// <see cref="MaxVerificationScript"/>: pushing a Falcon-padded-1024 public key takes 1,796 bytes and
         /// pushing a UOV-Is-pkc public key 66,581 bytes, both beyond 1,024. Only transactions use this limit;
         /// the witness of a block header or of an extensible payload keeps <see cref="MaxVerificationScript"/>.
+        /// The limit is the smallest multiple of 512 bytes that holds the 66,586-byte UOV-Is-pkc verification
+        /// script.
         /// </remarks>
         public const int MaxTransactionVerificationScript = 67072;
 
@@ -96,6 +99,18 @@ namespace Neo.Network.P2P.Payloads
         {
             InvocationScript = reader.ReadVarMemory(maxInvocationScript);
             VerificationScript = reader.ReadVarMemory(maxVerificationScript);
+        }
+
+        /// <summary>
+        /// Determines whether this witness exceeds the script limits that every payload uses.
+        /// </summary>
+        /// <returns>
+        /// <see langword="true"/> if the invocation script is longer than <see cref="MaxInvocationScript"/> or
+        /// the verification script is longer than <see cref="MaxVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal bool ExceedsPayloadScriptLimits()
+        {
+            return InvocationScript.Length > MaxInvocationScript || VerificationScript.Length > MaxVerificationScript;
         }
 
         void ISerializable.Serialize(BinaryWriter writer)

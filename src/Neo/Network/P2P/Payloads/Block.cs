@@ -15,6 +15,7 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Ledger;
 using Neo.Persistence;
+using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -169,12 +170,36 @@ namespace Neo.Network.P2P.Payloads
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            return Header.Verify(settings, snapshot);
+            return VerifyTransactionWitnesses(settings, snapshot) && Header.Verify(settings, snapshot);
         }
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
-            return Header.Verify(settings, snapshot, headerCache);
+            return VerifyTransactionWitnesses(settings, snapshot) && Header.Verify(settings, snapshot, headerCache);
+        }
+
+        /// <summary>
+        /// Determines whether every transaction witness stays within the script limits that every payload uses.
+        /// </summary>
+        /// <remarks>
+        /// The wider transaction witness limits only apply from <see cref="Hardfork.HF_Iara"/>. The transactions of
+        /// a block are not verified one by one, so before that height this is the only place that keeps a node
+        /// from accepting a block that an unupgraded node could not even have deserialized.
+        /// </remarks>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used to verify the block.</param>
+        /// <param name="snapshot">The snapshot used to verify the block.</param>
+        /// <returns><see langword="true"/> if every transaction witness is within the limits; otherwise, <see langword="false"/>.</returns>
+        internal bool VerifyTransactionWitnesses(ProtocolSettings settings, DataCache snapshot)
+        {
+            if (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index))
+                return true;
+
+            foreach (var tx in Transactions)
+                foreach (var witness in tx.Witnesses)
+                    if (witness.ExceedsPayloadScriptLimits())
+                        return false;
+
+            return true;
         }
     }
 }
