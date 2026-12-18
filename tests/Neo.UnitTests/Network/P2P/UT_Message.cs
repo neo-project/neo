@@ -286,9 +286,8 @@ namespace Neo.UnitTests.Network.P2P
                 0
             };
 
-            var exception = Assert.ThrowsExactly<FormatException>(() =>
+            Assert.ThrowsExactly<FormatException>(() =>
                 Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
-            Assert.Contains("`value` is empty", exception.Message);
         }
 
         [TestMethod]

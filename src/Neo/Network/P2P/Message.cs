@@ -134,16 +134,15 @@ namespace Neo.Network.P2P
                     throw new FormatException($"The {Command} message must not contain a payload.");
                 return;
             }
-            if (_payloadCompressed.Length == 0)
-            {
-                Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, ReadOnlyMemory<byte>.Empty, checkTrailingBytes: true);
-                return;
-            }
             var maxLength = PayloadMaxSize;
             if (Command == MessageCommand.Transaction)
                 maxLength = Transaction.MaxTransactionSize;
             ReadOnlyMemory<byte> decompressed;
-            if (Flags.HasFlag(MessageFlags.Compressed))
+            if (_payloadCompressed.Length == 0)
+            {
+                decompressed = ReadOnlyMemory<byte>.Empty;
+            }
+            else if (Flags.HasFlag(MessageFlags.Compressed))
             {
                 decompressed = _payloadCompressed.Span.DecompressLz4(maxLength);
             }

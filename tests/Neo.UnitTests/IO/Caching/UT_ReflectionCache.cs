@@ -82,8 +82,7 @@ namespace Neo.UnitTests.IO.Caching
             Assert.ThrowsExactly<FormatException>(() =>
                 ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, data, checkTrailingBytes: true));
             Assert.IsInstanceOfType<TestItem1>(ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, ReadOnlyMemory<byte>.Empty));
-            Assert.ThrowsExactly<FormatException>(() =>
-                ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, ReadOnlyMemory<byte>.Empty, checkTrailingBytes: true));
+            Assert.IsInstanceOfType<TestItem1>(ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, ReadOnlyMemory<byte>.Empty, checkTrailingBytes: true));
         }
 
         [TestMethod]
