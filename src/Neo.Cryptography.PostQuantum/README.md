@@ -63,13 +63,15 @@ All fixtures contain public data only.
 
 | Test area | Checks |
 | --- | --- |
-| CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1 |
+| CryptoLib | Exact argument lengths, altered inputs, 1,000 unrelated signatures per algorithm, CPU fees, unchanged pre-fork method offsets, activation at H and VM dispatch at H and H+1, and valid 4,096-byte and 4,097-byte signatures that isolate the message cap |
 | SQIsign-I | 100 official p324_3 messages of 33 to 3,300 bytes, verified through CryptoLib, and 65 distinct signed 32-byte messages, including 16 from sqisign-rs 0.7.0. |
 | SQIsign arithmetic | Arithmetic modulo `3 * 2^324 - 1` and its quadratic extension against BigInteger, including canonical ordering, three-product multiplication, inversion and the exact choice of square root |
 | UOV-Is-pkc | 16 cross-implementation cases plus the CryptoLib vector, each checked with the default, managed and reference evaluators. Changes to each of the 2,080 stored coefficients are checked against the weight of its monomial. The general CI test also verifies a vector built on the official pqov NIST round-3 KAT count 0 key pair (public-key SHA-256 `e0f7c885…85cb`); the available reference signature is over SHA3-256 of the 33-byte KAT message, so the vector keeps that digest as its message and the signature is produced by the pqov-compatible reference signer. |
 | Falcon | Independent public vectors and managed signing round trips. Each Falcon coefficient ends with a one bit, so the last byte of compressed data is nonzero. |
 
 The [SQIsign reference file](https://github.com/SQISign/the-sqisign/blob/6d017708db403bf83977fa70770fc4f7f9e9ff21/KAT/PQCsignKAT_270_SQIsign_p324_3.rsp) contains messages of 33 to 3,300 bytes. The tests use the public key, message and first 200 bytes of each signed message. They verify these messages through CryptoLib, whose 4,096-byte cap covers the whole set. The 65 32-byte cases consist of five in the CryptoLib fixture and 60 additional cases. The test project requires neither signing tools nor network access to load the vectors.
+
+The [boundary fixture](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/post-quantum-boundary.json) holds one UOV-Is-pkc and one SQIsign-I key, each with a signature over a 4,096-byte and a signature over a 4,097-byte message, produced by uov-is-pkc 0.1.3 and sqisign-rs 0.7.0. The messages are `message[i] = i`, so only the keys and signatures are stored. Both verifiers accept both lengths, while CryptoLib rejects only the 4,097-byte message, which is what makes the cap observable rather than an artefact of a short-message signature.
 
 ## Origins
 

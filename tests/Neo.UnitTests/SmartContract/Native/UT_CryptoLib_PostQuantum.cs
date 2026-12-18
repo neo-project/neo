@@ -33,6 +33,12 @@ namespace Neo.UnitTests.SmartContract.Native
         private static readonly JToken s_vectors = JToken.Parse(File.ReadAllBytes(
             Path.Combine("SmartContract", "Native", "TestFile", "post-quantum.json")));
 
+        // Valid signatures over a 4,096-byte and a 4,097-byte message, produced by uov-is-pkc 0.1.3
+        // and sqisign-rs 0.7.0. The messages are message[i] = i, so only the keys and signatures
+        // are stored.
+        private static readonly JToken s_boundary = JToken.Parse(File.ReadAllBytes(
+            Path.Combine("SmartContract", "Native", "TestFile", "post-quantum-boundary.json")));
+
         private static (byte[] Message, byte[] Key, byte[] Signature) ReadVector(string method)
         {
             var vector = s_vectors[method];
@@ -42,6 +48,9 @@ namespace Neo.UnitTests.SmartContract.Native
 
         private delegate bool VerifySignature(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey,
             ReadOnlyMemory<byte> signature);
+
+        private delegate bool VerifyLibrary(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey,
+            ReadOnlySpan<byte> signature);
 
         [TestMethod]
         public void VerifyWithFalconPadded1024() =>
@@ -119,6 +128,37 @@ namespace Neo.UnitTests.SmartContract.Native
             {
                 var (_, key, signature) = ReadVector(method);
                 Assert.IsFalse(verify(over, key, signature), method);
+            }
+        }
+
+        [TestMethod]
+        public void BoundarySignaturesProveTheCap()
+        {
+            // A signature over a 32-byte message cannot show that the cap is what rejects a longer
+            // one. These vectors are valid over 4,096 and 4,097 bytes, so the verifiers accept both
+            // lengths and only CryptoLib rejects the longer message.
+            Check("uov", UovIsPkc.Verify, CryptoLib.VerifyWithUovIsPkc);
+            Check("sqisign", SqiSignI.Verify, CryptoLib.VerifyWithSQIsignI);
+
+            void Check(string name, VerifyLibrary library, VerifySignature verify)
+            {
+                var vector = s_boundary[name];
+                var key = vector["pubkey"].AsString().HexToBytes();
+                foreach (var (length, field) in new[]
+                {
+                    (CryptoLib.MaxPostQuantumMessageBytes, "signatureAtCap"),
+                    (CryptoLib.MaxPostQuantumMessageBytes + 1, "signatureAboveCap")
+                })
+                {
+                    var message = new byte[length];
+                    for (var i = 0; i < message.Length; i++)
+                        message[i] = (byte)i;
+                    var signature = vector[field].AsString().HexToBytes();
+
+                    Assert.IsTrue(library(message, key, signature), $"{name}, library, {length} bytes");
+                    Assert.AreEqual(length <= CryptoLib.MaxPostQuantumMessageBytes,
+                        verify(message, key, signature), $"{name}, CryptoLib, {length} bytes");
+                }
             }
         }
 
