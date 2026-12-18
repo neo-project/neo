@@ -665,5 +665,24 @@ namespace Neo.UnitTests.Ledger
             Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
             _ = registered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
         }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsRejectedBeforeIara()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = MakeBlock(currentHeight + 3, 1, transactionCount: 1);
+            block.Transactions[0].Witnesses =
+            [
+                new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }
+            ];
+
+            // The block has to wait for its parent, so it is not passed to Block.Verify: it is rejected here,
+            // before it is cached.
+            Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, block));
+            Assert.AreEqual(0, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
     }
 }

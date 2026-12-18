@@ -152,6 +152,8 @@ namespace Neo.Ledger
                 if (block.Index <= currentHeight) continue;
                 if (block.Index != currentHeight + 1)
                     throw new InvalidOperationException();
+                if (verify && !block.VerifyTransactionWitnesses(_system.Settings, _system.StoreView))
+                    throw new InvalidOperationException();
                 if (verify && !block.Verify(_system.Settings, _system.StoreView))
                     throw new InvalidOperationException();
                 Persist(block);
@@ -328,6 +330,11 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
+            // A block whose header is already known, or that has to wait for its parent, is never passed to
+            // Block.Verify, so the transaction witnesses are checked here, for every block that may be cached
+            // or persisted.
+            if (!block.VerifyTransactionWitnesses(_system.Settings, snapshot))
+                return (VerifyResult.Invalid, null);
             if (block.Index - 1 > headerHeight)
             {
                 AddUnverifiedBlockToCache(block, source);

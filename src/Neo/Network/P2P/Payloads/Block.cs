@@ -170,12 +170,12 @@ namespace Neo.Network.P2P.Payloads
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            return VerifyTransactionWitnesses(settings, snapshot) && Header.Verify(settings, snapshot);
+            return Header.Verify(settings, snapshot);
         }
 
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
-            return VerifyTransactionWitnesses(settings, snapshot) && Header.Verify(settings, snapshot, headerCache);
+            return Header.Verify(settings, snapshot, headerCache);
         }
 
         /// <summary>
@@ -183,8 +183,9 @@ namespace Neo.Network.P2P.Payloads
         /// </summary>
         /// <remarks>
         /// The wider transaction witness limits only apply from <see cref="Hardfork.HF_Iara"/>. The transactions of
-        /// a block are not verified one by one, so before that height this is the only place that keeps a node
-        /// from accepting a block that an unupgraded node could not even have deserialized.
+        /// a block are not verified one by one, so before that height a node has to make this check for every block
+        /// it caches or persists; otherwise it would accept a block that an unupgraded node could not even have
+        /// deserialized.
         /// </remarks>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used to verify the block.</param>
         /// <param name="snapshot">The snapshot used to verify the block.</param>
