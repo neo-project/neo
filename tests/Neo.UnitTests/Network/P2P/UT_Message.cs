@@ -291,6 +291,24 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void CompressedMessageWithoutData_IsRejected()
+        {
+            foreach (var command in new[] { MessageCommand.GetAddr, MessageCommand.Ping })
+            {
+                var buffer = new byte[]
+                {
+                    (byte)MessageFlags.Compressed,
+                    (byte)command,
+                    0
+                };
+
+                var exception = Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+                Assert.Contains("Compressed payload is empty", exception.Message);
+            }
+        }
+
+        [TestMethod]
         public void ToArray_RespectsAllowCompression()
         {
             // Build a payload large enough that Message.Create will compress it.
