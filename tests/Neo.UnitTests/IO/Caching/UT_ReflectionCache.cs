@@ -75,6 +75,15 @@ namespace Neo.UnitTests.IO.Caching
         }
 
         [TestMethod]
+        public void TestCreateSerializable_TrailingBytesCheckIsOptional()
+        {
+            ReadOnlyMemory<byte> data = new byte[] { 1 };
+            Assert.IsInstanceOfType<TestItem1>(ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, data));
+            Assert.ThrowsExactly<FormatException>(() =>
+                ReflectionCache<MyTestEnum>.CreateSerializable(MyTestEnum.Item1, data, checkTrailingBytes: true));
+        }
+
+        [TestMethod]
         public void TestCreateInstance2()
         {
             TestItem defaultItem = new TestItem1();
