@@ -43,6 +43,27 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void CalculateHash_LargePayload_KnownVector()
+        {
+            var data = new byte[128 * 1024];
+            for (int i = 0; i < data.Length; i++)
+                data[i] = (byte)i;
+
+            var payload = new ExtensiblePayload
+            {
+                Category = "hash-test",
+                ValidBlockStart = 1,
+                ValidBlockEnd = 2,
+                Sender = UInt160.Zero,
+                Data = data,
+                Witness = new()
+            };
+
+            var expected = new UInt256(Convert.FromHexString("95d6eaba11dbb2d7b8819de7304f1950ba70da5b7f8512e93300ab373b21731e"));
+            Assert.AreEqual(expected, payload.CalculateHash());
+        }
+
+        [TestMethod]
         public void CheckExtensiblePayload()
         {
             var dataLength = 0x1000000; // 16 MB
