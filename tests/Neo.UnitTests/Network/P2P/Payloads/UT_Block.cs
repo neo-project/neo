@@ -195,7 +195,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
             Assert.IsTrue(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, snapshot));
 
-            // Before Iara a transaction witness over the limits every payload uses makes the block invalid.
+            // Before Iara a transaction witness over the default script limits makes the block invalid.
             Assert.IsFalse(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
             block.Transactions[0].Witnesses =
             [

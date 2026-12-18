@@ -179,7 +179,7 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
-        /// Determines whether every transaction witness stays within the script limits that every payload uses.
+        /// Determines whether every transaction witness stays within the default script limits.
         /// </summary>
         /// <remarks>
         /// The wider transaction witness limits only apply from <see cref="Hardfork.HF_Iara"/>. The transactions of
@@ -197,7 +197,7 @@ namespace Neo.Network.P2P.Payloads
 
             foreach (var tx in Transactions)
                 foreach (var witness in tx.Witnesses)
-                    if (witness.ExceedsPayloadScriptLimits())
+                    if (witness.ExceedsDefaultScriptLimits())
                         return false;
 
             return true;

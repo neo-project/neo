@@ -39,7 +39,7 @@ namespace Neo.Network.P2P.Payloads
         /// both far beyond <see cref="MaxInvocationScript"/>. Only transactions use this limit; the witness of
         /// a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A transaction is
         /// still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest transaction on the wire
-        /// does not grow: the bytes move from the script to the witness. The limit is the smallest multiple of
+        /// does not grow; a single witness may just take up more of it. The limit is the smallest multiple of
         /// 512 bytes that holds the 66,581-byte push of a UOV-Is-pkc public key.
         /// </remarks>
         public const int MaxTransactionInvocationScript = 67072;
@@ -102,13 +102,13 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
-        /// Determines whether this witness exceeds the script limits that every payload uses.
+        /// Determines whether this witness exceeds the default script limits.
         /// </summary>
         /// <returns>
         /// <see langword="true"/> if the invocation script is longer than <see cref="MaxInvocationScript"/> or
         /// the verification script is longer than <see cref="MaxVerificationScript"/>; otherwise, <see langword="false"/>.
         /// </returns>
-        internal bool ExceedsPayloadScriptLimits()
+        internal bool ExceedsDefaultScriptLimits()
         {
             return InvocationScript.Length > MaxInvocationScript || VerificationScript.Length > MaxVerificationScript;
         }
