@@ -104,10 +104,10 @@ namespace Neo.Network.P2P
             {
                 Flags = MessageFlags.None,
                 Command = command,
-                Payload = payload
+                Payload = payload,
+                _payloadRaw = payload?.ToArray() ?? Array.Empty<byte>()
             };
 
-            message._payloadRaw = payload?.ToArray() ?? Array.Empty<byte>();
             if (!message.CanCarryPayload && message._payloadRaw.Length != 0)
                 throw new FormatException($"The {command} message must not contain a payload.");
             message._payloadCompressed = message._payloadRaw;
