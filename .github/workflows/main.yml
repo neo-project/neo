@@ -35,7 +35,7 @@ jobs:
     # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
     env:
       NuGetAudit: 'false'
-      TEST_FILTER_ARGS: ${{ github.event_name != 'workflow_dispatch' && '--filter TestCategory!=PostQuantum' || '' }}
+      TEST_FILTER_ARGS: ${{ github.event_name != 'workflow_dispatch' && '--filter TestCategory!=PostQuantumBenchmark' || '' }}
     strategy:
       fail-fast: false
       matrix:

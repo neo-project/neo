@@ -129,8 +129,9 @@ namespace Neo.UnitTests.Cryptography
             var key = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
             var signature = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
 
-            // Every key and signature byte feeds the transcript or a basis computation, so a
-            // single flipped bit has to be rejected wherever the rejection happens.
+            // Sampled single-bit mutations of the key and the signature are rejected. The bits
+            // this vector accepts are covered by SqiSignAcceptsMalleableBitFlips, so a random
+            // sample does not prove that every bit is checked.
             var random = new Random(4929);
             for (var i = 0; i < 128; i++)
             {
@@ -142,6 +143,31 @@ namespace Neo.UnitTests.Cryptography
                 input[index] = original;
             }
             Assert.IsTrue(SqiSignI.Verify(digest, key, signature));
+        }
+
+        [TestMethod]
+        public void SqiSignAcceptsMalleableBitFlips()
+        {
+            var digest = Bytes(PostQuantumGeneralVectors.SqiSignDigest);
+            var key = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
+            var signature = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
+
+            // Bit 196 of matrix entry 0 and bit 197 of entries 1 to 3 do not change the
+            // reconstructed commitment, so this signature has 16 encodings that all verify. The
+            // reference implementation accepts the same variants. Contracts must not use SQIsign
+            // signature bytes as replay or deduplication keys.
+            int[] indices = [106, 131, 156, 181];
+            byte[] masks = [0x10, 0x20, 0x20, 0x20];
+            for (var combination = 0; combination < 1 << indices.Length; combination++)
+            {
+                var mutated = signature.ToArray();
+                for (var i = 0; i < indices.Length; i++)
+                    if ((combination & (1 << i)) != 0)
+                        mutated[indices[i]] ^= masks[i];
+
+                Assert.IsTrue(SqiSignI.Verify(digest, key, mutated), $"combination {combination}");
+                Assert.IsTrue(CryptoLib.VerifyWithSQIsignI(digest, key, mutated), $"combination {combination}");
+            }
         }
 
         [TestMethod]

@@ -29,10 +29,10 @@ using X86 = System.Runtime.Intrinsics.X86;
 
 namespace Neo.UnitTests.Cryptography
 {
-    // Median per-verification times behind the fee schedule. Like the exhaustive sweeps it only runs
-    // when the .NET workflow is dispatched manually, so it never slows down the regular CI jobs.
+    // Median per-verification times behind the fee schedule. It has its own category so the
+    // regular CI jobs keep the functional post-quantum tests and skip only this benchmark.
     [TestClass]
-    [TestCategory("PostQuantum")]
+    [TestCategory("PostQuantumBenchmark")]
     public class UT_PostQuantumBenchmark
     {
         private sealed record Vector(byte[] Message, byte[] PublicKey, byte[] Signature);

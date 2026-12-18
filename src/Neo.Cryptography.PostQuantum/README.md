@@ -12,6 +12,12 @@ Each method takes `(message, pubkey, signature)` and returns a Boolean. For exam
 
 SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official specification resolves through a fallback, are rejected. This is a Neo consensus rule, so every Neo client has to reject them alike. The check is `publicKey[82] < 2 || signature[198] < 2 || signature[199] < 2`, evaluated before any arithmetic.
 
+SQIsign-I signature bytes are not a unique encoding. Bit 196 of matrix entry 0 and bit 197 of entries 1 to 3 do not change the verified commitment, so a valid signature has 16 encodings that all verify. The reference implementation accepts the same variants, so this is not a Neo mismatch. Contracts must not use raw SQIsign signature bytes as replay protection or deduplication keys; use the signed message or the transaction hash instead.
+
+## Integration limits
+
+A Falcon-1024 signature is 1,280 bytes, which exceeds `Witness.MaxInvocationScript` (1,024 bytes), so it cannot be carried in a plain invocation script and has to be verified through a contract call. A UOV-Is-pkc public key is 66,576 bytes, which exceeds `ApplicationEngine.MaxStorageValueSize` (65,535 bytes), so a contract has to store it in fragments.
+
 UOV regenerates the seeded coefficients for each verification. It processes eight AES blocks in parallel on x86 with AES-NI and AVX2 and on little-endian ARM64 with AES and NEON. Other configurations use `System.Security.Cryptography.Aes`. This includes x64 processes running under Windows ARM64 emulation, where the interleaved x86 AES rounds failed the verification vectors despite advertised AES and AVX2 support.
 
 With GFNI, the x86 path scales each coefficient directly. Without GFNI it XORs the 10,800 generated and 2,080 stored coefficients by GF(16) weight, then uses AVX2 to scale the 15 nonzero groups. ARM64 and managed AES use the same grouping. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare the results with a software reference evaluator.
@@ -45,7 +51,7 @@ On native x64 with AES-NI and AVX2, set `DOTNET_EnableGFNI=0` for a separate tes
 
 ## Verification tests
 
-The regular push, pull request and merge queue jobs run the general post-quantum checks (`UT_PostQuantumGeneral`, `UT_LatticeSignatures` and the SQIsign field arithmetic) so the verifiers stay covered, and exclude the exhaustive `PostQuantum` vector sweeps. Dispatch the .NET workflow manually to run the full solution, including the sweeps, on Windows, Linux and macOS. Local test runs have no CI filter.
+The regular push, pull request and merge queue jobs run every functional post-quantum test, including the exhaustive `PostQuantum` vector sweeps, and exclude only the `PostQuantumBenchmark` category. Dispatch the .NET workflow manually to run the full solution, including the benchmark, on Windows, Linux and macOS. Local test runs have no CI filter.
 
 To run only the post-quantum tests from the repository root, use
 
