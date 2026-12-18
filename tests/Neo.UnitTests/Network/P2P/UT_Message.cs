@@ -12,11 +12,13 @@
 using Akka.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
+using Neo.IO;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.VM;
 using System;
 using System.Buffers.Binary;
+using System.IO;
 using System.Linq;
 
 namespace Neo.UnitTests.Network.P2P
@@ -24,6 +26,13 @@ namespace Neo.UnitTests.Network.P2P
     [TestClass]
     public class UT_Message
     {
+        private sealed class EmptyPayload : ISerializable
+        {
+            public int Size => 0;
+            public void Deserialize(ref MemoryReader reader) { }
+            public void Serialize(BinaryWriter writer) { }
+        }
+
         [TestMethod]
         public void Serialize_Deserialize()
         {
@@ -228,20 +237,58 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void PayloadlessCommandWithData_IsRejected()
         {
-            Assert.ThrowsExactly<FormatException>(() =>
-                Message.Create(MessageCommand.GetAddr, PingPayload.Create(uint.MaxValue)));
+            foreach (var command in new[]
+            {
+                MessageCommand.Verack,
+                MessageCommand.GetAddr,
+                MessageCommand.Mempool,
+                MessageCommand.Reject,
+                MessageCommand.FilterClear,
+                MessageCommand.Alert
+            })
+            {
+                Assert.ThrowsExactly<FormatException>(() =>
+                    Message.Create(command, PingPayload.Create(uint.MaxValue)));
 
+                var buffer = new byte[]
+                {
+                    (byte)MessageFlags.None,
+                    (byte)command,
+                    1,
+                    0
+                };
+
+                var exception = Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+                Assert.Contains("must not contain a payload", exception.Message);
+            }
+        }
+
+        [TestMethod]
+        public void PayloadlessCommandWithEmptySerializable_IsAccepted()
+        {
+            var message = Message.Create(MessageCommand.GetAddr, new EmptyPayload());
+            var buffer = message.ToArray();
+            var length = Message.TryDeserialize(ByteString.CopyFrom(buffer), out var copy);
+
+            Assert.AreEqual(buffer.Length, length);
+            Assert.IsNotNull(copy);
+            Assert.IsNull(copy.Payload);
+        }
+
+        [TestMethod]
+        public void CommandWithMissingPayload_IsRejected()
+        {
             var buffer = new byte[]
             {
                 (byte)MessageFlags.None,
-                (byte)MessageCommand.GetAddr,
-                1,
+                (byte)MessageCommand.Ping,
                 0
             };
 
             var exception = Assert.ThrowsExactly<FormatException>(() =>
                 Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
-            Assert.Contains("must not contain a payload", exception.Message);
+            Assert.Contains("`value` is empty", exception.Message);
         }
 
         [TestMethod]

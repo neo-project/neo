@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Extensions;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -50,14 +51,7 @@ namespace Neo.IO.Caching
         public static ISerializable? CreateSerializable(T key, ReadOnlyMemory<byte> data, bool checkTrailingBytes = false)
         {
             if (s_dictionary.TryGetValue(key, out var t))
-            {
-                var serializable = (ISerializable)Activator.CreateInstance(t)!;
-                MemoryReader reader = new(data);
-                serializable.Deserialize(ref reader);
-                if (checkTrailingBytes && reader.Position != data.Length)
-                    throw new FormatException($"The {t.Name} payload contains trailing bytes.");
-                return serializable;
-            }
+                return data.AsSerializable(t, checkTrailingBytes);
 
             return null;
         }

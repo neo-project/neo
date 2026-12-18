@@ -63,7 +63,7 @@ namespace Neo.Network.P2P
         /// </summary>
         protected virtual bool CanCarryPayload => Command switch
         {
-            MessageCommand.Verack or MessageCommand.GetAddr or MessageCommand.Mempool or MessageCommand.FilterClear => false,
+            MessageCommand.Verack or MessageCommand.GetAddr or MessageCommand.Mempool or MessageCommand.Reject or MessageCommand.FilterClear or MessageCommand.Alert => false,
             _ => true
         };
 
@@ -107,10 +107,9 @@ namespace Neo.Network.P2P
                 Payload = payload
             };
 
-            if (!message.CanCarryPayload && payload is not null)
-                throw new FormatException($"The {command} message must not contain a payload.");
-
             message._payloadRaw = payload?.ToArray() ?? Array.Empty<byte>();
+            if (!message.CanCarryPayload && message._payloadRaw.Length != 0)
+                throw new FormatException($"The {command} message must not contain a payload.");
             message._payloadCompressed = message._payloadRaw;
 
             // Try compression
@@ -135,7 +134,11 @@ namespace Neo.Network.P2P
                     throw new FormatException($"The {Command} message must not contain a payload.");
                 return;
             }
-            if (_payloadCompressed.Length == 0) return;
+            if (_payloadCompressed.Length == 0)
+            {
+                Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, ReadOnlyMemory<byte>.Empty, checkTrailingBytes: true);
+                return;
+            }
             var maxLength = PayloadMaxSize;
             if (Command == MessageCommand.Transaction)
                 maxLength = Transaction.MaxTransactionSize;
