@@ -119,7 +119,6 @@ namespace Neo.Ledger
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private int _unverifiedBlockCount;
         private long _unverifiedBlockCacheSize;
-        private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
         static Blockchain()
         {
@@ -296,6 +295,7 @@ namespace Neo.Ledger
 
         private void OnInitialize()
         {
+            _system.InvalidateExtensibleWitnessWhiteList();
             if (!NativeContract.Ledger.Initialized(_system.StoreView))
                 Persist(_system.GenesisBlock);
             Sender.Tell(new object());
@@ -425,8 +425,8 @@ namespace Neo.Ledger
             if (!payload.TryGetHash(out _)) return VerifyResult.Invalid;
 
             var snapshot = _system.StoreView;
-            _extensibleWitnessWhiteList ??= UpdateExtensibleWitnessWhiteList(_system.Settings, snapshot);
-            if (!payload.Verify(_system.Settings, snapshot, _extensibleWitnessWhiteList)) return VerifyResult.Invalid;
+            var whiteList = _system.GetExtensibleWitnessWhiteList(snapshot);
+            if (!payload.Verify(_system.Settings, snapshot, whiteList)) return VerifyResult.Invalid;
             _system.RelayCache.Add(payload);
             return VerifyResult.Succeed;
         }
@@ -591,7 +591,7 @@ namespace Neo.Ledger
 
             InvokeCommitted(_system, block);
             _system.MemPool.UpdatePoolForBlockPersisted(block, _system.StoreView);
-            _extensibleWitnessWhiteList = null;
+            _system.InvalidateExtensibleWitnessWhiteList();
             _blockCache.Remove(block.PrevHash);
             Context.System.EventStream.Publish(new PersistCompleted(block));
             if (_system.HeaderCache.TryRemoveFirst(out var header))
@@ -672,7 +672,7 @@ namespace Neo.Ledger
             Context.System.EventStream.Publish(rr);
         }
 
-        private static ImmutableHashSet<UInt160> UpdateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot)
+        internal static ImmutableHashSet<UInt160> CreateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot)
         {
             var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             var builder = ImmutableHashSet.CreateBuilder<UInt160>();
@@ -692,10 +692,17 @@ namespace Neo.Ledger
 
     internal class BlockchainMailbox : PriorityMailbox
     {
+        internal const long MaxQueuedExtensibleBytes = 16L * 1024 * 1024;
+
         public BlockchainMailbox(Settings settings, Config config)
             : base(settings, config)
         {
         }
+
+        internal protected override long MaxQueuedBytes => MaxQueuedExtensibleBytes;
+
+        internal protected override int GetMessageSize(object message) =>
+            message is ExtensiblePayload payload ? payload.Size : 0;
 
         internal protected override bool IsHighPriority(object message)
         {

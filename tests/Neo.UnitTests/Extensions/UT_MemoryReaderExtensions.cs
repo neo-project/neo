@@ -71,5 +71,33 @@ namespace Neo.UnitTests.Extensions
             var reader = new MemoryReader(hash.ToArray());
             Assert.AreEqual(hash, reader.ReadSerializable<UInt160>());
         }
+
+        [TestMethod]
+        public void ReadMemory_DetachesSmallAndEmptySlicesFromLargeBuffer()
+        {
+            var largeBacking = new byte[100_000];
+            largeBacking[0] = 0xAA;
+            largeBacking[1] = 0xBB;
+
+            var reader = new MemoryReader(largeBacking);
+            var empty = reader.ReadMemory(0);
+            Assert.IsTrue(empty.IsEmpty);
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(empty, out var emptySeg));
+            Assert.AreNotSame(largeBacking, emptySeg.Array);
+
+            var small = reader.ReadMemory(1024);
+            Assert.AreEqual(1024, small.Length);
+            Assert.AreEqual(0xAA, small.Span[0]);
+            Assert.AreEqual(0xBB, small.Span[1]);
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(small, out var smallSeg));
+            Assert.AreNotSame(largeBacking, smallSeg.Array);
+            Assert.AreEqual(1024, smallSeg.Array!.Length);
+
+            // Large slice (> half of backing buffer) keeps zero-copy reference.
+            var largeReader = new MemoryReader(largeBacking);
+            var majority = largeReader.ReadMemory(60_000);
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(majority, out var majoritySeg));
+            Assert.AreSame(largeBacking, majoritySeg.Array);
+        }
     }
 }

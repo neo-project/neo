@@ -19,6 +19,7 @@ using Neo.Extensions;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
+using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Net;
@@ -268,6 +269,63 @@ namespace Neo.UnitTests.Network.P2P
 
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Ping, PingPayload.Create(0, 1))));
             connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_ExtensiblePayload_PreAdmissionAndMailboxBudget()
+        {
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender);
+
+            // 1. Un-whitelisted sender is rejected by pre-admission, without closing the connection.
+            var unwhitelisted = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = 0,
+                ValidBlockEnd = 100,
+                Sender = Witness.Empty.ScriptHash,
+                Data = new byte[] { 1, 2, 3 },
+                Witness = Witness.Empty
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(unwhitelisted, out var abortUnwhitelisted));
+            Assert.IsFalse(abortUnwhitelisted);
+
+            // 2. Whitelisted sender (standby validator script hash) with an invalid witness
+            //    signature is rejected: admission verifies the signature so forged payloads
+            //    cannot consume the blockchain mailbox budget shared with consensus messages.
+            //    A payload that is only valid at the next height is not checked at arrival (see
+            //    UT_RemoteNode_ExtensibleAdmission for the signature-gated admission tests).
+            var validatorScript = Neo.SmartContract.Contract.CreateSignatureRedeemScript(TestProtocolSettings.Default.StandbyValidators[0]);
+            var validatorHash = validatorScript.ToScriptHash();
+            var forgedWitness = new Witness
+            {
+                InvocationScript = new byte[] { 0x0C, 0x40 },
+                VerificationScript = validatorScript
+            };
+
+            var forged = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = 0,
+                ValidBlockEnd = uint.MaxValue,
+                Sender = validatorHash,
+                Data = new byte[256],
+                Witness = forgedWitness
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(forged, out var abortForged));
+            Assert.IsTrue(abortForged);
+
+            // A forged Extensible frame aborts the connection instead of entering the mailbox.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, forged)));
+            connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            // Verify BlockchainMailbox accounts only for ExtensiblePayload bytes.
+            var akkaSettings = new Settings(Sys, DefaultConfig);
+            var mailbox = new Neo.Ledger.BlockchainMailbox(akkaSettings, DefaultConfig);
+            Assert.AreEqual(Neo.Ledger.BlockchainMailbox.MaxQueuedExtensibleBytes, mailbox.MaxQueuedBytes);
+            Assert.AreEqual(forged.Size, mailbox.GetMessageSize(forged));
+            Assert.AreEqual(0, mailbox.GetMessageSize("other"));
         }
     }
 }

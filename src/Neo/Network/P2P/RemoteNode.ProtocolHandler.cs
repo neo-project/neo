@@ -363,6 +363,17 @@ namespace Neo.Network.P2P
                     // The node that sent the block is told with it, so that the result of a block invalid by its witness alone is applied to this node.
                     _system.Blockchain.Tell(block, Self);
                     break;
+                case ExtensiblePayload extensible:
+                    if (_system.CanAdmitExtensiblePayload(extensible, out var abort))
+                        _system.Blockchain.Tell(extensible, Self);
+                    else if (abort)
+                        // Whitelisted sender with an invalid signature: abort like other invalid
+                        // inventory, so forged payloads cannot consume the blockchain mailbox
+                        // budget shared with legitimate consensus messages.
+                        Disconnect(true);
+                    // Otherwise silently ignore: an expired window or an un-whitelisted sender
+                    // can legitimately differ between honest nodes at different heights.
+                    break;
                 default:
                     _system.Blockchain.Tell(inventory);
                     break;

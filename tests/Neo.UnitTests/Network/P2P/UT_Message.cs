@@ -215,26 +215,6 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
-        public void ParsedPayloadWithTrailingBytes_IsRejected()
-        {
-            var raw = PingPayload.Create(uint.MaxValue).ToArray().Concat(new byte[128]).ToArray();
-            foreach (bool compressed in new[] { false, true })
-            {
-                ReadOnlyMemory<byte> encoded = compressed ? raw.AsSpan().CompressLz4() : raw;
-                var buffer = new byte[7 + encoded.Length];
-                buffer[0] = compressed ? (byte)MessageFlags.Compressed : (byte)MessageFlags.None;
-                buffer[1] = (byte)MessageCommand.Ping;
-                buffer[2] = 0xFE;
-                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(3, 4), encoded.Length);
-                encoded.Span.CopyTo(buffer.AsSpan(7));
-
-                var exception = Assert.ThrowsExactly<FormatException>(() =>
-                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
-                Assert.Contains("trailing bytes", exception.Message);
-            }
-        }
-
-        [TestMethod]
         public void PayloadlessCommandWithData_IsRejected()
         {
             foreach (var command in new[]
@@ -362,6 +342,136 @@ namespace Neo.UnitTests.Network.P2P
 
             Assert.AreSequenceEqual(withFlag, withoutFlag);
             Assert.AreSequenceEqual(withFlag, msg.ToArray());
+        }
+
+        private static byte[] BuildRawFrame(MessageFlags flags, MessageCommand command, ReadOnlySpan<byte> payload)
+        {
+            byte[] buffer;
+            int offset;
+            if (payload.Length <= 0xFC)
+            {
+                buffer = new byte[3 + payload.Length];
+                buffer[2] = (byte)payload.Length;
+                offset = 3;
+            }
+            else if (payload.Length <= ushort.MaxValue)
+            {
+                buffer = new byte[5 + payload.Length];
+                buffer[2] = 0xFD;
+                BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(3, 2), (ushort)payload.Length);
+                offset = 5;
+            }
+            else
+            {
+                buffer = new byte[7 + payload.Length];
+                buffer[2] = 0xFE;
+                BinaryPrimitives.WriteUInt32LittleEndian(buffer.AsSpan(3, 4), (uint)payload.Length);
+                offset = 7;
+            }
+            buffer[0] = (byte)flags;
+            buffer[1] = (byte)command;
+            payload.CopyTo(buffer.AsSpan(offset));
+            return buffer;
+        }
+
+        [TestMethod]
+        public void CompressedNonCompressibleCommand_IsRejected()
+        {
+            var raw = new byte[Message.PayloadMaxSize];
+            var compressed = raw.AsSpan().CompressLz4();
+            var frame = BuildRawFrame(MessageFlags.Compressed, MessageCommand.Ping, compressed.Span);
+
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(frame), out _));
+            Assert.ThrowsExactly<FormatException>(() => frame.AsSerializable<Message>());
+        }
+
+        [TestMethod]
+        public void UndefinedCommand_And_InvalidFlags_AreRejected()
+        {
+            var compressed = new byte[1024].AsSpan().CompressLz4();
+            var unknownCompressed = BuildRawFrame(MessageFlags.Compressed, (MessageCommand)0x7F, compressed.Span);
+            var unknownEmpty = BuildRawFrame(MessageFlags.None, (MessageCommand)0x7F, ReadOnlySpan<byte>.Empty);
+            var invalidFlags = BuildRawFrame((MessageFlags)0x80, MessageCommand.GetAddr, ReadOnlySpan<byte>.Empty);
+
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(unknownCompressed), out _));
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(unknownEmpty), out _));
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(invalidFlags), out _));
+            Assert.ThrowsExactly<FormatException>(() => unknownEmpty.AsSerializable<Message>());
+            Assert.ThrowsExactly<FormatException>(() => invalidFlags.AsSerializable<Message>());
+            Assert.ThrowsExactly<FormatException>(() => Message.GetPayloadMaxSize((MessageCommand)0x7F));
+        }
+
+        [TestMethod]
+        public void PayloadPresenceRules_AreEnforced()
+        {
+            // Payload-less commands must reject non-empty payloads.
+            foreach (var cmd in new[]
+            {
+                MessageCommand.Verack,
+                MessageCommand.GetAddr,
+                MessageCommand.Mempool,
+                MessageCommand.Reject,
+                MessageCommand.FilterClear,
+                MessageCommand.Alert
+            })
+            {
+                var oneByteFrame = BuildRawFrame(MessageFlags.None, cmd, [0x00]);
+                Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(oneByteFrame), out _));
+                Assert.ThrowsExactly<FormatException>(() => oneByteFrame.AsSerializable<Message>());
+            }
+
+            // Commands with payloads must reject empty payloads.
+            var emptyPing = BuildRawFrame(MessageFlags.None, MessageCommand.Ping, ReadOnlySpan<byte>.Empty);
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(emptyPing), out _));
+            Assert.ThrowsExactly<FormatException>(() => emptyPing.AsSerializable<Message>());
+
+            var emptyCompressedTx = BuildRawFrame(MessageFlags.Compressed, MessageCommand.Transaction, ReadOnlySpan<byte>.Empty);
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(emptyCompressedTx), out _));
+        }
+
+        [TestMethod]
+        public void ExtensiblePayload_WithTrailingBytes_IsRejected()
+        {
+            var validExtensible = new ExtensiblePayload
+            {
+                Category = "a",
+                ValidBlockStart = 0,
+                ValidBlockEnd = uint.MaxValue,
+                Sender = Witness.Empty.ScriptHash,
+                Data = new byte[1024],
+                Witness = Witness.Empty
+            }.ToArray();
+
+            // Padded within ExtensiblePayload max size (e.g., +4096 trailing zero bytes)
+            var paddedWithinLimit = new byte[validExtensible.Length + 4096];
+            validExtensible.CopyTo(paddedWithinLimit, 0);
+            var compressedWithinLimit = paddedWithinLimit.AsSpan().CompressLz4();
+            var frameWithinLimit = BuildRawFrame(MessageFlags.Compressed, MessageCommand.Extensible, compressedWithinLimit.Span);
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(frameWithinLimit), out _));
+            Assert.ThrowsExactly<FormatException>(() => frameWithinLimit.AsSerializable<Message>());
+
+            // Padded to 32 MiB (exceeds per-command Extensible cap before allocation)
+            var padded32Mb = new byte[Message.PayloadMaxSize];
+            validExtensible.CopyTo(padded32Mb, 0);
+            var compressed32Mb = padded32Mb.AsSpan().CompressLz4();
+            var frame32Mb = BuildRawFrame(MessageFlags.Compressed, MessageCommand.Extensible, compressed32Mb.Span);
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(frame32Mb), out _));
+        }
+
+        [TestMethod]
+        public void GetPayloadMaxSize_CoversAllDefinedCommands()
+        {
+            foreach (var cmd in Enum.GetValues<MessageCommand>())
+            {
+                var max = Message.GetPayloadMaxSize(cmd);
+                Assert.IsGreaterThanOrEqualTo(0, max);
+                Assert.IsLessThanOrEqualTo(Message.PayloadMaxSize, max);
+            }
+
+            // FilterAdd max payload is well below LOH threshold; oversized compressed FilterAdd is rejected before allocation.
+            var oversizedFilterAdd = new byte[Message.GetPayloadMaxSize(MessageCommand.FilterAdd) + 1].AsSpan().CompressLz4();
+            var frame = BuildRawFrame(MessageFlags.Compressed, MessageCommand.FilterAdd, oversizedFilterAdd.Span);
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(frame), out _));
         }
     }
 }

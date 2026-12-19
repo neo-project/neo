@@ -45,6 +45,10 @@ namespace Neo.Extensions
             return buffer.AsMemory(0, sizeof(uint) + length);
         }
 
+        // Maximum theoretical LZ4 raw-block expansion is 255 output bytes per compressed byte
+        // (each extra match-length byte adds at most 255 bytes; token + offset bytes expand far less).
+        private const long MaxLz4ExpansionFactor = 255;
+
         /// <summary>
         /// Decompresses the specified data using the LZ4 algorithm.
         /// </summary>
@@ -53,11 +57,17 @@ namespace Neo.Extensions
         /// <returns>The original data.</returns>
         public static byte[] DecompressLz4(this ReadOnlySpan<byte> data, int maxOutput)
         {
+            if (data.Length < sizeof(int))
+                throw new FormatException($"`data` length({data.Length}) is smaller than header size({sizeof(int)})");
             var length = BinaryPrimitives.ReadInt32LittleEndian(data);
-            if (length < 0 || length > maxOutput) throw new FormatException($"`length`({length}) is out of range [0, {maxOutput}]");
+            if (length < 0 || length > maxOutput)
+                throw new FormatException($"`length`({length}) is out of range [0, {maxOutput}]");
+            var compressed = data[sizeof(int)..];
+            if (length > compressed.Length * MaxLz4ExpansionFactor)
+                throw new FormatException($"`length`({length}) exceeds maximum possible LZ4 output for {compressed.Length} compressed bytes");
             var result = new byte[length];
 
-            var decoded = LZ4Codec.Decode(data[4..], result);
+            var decoded = LZ4Codec.Decode(compressed, result);
             if (decoded != length)
                 throw new FormatException($"`length`({length}) does not match the decompressed data length({decoded})");
             return result;
@@ -71,13 +81,7 @@ namespace Neo.Extensions
         /// <returns>The original data.</returns>
         public static byte[] DecompressLz4(this Span<byte> data, int maxOutput)
         {
-            var length = BinaryPrimitives.ReadInt32LittleEndian(data);
-            if (length < 0 || length > maxOutput) throw new FormatException($"`length`({length}) is out of range [0, {maxOutput}]");
-            var result = new byte[length];
-            var decoded = LZ4Codec.Decode(data[4..], result);
-            if (decoded != length)
-                throw new FormatException($"`length`({length}) does not match the decompressed data length({decoded})");
-            return result;
+            return ((ReadOnlySpan<byte>)data).DecompressLz4(maxOutput);
         }
     }
 }
