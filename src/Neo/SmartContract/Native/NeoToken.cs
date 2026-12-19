@@ -232,27 +232,39 @@ namespace Neo.SmartContract.Native
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
-                var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
-                var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
+                var committeeKey = CreateStorageKey(Prefix_Committee);
+                var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
+                var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
+                bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
+                bool votesChanged = false;
+                if (!membersChanged)
+                {
+                    for (int i = 0; i < cachedCommittee.Count; i++)
+                    {
+                        if (!cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey))
+                        {
+                            membersChanged = true;
+                            break;
+                        }
+                        votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                    }
+                }
+                if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
+                engine.SnapshotCache.GetAndChange(committeeKey);
                 cachedCommittee.Clear();
-                cachedCommittee.AddRange(ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings));
+                cachedCommittee.AddRange(computedCommittee);
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
-                if (engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
+                if (membersChanged && engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
                 {
                     var newCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
-                    if (!newCommittee.SequenceEqual(prevCommittee))
-                    {
-                        engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
-                            new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
-                            new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
-                        });
-                    }
+                    engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
+                        new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
+                        new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
+                    });
                 }
             }
             return ContractTask.CompletedTask;
