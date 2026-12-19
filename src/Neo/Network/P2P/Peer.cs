@@ -52,7 +52,7 @@ namespace Neo.Network.P2P
         internal const int MaxBackoffEntries = 1000;
         internal static readonly TimeSpan RetryBaseDelay = TimeSpan.FromSeconds(15);
         internal static readonly TimeSpan RetryEntryRetention = TimeSpan.FromMinutes(5);
-        internal static readonly TimeSpan DefaultCooldownDuration = TimeSpan.FromMinutes(30);
+        internal static readonly TimeSpan DefaultCooldownDuration = TimeSpan.FromMinutes(10);
 
         private static readonly IActorRef s_tcpManager = Context.System.Tcp();
 
@@ -400,8 +400,11 @@ namespace Neo.Network.P2P
                 entry = new PeerRetryEntry(failures, null, now + GetCooldownDuration(endpoint));
             }
 
-            if (!_peerBackoff.ContainsKey(endpoint) && _peerBackoff.Count >= MaxBackoffEntries)
-                EvictEarliestExpiringBackoff();
+            if (!_peerBackoff.ContainsKey(endpoint) && _peerBackoff.Count >= MaxBackoffEntries &&
+                !TryEvictEarlierExpiringBackoff(entry.ExpiresAt))
+            {
+                return;
+            }
 
             _peerBackoff[endpoint] = entry;
         }
@@ -424,7 +427,7 @@ namespace Neo.Network.P2P
             }
         }
 
-        private void EvictEarliestExpiringBackoff()
+        private bool TryEvictEarlierExpiringBackoff(DateTimeOffset candidateExpiry)
         {
             IPEndPoint? victim = null;
             var earliestExpiry = DateTimeOffset.MaxValue;
@@ -437,8 +440,11 @@ namespace Neo.Network.P2P
                 }
             }
 
-            if (victim is not null)
-                _peerBackoff.Remove(victim);
+            if (victim is null || candidateExpiry <= earliestExpiry)
+                return false;
+
+            _peerBackoff.Remove(victim);
+            return true;
         }
 
         private List<IPEndPoint> CollectDueRetryPeers(int limit, DateTimeOffset now)

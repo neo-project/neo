@@ -180,9 +180,9 @@ namespace Neo.UnitTests.Network.P2P
                 Assert.AreEqual(i + 2, ReadSnapshot(peer, probe).Dialed.Length);
             }
 
-            // Final retry fails -> enters 30-minute cooldown with no automatic retries.
+            // Final retry fails -> enters 10-minute cooldown with no automatic retries.
             probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(ep)));
-            probe.Send(peer, new AdvanceClock(TimeSpan.FromMinutes(10)));
+            probe.Send(peer, new AdvanceClock(TimeSpan.FromMinutes(5)));
             probe.Send(peer, new Peer.Timer());
             Assert.AreEqual(4, ReadSnapshot(peer, probe).Dialed.Length);
 
@@ -192,12 +192,12 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(0, snap.Unconnected.Length);
             Assert.AreEqual(1, snap.BackoffCount);
 
-            // Still suppressed at 29m59s.
-            probe.Send(peer, new AdvanceClock(TimeSpan.FromMinutes(19) + TimeSpan.FromSeconds(59)));
+            // Still suppressed at 9m59s.
+            probe.Send(peer, new AdvanceClock(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59)));
             probe.Send(peer, new Peer.Peers([ep]));
             Assert.AreEqual(0, ReadSnapshot(peer, probe).Unconnected.Length);
 
-            // Cooldown expires at 30m -> endpoint can be discovered and dialed again.
+            // Cooldown expires at 10m -> endpoint can be discovered and dialed again.
             probe.Send(peer, new AdvanceClock(TimeSpan.FromSeconds(1)));
             probe.Send(peer, new Peer.Peers([ep]));
             snap = ReadSnapshot(peer, probe);
@@ -261,7 +261,7 @@ namespace Neo.UnitTests.Network.P2P
             var (peer, probe) = CreatePeer(minDesiredConnections: 0);
             var deadEp = new IPEndPoint(IPAddress.Parse("203.0.113.20"), 20333);
 
-            // Exhaust retries so deadEp enters the 30-minute cooldown.
+            // Exhaust retries so deadEp enters the 10-minute cooldown.
             for (int i = 0; i <= Peer.MaxConnectionRetries; i++)
                 probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(deadEp)));
 
@@ -279,6 +279,34 @@ namespace Neo.UnitTests.Network.P2P
 
             // The suppressed dead peer must still be blocked from Addr gossip.
             probe.Send(peer, new Peer.Peers([deadEp]));
+            Assert.AreEqual(0, ReadSnapshot(peer, probe).Unconnected.Length);
+        }
+
+        [TestMethod]
+        public void BackoffTableFullOfSuppressedPeers_DoesNotEvictForShorterSingleStrike()
+        {
+            var (peer, probe) = CreatePeer(minDesiredConnections: 0);
+            var firstDeadEp = new IPEndPoint(IPAddress.Parse("198.51.0.1"), 20333);
+
+            // Fill all MaxBackoffEntries slots with suppressed 10-minute cooldown peers.
+            for (int i = 0; i < Peer.MaxBackoffEntries; i++)
+            {
+                var ip = new IPAddress(new byte[] { 198, 51, (byte)(i / 250), (byte)(i % 250 + 1) });
+                var ep = new IPEndPoint(ip, 20333);
+                for (int attempt = 0; attempt <= Peer.MaxConnectionRetries; attempt++)
+                    probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(ep)));
+            }
+
+            // A new single-strike failure (5m15s expiry) expires earlier than every suppressed entry (10m),
+            // so it must not evict firstDeadEp.
+            probe.Send(peer, new AdvanceClock(TimeSpan.FromSeconds(1)));
+            var singleStrikeEp = new IPEndPoint(IPAddress.Parse("203.0.113.99"), 20333);
+            probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(singleStrikeEp)));
+
+            var snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(Peer.MaxBackoffEntries, snap.BackoffCount);
+
+            probe.Send(peer, new Peer.Peers([firstDeadEp]));
             Assert.AreEqual(0, ReadSnapshot(peer, probe).Unconnected.Length);
         }
 
