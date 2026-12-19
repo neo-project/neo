@@ -725,6 +725,40 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void Check_GetExecFeeFactorBeforeAndAfterFaun()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf,
+                    hf => hf < Hardfork.HF_Faun ? 0u : hf == Hardfork.HF_Faun ? 10u : 20u)
+            };
+            var feeFactorKey = StorageKey.Create(NativeContract.Policy.Id, 18);
+            const uint expected = 305001;
+
+            Block CreateBlock(uint index) => new()
+            {
+                Header = new Header
+                {
+                    Index = index,
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            snapshot.GetAndChange(feeFactorKey)!.Set(expected);
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, CreateBlock(9), settings))
+                Assert.AreEqual(expected, NativeContract.Policy.GetExecFeeFactor(engine));
+
+            snapshot.GetAndChange(feeFactorKey)!.Set(expected * ApplicationEngine.FeeFactor);
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, CreateBlock(10), settings))
+                Assert.AreEqual(expected, NativeContract.Policy.GetExecFeeFactor(engine));
+        }
+
+        [TestMethod]
         public void Check_SetBaseExecFee()
         {
             var snapshot = _snapshotCache.CloneCache();
