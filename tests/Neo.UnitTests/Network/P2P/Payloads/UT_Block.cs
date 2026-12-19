@@ -18,6 +18,7 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Runtime.CompilerServices;
+using WitnessPayload = Neo.Network.P2P.Payloads.Witness;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
 {
@@ -184,6 +185,27 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(0, txObj["version"].AsNumber());
             Assert.IsEmpty((JArray)txObj["attributes"]);
             Assert.AreEqual("0", txObj["netfee"].AsString());
+        }
+
+        [TestMethod]
+        public void HasTransactionWitnessOverDefaultScriptLimits()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
+            Assert.IsFalse(block.HasTransactionWitnessOverDefaultScriptLimits());
+
+            // A transaction witness over the default script limits is reported, whether it is one byte over
+            // or within the wider limits that apply from Iara.
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxInvocationScript + 1] }
+            ];
+            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript] }
+            ];
+            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
         }
 
         [TestMethod]

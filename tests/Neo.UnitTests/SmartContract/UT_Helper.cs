@@ -248,11 +248,13 @@ namespace Neo.UnitTests.SmartContract
             snapshot.Add(key, new StorageItem(new AccountState { Balance = 10_00000000 }));
 
             Assert.IsFalse(tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, 1_00000000));
-            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
-            Assert.AreEqual(VerifyResult.Invalid, tx.Verify(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
+            // The 128-key script is larger than Witness.MaxVerificationScript, so before HF_Iara the transaction is
+            // rejected as oversized before the VM runs; the VM-level rejection is asserted above.
+            Assert.AreEqual(VerifyResult.OverSize, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
+            Assert.AreEqual(VerifyResult.OverSize, tx.Verify(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
 
             var memPool = new MemoryPool(new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default));
-            Assert.AreEqual(VerifyResult.Invalid, memPool.TryAdd(tx, snapshot));
+            Assert.AreEqual(VerifyResult.OverSize, memPool.TryAdd(tx, snapshot));
         }
 
         [TestMethod]

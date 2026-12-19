@@ -16,7 +16,7 @@ SQIsign-I signature bytes are not a unique encoding. Bit 196 of matrix entry 0 a
 
 ## Integration limits
 
-A Falcon-1024 signature is 1,280 bytes, which exceeds `Witness.MaxInvocationScript` (1,024 bytes), so it cannot be carried in a plain invocation script and has to be verified through a contract call. A UOV-Is-pkc public key is 66,576 bytes, which exceeds `ApplicationEngine.MaxStorageValueSize` (65,535 bytes), so a contract has to store it in fragments.
+A Falcon-1024 signature is 1,280 bytes and a UOV-Is-pkc public key is 66,576 bytes, which exceed `Witness.MaxInvocationScript` and `Witness.MaxVerificationScript` (1,024 bytes each) and `ApplicationEngine.MaxStorageValueSize` (65,535 bytes). From HF_Iara a transaction witness may carry an invocation script and a verification script of up to `Witness.MaxTransactionInvocationScript` and `Witness.MaxTransactionVerificationScript` (67,072 bytes each), and `System.Storage.Put` accepts a value of up to `ApplicationEngine.MaxStorageValueSizeFromIara` (67,072 bytes), so one key or one signature fits into a single data push and into a single storage entry. Before HF_Iara the 1,024-byte and 65,535-byte limits apply unchanged and a transaction whose witness exceeds the 1,024-byte limits is rejected; the witness of a block header and of an extensible payload keeps the 1,024-byte limits.
 
 UOV regenerates the seeded coefficients for each verification. It processes eight AES blocks in parallel on x86 with AES-NI and AVX2 and on little-endian ARM64 with AES and NEON. Other configurations use `System.Security.Cryptography.Aes`. This includes x64 processes running under Windows ARM64 emulation, where the interleaved x86 AES rounds failed the verification vectors despite advertised AES and AVX2 support.
 

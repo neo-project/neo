@@ -18,12 +18,14 @@ using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
+using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 
 namespace Neo.UnitTests.Ledger
@@ -664,6 +666,106 @@ namespace Neo.UnitTests.Ledger
             taskManager.Receive(new TaskManager.BlockNotCached(block.Hash, block.Index, ActorRefs.NoSender), ActorRefs.NoSender);
             Assert.IsFalse(session.ReceivedBlockHashes.ContainsKey(block.Index));
             _ = registered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+        }
+
+        /// <summary>A block after the current one with a transaction witness over the default script limits.</summary>
+        private static Block BlockWithTransactionWitnessOverTheDefaultLimits(uint index)
+        {
+            var block = MakeBlock(index, 1, transactionCount: 1);
+            block.Transactions[0].Witnesses =
+            [
+                new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }
+            ];
+            return block;
+        }
+
+        /// <summary>Records the activation height of Iara in the state of the system, as its governance does.</summary>
+        private static void ScheduleIara(TestBlockchain.TestNeoSystem system, uint height)
+        {
+            using var snapshot = system.GetSnapshotCache();
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height));
+            snapshot.Commit();
+        }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsRejectedBeforeIara()
+        {
+            var system = TestBlockchain.GetSystem();
+            ScheduleIara(system, uint.MaxValue);
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
+
+            // When the block is the next one to be persisted, the state decides HF_Iara for it:
+            // reject it before caching or verifying headers.
+            Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, block));
+            Assert.AreEqual(0, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsAcceptedFromIara()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            ScheduleIara(system, block.Index);
+
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, block));
+            Assert.AreEqual(1, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsNotJudgedWhileIaraIsNotScheduled()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+
+            // The node has not persisted the block that schedules Iara yet, so it cannot know whether the
+            // hardfork is active for a block this far ahead: the block waits, as any other does.
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, block));
+            Assert.AreEqual(1, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsNotJudgedWhileIaraCanBeRescheduledEarlier()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            ScheduleIara(system, currentHeight + 10);
+
+            // An earlier unpersisted block can reschedule Iara via ActivateHardfork to activate at or before
+            // block.Index, so the block waits until it is taken for persisting.
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, block));
+            Assert.AreEqual(1, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsReportedAgainstTheNodeThatSentTheBlock()
+        {
+            var system = TestBlockchain.GetSystem();
+            ScheduleIara(system, uint.MaxValue);
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system));
+            var node = CreateTestProbe();
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
+
+            // The hash of a block leaves the witnesses of its transactions out, so a copy with such a witness
+            // can be made from an honest block. Only the node that sent this copy is at fault.
+            blockchain.Tell(block, node.Ref);
+            var result = node.ExpectMsg<Blockchain.RelayResult>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(VerifyResult.Invalid, result.Result);
+            Assert.AreEqual(node.Ref, result.Source);
         }
     }
 }

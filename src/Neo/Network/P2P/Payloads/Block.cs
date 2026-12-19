@@ -15,6 +15,7 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Ledger;
 using Neo.Persistence;
+using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -175,6 +176,27 @@ namespace Neo.Network.P2P.Payloads
         internal bool Verify(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
             return Header.Verify(settings, snapshot, headerCache);
+        }
+
+        /// <summary>
+        /// Determines whether any transaction witness is over the default script limits, which a transaction
+        /// witness may exceed only from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        /// <remarks>
+        /// The transactions of a block are not verified one by one, so before that height this is the only
+        /// check that keeps a node from accepting a block that an unupgraded node could not even have
+        /// deserialized. Whether the hardfork is active for the block is decided by the caller, because
+        /// that depends on the state of the node at the time.
+        /// </remarks>
+        /// <returns><see langword="true"/> if any transaction witness is over the default script limits; otherwise, <see langword="false"/>.</returns>
+        internal bool HasTransactionWitnessOverDefaultScriptLimits()
+        {
+            foreach (var tx in Transactions)
+                foreach (var witness in tx.Witnesses)
+                    if (witness.ExceedsDefaultScriptLimits())
+                        return true;
+
+            return false;
         }
     }
 }
