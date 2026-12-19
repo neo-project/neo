@@ -81,8 +81,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             var oversized = MakePayload(1, new byte[ExtensiblePayload.MaxDataSize + 1]);
             Assert.ThrowsExactly<FormatException>(() => oversized.ToArray().AsSerializable<ExtensiblePayload>());
-            var oversizedMsg = Message.Create(MessageCommand.Extensible, oversized).ToArray(true);
-            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(Akka.IO.ByteString.FromBytes(oversizedMsg), out _));
+            Assert.ThrowsExactly<FormatException>(() => Message.Create(MessageCommand.Extensible, oversized));
         }
 
         [TestMethod]

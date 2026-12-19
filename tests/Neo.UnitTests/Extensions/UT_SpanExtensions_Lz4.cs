@@ -41,6 +41,20 @@ namespace Neo.UnitTests.Extensions
         }
 
         [TestMethod]
+        public void Compress_RetainsOnlyEncodedBytes()
+        {
+            var data = new byte[100_000];
+            ReadOnlyMemory<byte> compressed = data.AsSpan().CompressLz4();
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(compressed, out var segment));
+            Assert.AreEqual(compressed.Length, segment.Array!.Length);
+            Assert.IsTrue(compressed.Length < data.Length);
+
+            // Too little output space must not produce a retained buffer.
+            Assert.IsFalse(((ReadOnlySpan<byte>)data).TryCompressLz4(5, out var ineffective));
+            Assert.IsTrue(ineffective.IsEmpty);
+        }
+
+        [TestMethod]
         public void Decompress_Span_MismatchedLength_Throws()
         {
             byte[] data = [9, 8, 7];

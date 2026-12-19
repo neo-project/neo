@@ -72,41 +72,5 @@ namespace Neo.UnitTests.IO.Actors
             var queue = new PriorityMessageQueue(static (_, _) => false, static _ => false);
             queue.CleanUp(ActorRefs.NoSender, null!);
         }
-
-        [TestMethod]
-        public void ByteBudget_DropsOverflowingSizedMessages_AndReleasesOnDequeueAndCleanUp()
-        {
-            var queue = new PriorityMessageQueue(
-                dropper: static (_, _) => false,
-                priorityGenerator: static msg => msg is byte[],
-                sizeGenerator: static msg => msg is byte[] b ? b.Length : 0,
-                maxQueuedBytes: 100);
-
-            queue.Enqueue(ActorRefs.NoSender, Env(new byte[60]));
-            queue.Enqueue(ActorRefs.NoSender, Env(new byte[40]));
-            Assert.AreEqual(100L, queue.QueuedBytes);
-            Assert.AreEqual(2, queue.Count);
-
-            // Over-budget sized message is dropped, while unsized control message still enqueues.
-            queue.Enqueue(ActorRefs.NoSender, Env(new byte[1]));
-            queue.Enqueue(ActorRefs.NoSender, Env("control"));
-            Assert.AreEqual(100L, queue.QueuedBytes);
-            Assert.AreEqual(3, queue.Count);
-
-            // Dequeue high-priority sized message frees 60 bytes so another 50-byte message fits.
-            Assert.IsTrue(queue.TryDequeue(out var first));
-            Assert.IsInstanceOfType<byte[]>(first.Message);
-            Assert.AreEqual(40L, queue.QueuedBytes);
-
-            queue.Enqueue(ActorRefs.NoSender, Env(new byte[50]));
-            Assert.AreEqual(90L, queue.QueuedBytes);
-
-            // CleanUp drains both high and low queues, resets QueuedBytes, and forwards to deadletters if non-null.
-            var deadLetters = new PriorityMessageQueue(static (_, _) => false, static _ => false);
-            queue.CleanUp(ActorRefs.NoSender, deadLetters);
-            Assert.AreEqual(0L, queue.QueuedBytes);
-            Assert.AreEqual(0, queue.Count);
-            Assert.AreEqual(3, deadLetters.Count);
-        }
     }
 }

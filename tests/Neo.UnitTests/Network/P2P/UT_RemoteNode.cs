@@ -176,12 +176,17 @@ namespace Neo.UnitTests.Network.P2P
             var connection = CreateTestProbe();
             var actor = ActorOfAsTestActorRef(() => new RemoteNode(_system, new LocalNode(_system), connection, null, null, new ChannelsConfig()));
             var node = actor.UnderlyingActor;
-            var message = Message.Create(MessageCommand.Transaction, new Transaction
+            var message = Message.Create(MessageCommand.Block, new Block
             {
-                Signers = [],
-                Attributes = [],
-                Witnesses = [],
-                Script = new byte[262144]
+                Header = _system.GenesisBlock.Header,
+                Transactions = Enumerable.Range(0, 4).Select(i => new Transaction
+                {
+                    Nonce = (uint)i,
+                    Signers = [new Signer { Account = UInt160.Zero }],
+                    Attributes = [],
+                    Witnesses = [Witness.Empty],
+                    Script = new byte[65536]
+                }).ToArray()
             });
             Assert.IsTrue(message.IsCompressed);
             Assert.IsGreaterThan(message.Size, message.QueueSize);

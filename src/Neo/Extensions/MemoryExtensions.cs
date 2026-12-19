@@ -50,9 +50,18 @@ namespace Neo.Extensions
         /// </summary>
         /// <param name="value">The byte array to be converted.</param>
         /// <param name="type">The type to convert to.</param>
+        /// <returns>The converted <see cref="ISerializable"/> object.</returns>
+        public static ISerializable AsSerializable(this ReadOnlyMemory<byte> value, Type type) =>
+            value.AsSerializable(type, checkTrailingBytes: false);
+
+        /// <summary>
+        /// Converts a byte array to an <see cref="ISerializable"/> object.
+        /// </summary>
+        /// <param name="value">The byte array to be converted.</param>
+        /// <param name="type">The type to convert to.</param>
         /// <param name="checkTrailingBytes">Whether to reject bytes remaining after deserialization.</param>
         /// <returns>The converted <see cref="ISerializable"/> object.</returns>
-        public static ISerializable AsSerializable(this ReadOnlyMemory<byte> value, Type type, bool checkTrailingBytes = false)
+        public static ISerializable AsSerializable(this ReadOnlyMemory<byte> value, Type type, bool checkTrailingBytes)
         {
             if (!typeof(ISerializable).GetTypeInfo().IsAssignableFrom(type))
                 throw new InvalidCastException($"`{type.Name}` is not assignable from `ISerializable`");

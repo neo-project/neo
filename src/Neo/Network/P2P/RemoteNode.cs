@@ -222,6 +222,12 @@ namespace Neo.Network.P2P
                 case ExpectRepeat expectRepeat:
                     _expectedRepeats.Add(expectRepeat.Hash);
                     break;
+                case Blockchain.RelayResult { Inventory: ExtensiblePayload } result:
+                    OnExtensibleRelayResult(result);
+                    break;
+                case RetryExtensiblePayloads _:
+                    OnRetryExtensiblePayloads();
+                    break;
                 case Blockchain.RelayResult _:
                     // The chain answers a block this node sent it, so that a failure of its witness alone is
                     // applied to this node; the task manager is the one that acts on the result.
@@ -262,6 +268,9 @@ namespace Neo.Network.P2P
         protected override void PostStop()
         {
             timer.CancelIfNotNull();
+            _retryExtensibleTimer?.Cancel();
+            _pendingExtensibleHashes.Clear();
+            _retryExtensibleHashes.Clear();
             if (_localNode.RemoteNodes.TryRemove(Self, out _))
             {
                 _pendingKnownHashes.Clear();
@@ -308,6 +317,7 @@ namespace Neo.Network.P2P
                     MessageCommand.Extensible or MessageCommand.FilterAdd or MessageCommand.FilterClear or MessageCommand.FilterLoad or MessageCommand.Verack or MessageCommand.Version or MessageCommand.Alert => true,
                     _ => false,
                 },
+                Blockchain.RelayResult { Inventory: ExtensiblePayload } => true,
                 Tcp.ConnectionClosed _ or Connection.Close _ or Connection.Ack _ => true,
                 _ => false,
             };

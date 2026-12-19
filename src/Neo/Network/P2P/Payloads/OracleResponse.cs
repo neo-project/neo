@@ -74,7 +74,7 @@ namespace Neo.Network.P2P.Payloads
             if (!Enum.IsDefined(typeof(OracleResponseCode), Code))
                 throw new FormatException($"Invalid response code: {Code}.");
 
-            Result = reader.ReadVarMemory(MaxResultSize);
+            Result = reader.ReadVarMemoryDetached(MaxResultSize);
             if (Code != OracleResponseCode.Success && Result.Length > 0)
                 throw new FormatException($"Result is not empty({Result.Length}) for non-success response code({Code})");
         }

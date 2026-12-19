@@ -278,7 +278,7 @@ namespace Neo.UnitTests.Network.P2P
             var sender = CreateTestProbe();
             CompleteHandshake(remote, connection, sender);
 
-            // 1. Un-whitelisted sender is rejected by pre-admission, without closing the connection.
+            // 1. An unknown sender is deferred to ordered blockchain verification, without closing the connection.
             var unwhitelisted = new ExtensiblePayload
             {
                 Category = "dBFT",
@@ -288,8 +288,8 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[] { 1, 2, 3 },
                 Witness = Witness.Empty
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(unwhitelisted, out var abortUnwhitelisted));
-            Assert.IsFalse(abortUnwhitelisted);
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.Unverified, s_system.PreverifyExtensiblePayload(unwhitelisted, out var unverifiedHeight));
+            Assert.IsNull(unverifiedHeight);
 
             // 2. Whitelisted sender (standby validator script hash) with an invalid witness
             //    signature is rejected: admission verifies the signature so forged payloads
@@ -313,19 +313,19 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[256],
                 Witness = forgedWitness
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(forged, out var abortForged));
-            Assert.IsTrue(abortForged);
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.InvalidSignature, s_system.PreverifyExtensiblePayload(forged, out var verifiedHeight));
+            Assert.IsNull(verifiedHeight);
 
             // A forged Extensible frame aborts the connection instead of entering the mailbox.
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, forged)));
             connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
 
-            // Verify BlockchainMailbox accounts only for ExtensiblePayload bytes.
+            // Unverified messages must not starve blocks or already authenticated consensus messages.
             var akkaSettings = new Settings(Sys, DefaultConfig);
             var mailbox = new Neo.Ledger.BlockchainMailbox(akkaSettings, DefaultConfig);
-            Assert.AreEqual(Neo.Ledger.BlockchainMailbox.MaxQueuedExtensibleBytes, mailbox.MaxQueuedBytes);
-            Assert.AreEqual(forged.Size, mailbox.GetMessageSize(forged));
-            Assert.AreEqual(0, mailbox.GetMessageSize("other"));
+            var budget = new NeoSystem.ExtensiblePayloadBudget(1024);
+            Assert.IsFalse(mailbox.IsHighPriority(new Neo.Ledger.Blockchain.NetworkExtensiblePayload(unwhitelisted, null, budget, 512)));
+            Assert.IsTrue(mailbox.IsHighPriority(new Neo.Ledger.Blockchain.NetworkExtensiblePayload(unwhitelisted, 0, budget, 512)));
         }
     }
 }

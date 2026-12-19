@@ -58,7 +58,7 @@ namespace Neo.Network.P2P.Payloads
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            Filter = reader.ReadVarMemory(36000);
+            Filter = reader.ReadVarMemoryDetached(36000);
             K = reader.ReadByte();
             if (K > 50) throw new FormatException($"`K`({K}) is out of range [0, 50]");
             Tweak = reader.ReadUInt32();

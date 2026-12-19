@@ -21,11 +21,9 @@ namespace Neo.IO.Actors
         (Settings settings, Config config) : MailboxType(settings, config), IProducesMessageQueue<PriorityMessageQueue>
     {
         public override IMessageQueue Create(IActorRef owner, ActorSystem system) =>
-            new PriorityMessageQueue(ShallDrop, IsHighPriority, GetMessageSize, MaxQueuedBytes);
+            new PriorityMessageQueue(ShallDrop, IsHighPriority);
 
         internal protected virtual bool IsHighPriority(object message) => false;
         internal protected virtual bool ShallDrop(object message, IEnumerable queue) => false;
-        internal protected virtual int GetMessageSize(object message) => 0;
-        internal protected virtual long MaxQueuedBytes => long.MaxValue;
     }
 }

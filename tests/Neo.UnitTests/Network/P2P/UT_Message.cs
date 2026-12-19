@@ -136,9 +136,9 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(buffer.Length + 2, length);
             Assert.IsNotNull(copy);
 
-            length = Message.TryDeserialize(ByteString.CopyFrom(buffer.Take(2).Concat(new byte[] { 0xFD, 0x01, 0x00 }).Concat(buffer.Skip(3)).ToArray()), out copy);
-            Assert.AreEqual(0, length);
-            Assert.IsNull(copy);
+            // An impossible payload length can be rejected without waiting for the payload.
+            Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(
+                ByteString.CopyFrom(buffer.Take(2).Concat(new byte[] { 0xFD, 0x01, 0x00 }).ToArray()), out _));
 
             length = Message.TryDeserialize(ByteString.CopyFrom(buffer.Take(2).Concat(new byte[] { 0xFE }).Concat(buffer.Skip(3)).ToArray()), out copy);
             Assert.AreEqual(0, length);
@@ -450,7 +450,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.ThrowsExactly<FormatException>(() => Message.TryDeserialize(ByteString.CopyFrom(frameWithinLimit), out _));
             Assert.ThrowsExactly<FormatException>(() => frameWithinLimit.AsSerializable<Message>());
 
-            // Padded to 32 MiB (exceeds per-command Extensible cap before allocation)
+            // Padded to 32 MiB (exceeds the structural Extensible cap before allocation)
             var padded32Mb = new byte[Message.PayloadMaxSize];
             validExtensible.CopyTo(padded32Mb, 0);
             var compressed32Mb = padded32Mb.AsSpan().CompressLz4();

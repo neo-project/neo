@@ -27,6 +27,7 @@ using Neo.VM;
 using Neo.Wallets;
 using System;
 using System.Net;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -155,7 +156,8 @@ namespace Neo.UnitTests.Network.P2P
         public async Task ValidSignature_WithinWindow_IsAdmittedAndVerifiedByBlockchain()
         {
             var payload = MakeSignedPayload(0, uint.MaxValue, new byte[256]);
-            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload, out _));
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.Verified, s_system.PreverifyExtensiblePayload(payload, out var verifiedHeight));
+            Assert.IsNotNull(verifiedHeight);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -184,7 +186,8 @@ namespace Neo.UnitTests.Network.P2P
             // blockchain actor in order, not by network admission.
             var height = NativeContract.Ledger.CurrentIndex(s_system.StoreView);
             var payload = MakeSignedPayload(height + 1, height + 10, new byte[64]);
-            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload, out _));
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.Verified, s_system.PreverifyExtensiblePayload(payload, out var verifiedHeight));
+            Assert.AreEqual(height, verifiedHeight);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -232,8 +235,8 @@ namespace Neo.UnitTests.Network.P2P
                 InvocationScript = new byte[] { 0x0C, 0x40 },
                 VerificationScript = s_validatorScript
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
-            Assert.IsFalse(abort);
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.Expired, s_system.PreverifyExtensiblePayload(payload, out var verifiedHeight));
+            Assert.IsNull(verifiedHeight);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -248,14 +251,14 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void InvalidSignature_WhitelistedSender_AbortsConnection()
         {
-            var payload = MakeSignedPayload(0, uint.MaxValue, new byte[256]);
+            var payload = MakeSignedPayload(0, uint.MaxValue, new byte[257]);
             payload.Witness = new Witness
             {
                 InvocationScript = new byte[] { 0x0C, 0x40 }, // truncated PUSHDATA1: opcode and length, no signature
                 VerificationScript = s_validatorScript
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
-            Assert.IsTrue(abort);
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.InvalidSignature, s_system.PreverifyExtensiblePayload(payload, out var verifiedHeight));
+            Assert.IsNull(verifiedHeight);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -263,6 +266,56 @@ namespace Neo.UnitTests.Network.P2P
 
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, payload)));
             connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public async Task BudgetRejection_DoesNotMarkReceived_AndSamePayloadCanBeRetried()
+        {
+            var budget = (NeoSystem.ExtensiblePayloadBudget)typeof(NeoSystem)
+                .GetField("_verifiedExtensibleBudget", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(s_system)!;
+            var payload = MakeSignedPayload(0, uint.MaxValue, [0x51, 0x49, 0x47]);
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender);
+
+            const int reserved = 32 * 1024 * 1024;
+            Assert.IsTrue(budget.TryReserve(reserved));
+            try
+            {
+                sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, payload)));
+                Assert.IsFalse(s_system.RelayCache.TryGet(payload.Hash, out _));
+            }
+            finally
+            {
+                budget.Release(reserved);
+            }
+
+            // The first copy was not accepted. The same hash must still reach the blockchain
+            // once there is room, instead of being suppressed as already received.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, payload)));
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (!s_system.RelayCache.TryGet(payload.Hash, out _))
+            {
+                if (DateTime.UtcNow > deadline)
+                    Assert.Fail("Timed out waiting for the retried payload.");
+                await Task.Delay(20, CancellationToken.None);
+            }
+        }
+
+        [TestMethod]
+        public void ByteBudgets_AreIndependentAndReleaseCapacity()
+        {
+            var verified = new NeoSystem.ExtensiblePayloadBudget(100);
+            var unverified = new NeoSystem.ExtensiblePayloadBudget(100);
+            Assert.IsTrue(unverified.TryReserve(100));
+            Assert.IsFalse(unverified.TryReserve(1));
+            Assert.IsTrue(verified.TryReserve(100));
+            unverified.Release(100);
+            Assert.AreEqual(0L, unverified.UsedBytes);
+            Assert.AreEqual(100L, verified.UsedBytes);
+            Assert.IsTrue(unverified.TryReserve(100));
+            verified.Release(100);
+            Assert.AreEqual(0L, verified.UsedBytes);
         }
 
         [TestMethod]
@@ -279,8 +332,8 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[] { 1, 2, 3 },
                 Witness = Witness.Empty
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
-            Assert.IsFalse(abort);
+            Assert.AreEqual(NeoSystem.ExtensibleAdmissionResult.Unverified, s_system.PreverifyExtensiblePayload(payload, out var verifiedHeight));
+            Assert.IsNull(verifiedHeight);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();

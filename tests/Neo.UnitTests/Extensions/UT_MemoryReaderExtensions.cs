@@ -73,11 +73,12 @@ namespace Neo.UnitTests.Extensions
         }
 
         [TestMethod]
-        public void ReadMemory_DetachesSmallAndEmptySlicesFromLargeBuffer()
+        public void ReadMemory_IsZeroCopy_AndDetachedVarMemoryOnlyCopiesRetainedSlices()
         {
             var largeBacking = new byte[100_000];
-            largeBacking[0] = 0xAA;
-            largeBacking[1] = 0xBB;
+            largeBacking[0] = 2;
+            largeBacking[1] = 0xAA;
+            largeBacking[2] = 0xBB;
 
             var reader = new MemoryReader(largeBacking);
             var empty = reader.ReadMemory(0);
@@ -85,19 +86,19 @@ namespace Neo.UnitTests.Extensions
             Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(empty, out var emptySeg));
             Assert.AreNotSame(largeBacking, emptySeg.Array);
 
-            var small = reader.ReadMemory(1024);
-            Assert.AreEqual(1024, small.Length);
-            Assert.AreEqual(0xAA, small.Span[0]);
-            Assert.AreEqual(0xBB, small.Span[1]);
-            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(small, out var smallSeg));
-            Assert.AreNotSame(largeBacking, smallSeg.Array);
-            Assert.AreEqual(1024, smallSeg.Array!.Length);
+            var transient = reader.ReadMemory(3);
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(transient, out var transientSeg));
+            Assert.AreSame(largeBacking, transientSeg.Array);
 
-            // Large slice (> half of backing buffer) keeps zero-copy reference.
-            var largeReader = new MemoryReader(largeBacking);
-            var majority = largeReader.ReadMemory(60_000);
-            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(majority, out var majoritySeg));
-            Assert.AreSame(largeBacking, majoritySeg.Array);
+            // The input itself may already be a short slice of a much larger array.
+            var detachedReader = new MemoryReader(new System.ReadOnlyMemory<byte>(largeBacking, 0, 3));
+            var detached = detachedReader.ReadVarMemoryDetached();
+            Assert.AreEqual(2, detached.Length);
+            Assert.AreEqual(0xAA, detached.Span[0]);
+            Assert.AreEqual(0xBB, detached.Span[1]);
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(detached, out var detachedSeg));
+            Assert.AreNotSame(largeBacking, detachedSeg.Array);
+            Assert.AreEqual(2, detachedSeg.Array!.Length);
         }
     }
 }

@@ -43,7 +43,7 @@ namespace Neo.Network.P2P.Capabilities
 
         protected override void DeserializeWithoutType(ref MemoryReader reader)
         {
-            Data = reader.ReadVarMemory(MaxDataSize);
+            Data = reader.ReadVarMemoryDetached(MaxDataSize);
         }
 
         protected override void SerializeWithoutType(BinaryWriter writer)

@@ -31,9 +31,9 @@ namespace Neo.Network.P2P.Payloads
         public const int MaxCategorySize = 32;
 
         /// <summary>
-        /// Indicates the maximum size of the <see cref="Data"/> field (1 MiB).
+        /// Indicates the maximum size of the <see cref="Data"/> field (16 MiB).
         /// </summary>
-        public const int MaxDataSize = 1024 * 1024;
+        public const int MaxDataSize = 0x1000000;
 
         /// <summary>
         /// The category of the extension.
@@ -114,7 +114,7 @@ namespace Neo.Network.P2P.Payloads
             if (ValidBlockStart >= ValidBlockEnd)
                 throw new FormatException($"Invalid valid block range: {ValidBlockStart} >= {ValidBlockEnd}.");
             Sender = reader.ReadSerializable<UInt160>();
-            Data = reader.ReadVarMemory(MaxDataSize);
+            Data = reader.ReadVarMemoryDetached(MaxDataSize);
         }
 
         UInt160[] IVerifiable.GetScriptHashesForVerifying(DataCache snapshot)
