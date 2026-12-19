@@ -98,7 +98,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var clone = uut.Clone();
             Assert.AreSequenceEqual(uut.ToArray(), clone.ToArray());
             // Check not referenced
-            uut.Witness.InvocationScript = new byte[123];
+            uut.Witness = new Witness
+            {
+                InvocationScript = new byte[123],
+                VerificationScript = uut.Witness.VerificationScript
+            };
             Assert.AreNotSequenceEqual(clone.Witness.InvocationScript.ToArray(), uut.Witness.InvocationScript.ToArray());
         }
 
