@@ -250,38 +250,35 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 8)]
-        private static string[] StringSplit([MaxLength(MaxInputLength)] string str, string separator)
+        private static string[] StringSplit(ApplicationEngine engine, [MaxLength(MaxInputLength)] string str, string separator)
         {
-            return str.Split(separator);
+            return StringSplit(engine, str, separator, false);
         }
 
         [ContractMethod(CpuFee = 1 << 8)]
-        private static string[] StringSplit([MaxLength(MaxInputLength)] string str, string separator, bool removeEmptyEntries)
+        private static string[] StringSplit(ApplicationEngine engine, [MaxLength(MaxInputLength)] string str, string separator, bool removeEmptyEntries)
         {
-            StringSplitOptions options = removeEmptyEntries ? StringSplitOptions.RemoveEmptyEntries : StringSplitOptions.None;
-            return str.Split(separator, options);
+            // Huyao: empty separator splits by Unicode scalar values (Go strings.Split).
+            if (engine.IsHardforkEnabled(Hardfork.HF_Huyao) && string.IsNullOrEmpty(separator))
+            {
+                if (string.IsNullOrEmpty(str))
+                    return [];
+
+                return [.. str.EnumerateRunes().Select(static r => r.ToString())];
+            }
+
+            return str.Split(separator, removeEmptyEntries ? StringSplitOptions.RemoveEmptyEntries : StringSplitOptions.None);
         }
 
         [ContractMethod(CpuFee = 1 << 8)]
         private static int StrLen(ApplicationEngine engine, [MaxLength(MaxInputLength)] string str)
         {
-            // Starting from Huyao return the number of codepoints in the string -- it doesn't depend
-            // from the Unicode or the platform version.
+            // Grapheme breaks follow the runtime's Unicode version, so two nodes can disagree.
+            // From Huyao, count code points. Those counts do not depend on that version.
             if (engine.IsHardforkEnabled(Hardfork.HF_Huyao))
-            {
                 return str.EnumerateRunes().Count();
-            }
 
-            // Prior to Huyao return the number of grapheme clusters in the string.
-            TextElementEnumerator enumerator = StringInfo.GetTextElementEnumerator(str);
-            int count = 0;
-
-            while (enumerator.MoveNext())
-            {
-                count++;
-            }
-
-            return count;
+            return new StringInfo(str).LengthInTextElements;
         }
     }
 }
