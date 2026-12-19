@@ -12,6 +12,7 @@
 using Akka.Actor;
 using Akka.Routing;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using System;
 
 namespace Neo.Ledger
@@ -27,8 +28,16 @@ namespace Neo.Ledger
         {
             if (message is not Preverify preverify) return;
             var send = new PreverifyCompleted(preverify.Transaction, preverify.Relay,
-                    preverify.Transaction.VerifyStateIndependent(_system.Settings));
+                    Verify(preverify.Transaction, _system.Settings, _system.StoreView));
             _system.Blockchain.Tell(send, Sender);
+        }
+
+        // The cheap state checks go first: a transaction that is expired, blocked or underpaid is rejected
+        // without verifying its signatures, which cost CPU the sender never pays for.
+        internal static VerifyResult Verify(Transaction transaction, ProtocolSettings settings, DataCache snapshot)
+        {
+            VerifyResult result = transaction.VerifyStateDependentPrecheck(settings, snapshot, out _, out _);
+            return result == VerifyResult.Succeed ? transaction.VerifyStateIndependent(settings) : result;
         }
 
         internal static Props Props(NeoSystem system)

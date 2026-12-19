@@ -326,6 +326,41 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
+        /// Checks the state-dependent conditions that need neither witness execution nor a
+        /// <see cref="TransactionVerificationContext"/>: validity window, blocked accounts, attributes
+        /// and the fee per byte. It is checked before <see cref="VerifyStateIndependent"/> on relay, so
+        /// a transaction failing one of them is rejected without verifying its signatures.
+        /// </summary>
+        /// <param name="settings">The <see cref="ProtocolSettings"/> used to verify the transaction.</param>
+        /// <param name="snapshot">The snapshot used to verify the transaction.</param>
+        /// <param name="hashes">The script hashes of the senders.</param>
+        /// <param name="attributesFee">The network fee required by the attributes.</param>
+        /// <returns>The result of the verification.</returns>
+        public virtual VerifyResult VerifyStateDependentPrecheck(ProtocolSettings settings, DataCache snapshot, out UInt160[] hashes, out long attributesFee)
+        {
+            hashes = [];
+            attributesFee = 0;
+            uint height = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (ValidUntilBlock <= height)
+                return VerifyResult.Expired;
+            if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
+                return VerifyResult.NotYetValid;
+            hashes = GetScriptHashesForVerifying(snapshot);
+            foreach (UInt160 hash in hashes)
+                if (NativeContract.Policy.IsBlocked(snapshot, hash))
+                    return VerifyResult.PolicyFail;
+            foreach (TransactionAttribute attribute in Attributes)
+            {
+                if (!attribute.Verify(snapshot, this))
+                    return VerifyResult.InvalidAttribute;
+                attributesFee += attribute.CalculateNetworkFee(snapshot, this);
+            }
+            if (NetworkFee - (Size * NativeContract.Policy.GetFeePerByte(snapshot)) - attributesFee < 0)
+                return VerifyResult.InsufficientFunds;
+            return VerifyResult.Succeed;
+        }
+
+        /// <summary>
         /// Verifies the state-dependent part of the transaction.
         /// </summary>
         /// <param name="settings">The <see cref="ProtocolSettings"/> used to verify the transaction.</param>
@@ -336,25 +371,11 @@ namespace Neo.Network.P2P.Payloads
         public virtual VerifyResult VerifyStateDependent(ProtocolSettings settings, DataCache snapshot, TransactionVerificationContext context, IEnumerable<Transaction> conflictsList)
         {
             uint height = NativeContract.Ledger.CurrentIndex(snapshot);
-            if (ValidUntilBlock <= height)
-                return VerifyResult.Expired;
-            if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
-                return VerifyResult.NotYetValid;
-            UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
-            foreach (UInt160 hash in hashes)
-                if (NativeContract.Policy.IsBlocked(snapshot, hash))
-                    return VerifyResult.PolicyFail;
+            VerifyResult result = VerifyStateDependentPrecheck(settings, snapshot, out UInt160[] hashes, out long attributesFee);
+            if (result != VerifyResult.Succeed) return result;
             if (!(context?.CheckTransaction(this, conflictsList, snapshot) ?? true)) return VerifyResult.InsufficientFunds;
-            long attributesFee = 0;
-            foreach (TransactionAttribute attribute in Attributes)
-            {
-                if (!attribute.Verify(snapshot, this))
-                    return VerifyResult.InvalidAttribute;
-                attributesFee += attribute.CalculateNetworkFee(snapshot, this);
-            }
             var netFeeDatoshi = NetworkFee - (Size * NativeContract.Policy.GetFeePerByte(snapshot)) - attributesFee;
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
-
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
             var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
             for (int i = 0; i < hashes.Length; i++)
