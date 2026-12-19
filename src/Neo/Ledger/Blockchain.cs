@@ -157,7 +157,8 @@ namespace Neo.Ledger
                 {
                     // Read for every block until the hardfork is active: until then its height can still be
                     // postponed by one of the imported blocks, from then on it is fixed.
-                    iaraEnabled |= PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
+                    if (!iaraEnabled)
+                        iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
                     if (!iaraEnabled && block.HasTransactionWitnessOverDefaultScriptLimits())
                         throw new InvalidOperationException();
                     if (!block.Verify(_system.Settings, _system.StoreView))
