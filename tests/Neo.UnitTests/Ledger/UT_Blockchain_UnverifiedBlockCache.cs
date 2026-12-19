@@ -696,10 +696,10 @@ namespace Neo.UnitTests.Ledger
             ScheduleIara(system, uint.MaxValue);
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
 
-            // The block has to wait for its parent, so it is not passed to Block.Verify: it is rejected here,
-            // before it is cached.
+            // When the block is the next one to be persisted, the state decides HF_Iara for it:
+            // reject it before caching or verifying headers.
             Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, block));
             Assert.AreEqual(0, GetCache(blockchain).Count);
             AssertAccounting(blockchain);
@@ -735,6 +735,22 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void TransactionWitnessOverTheDefaultLimitsIsNotJudgedWhileIaraCanBeRescheduledEarlier()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            ScheduleIara(system, currentHeight + 10);
+
+            // An earlier unpersisted block can reschedule Iara via ActivateHardfork to activate at or before
+            // block.Index, so the block waits until it is taken for persisting.
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, block));
+            Assert.AreEqual(1, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
         public void TransactionWitnessOverTheDefaultLimitsIsReportedAgainstTheNodeThatSentTheBlock()
         {
             var system = TestBlockchain.GetSystem();
@@ -742,7 +758,7 @@ namespace Neo.UnitTests.Ledger
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system));
             var node = CreateTestProbe();
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
 
             // The hash of a block leaves the witnesses of its transactions out, so a copy with such a witness
             // can be made from an honest block. Only the node that sent this copy is at fault.

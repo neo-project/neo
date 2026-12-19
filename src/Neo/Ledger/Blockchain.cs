@@ -347,15 +347,10 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
-            // A transaction witness may exceed the default script limits only from HF_Iara. Whether the hardfork
-            // is active for the block is read from the state of the node, which does not know that the hardfork
-            // has been scheduled yet while the block is far ahead of its persisted height. So the block is
-            // rejected here, against the node that sent it, only when that cannot be the case anymore: when it is
-            // the next one to be persisted, or when the activation height is already recorded. The other blocks
-            // are checked when they are taken for persisting.
-            if ((block.Index == currentHeight + 1
-                    || PolicyContract.TryGetActivationHeight(_system.Settings, snapshot, Hardfork.HF_Iara, currentHeight, out _))
-                && !VerifyTransactionWitnesses(block, snapshot))
+            // A transaction witness may exceed the default script limits only from HF_Iara. Because an earlier
+            // unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only judge
+            // a block when it is the next one to be persisted; cached successors are checked in the persist loop.
+            if (block.Index == currentHeight + 1 && !VerifyTransactionWitnesses(block, snapshot))
                 return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
             {
@@ -399,18 +394,21 @@ namespace Neo.Ledger
                 var extraRelayingBlocks = timePerBlock.TotalMilliseconds < ProtocolSettings.Default.MillisecondsPerBlock
                     ? (ProtocolSettings.Default.MillisecondsPerBlock - (uint)timePerBlock.TotalMilliseconds) / 1000
                     : 0;
+                uint nextIndex = block.Index + 1;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
                     // The first block was checked when it was received. The cached ones that follow it are checked
                     // here, now that the state decides whether HF_Iara is active for them.
                     if (blockToPersist != block && !VerifyTransactionWitnesses(blockToPersist, snapshot))
                     {
-                        // The copy kept for the hash is the one that failed, so it is dropped for a valid copy.
+                        // The copy kept for the hash is the one that failed, so it is dropped for a valid copy
+                        // without blaming the valid block that triggered persistence.
                         _blockCache.Remove(blockToPersist.Hash);
-                        return (VerifyResult.Invalid, null);
+                        break;
                     }
                     RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
                     Persist(blockToPersist);
+                    nextIndex = blockToPersist.Index + 1;
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
                     // Empirically calibrated for relaying the most recent 2 blocks persisted with 15s network
@@ -419,7 +417,6 @@ namespace Neo.Ledger
                     if (blockToPersist.Index + 99 >= headerHeight)
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
-                var nextIndex = blocksToPersistList[^1].Index + 1;
                 if (RemoveUnverifiedBlocksFromCache(nextIndex, notifyTaskManager: false) is { } unverifiedBlocks)
                 {
                     // The block is replayed as the node that sent it, so that a failure of its witness

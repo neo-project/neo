@@ -331,8 +331,8 @@ namespace Neo.UnitTests.Ledger
                 };
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, new Block { Header = header, Transactions = [transaction] }).Result);
 
-                // The check is made when the block is taken for persisting: its parent is persisted, it is not.
-                Assert.AreEqual(VerifyResult.Invalid, Relay(sender, system, first).Result);
+                // The check is made when the block is taken for persisting: its parent succeeds and is persisted, it is not.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
                 PersistedHeightIs(system, 1);
                 IsNotPersistedAt(system, 2);
 
