@@ -90,6 +90,8 @@ namespace Neo.Ledger
         }
 
         internal record Initialize;
+        internal sealed record NetworkExtensiblePayload(ExtensiblePayload Payload, uint? VerifiedHeight,
+            NeoSystem.ExtensiblePayloadBudget Budget, int Size);
         private class UnverifiedBlocksList
         {
             public List<(Block Block, IActorRef? Source)> Blocks { get; } = [];
@@ -119,7 +121,6 @@ namespace Neo.Ledger
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private int _unverifiedBlockCount;
         private long _unverifiedBlockCacheSize;
-        private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
         static Blockchain()
         {
@@ -296,18 +297,19 @@ namespace Neo.Ledger
 
         private void OnInitialize()
         {
+            _system.InvalidateExtensibleWitnessWhiteList();
             if (!NativeContract.Ledger.Initialized(_system.StoreView))
                 Persist(_system.GenesisBlock);
             Sender.Tell(new object());
         }
 
-        private void OnInventory(IInventory inventory, bool relay = true)
+        private void OnInventory(IInventory inventory, bool relay = true, uint? verifiedHeight = null)
         {
             var (result, witnessSource) = inventory switch
             {
                 Block block => OnNewBlock(block),
                 Transaction transaction => (OnNewTransaction(transaction), (IActorRef?)null),
-                ExtensiblePayload payload => (OnNewExtensiblePayload(payload), (IActorRef?)null),
+                ExtensiblePayload payload => (OnNewExtensiblePayload(payload, verifiedHeight), (IActorRef?)null),
                 _ => throw new NotSupportedException()
             };
             if (result == VerifyResult.Succeed && relay)
@@ -420,15 +422,34 @@ namespace Neo.Ledger
             _system.TaskManager.Tell(headers, Sender);
         }
 
-        private VerifyResult OnNewExtensiblePayload(ExtensiblePayload payload)
+        private VerifyResult OnNewExtensiblePayload(ExtensiblePayload payload, uint? verifiedHeight = null)
         {
             if (!payload.TryGetHash(out _)) return VerifyResult.Invalid;
 
             var snapshot = _system.StoreView;
-            _extensibleWitnessWhiteList ??= UpdateExtensibleWitnessWhiteList(_system.Settings, snapshot);
-            if (!payload.Verify(_system.Settings, snapshot, _extensibleWitnessWhiteList)) return VerifyResult.Invalid;
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (height < payload.ValidBlockStart || height >= payload.ValidBlockEnd) return VerifyResult.Invalid;
+            var whiteList = _system.GetExtensibleWitnessWhiteList(snapshot, height);
+            // The witness is already verified against this exact state. If the chain has
+            // advanced since admission, verify it again against the new state.
+            if (verifiedHeight == height
+                ? !whiteList.Contains(payload.Sender)
+                : !payload.VerifySignature(_system.Settings, snapshot, whiteList))
+                return VerifyResult.Invalid;
             _system.RelayCache.Add(payload);
             return VerifyResult.Succeed;
+        }
+
+        private void OnNetworkExtensiblePayload(NetworkExtensiblePayload message)
+        {
+            try
+            {
+                OnInventory(message.Payload, verifiedHeight: message.VerifiedHeight);
+            }
+            finally
+            {
+                message.Budget.Release(message.Size);
+            }
         }
 
         private VerifyResult OnNewTransaction(Transaction transaction)
@@ -474,6 +495,9 @@ namespace Neo.Ledger
                     break;
                 case Transaction tx:
                     OnTransaction(tx);
+                    break;
+                case NetworkExtensiblePayload network:
+                    OnNetworkExtensiblePayload(network);
                     break;
                 case IInventory inventory:
                     OnInventory(inventory);
@@ -586,12 +610,11 @@ namespace Neo.Ledger
                 }
 
                 InvokeCommitting(_system, block, snapshot, allApplicationExecuted);
-                snapshot.Commit();
+                _system.CommitBlockSnapshot(snapshot);
             }
 
             InvokeCommitted(_system, block);
             _system.MemPool.UpdatePoolForBlockPersisted(block, _system.StoreView);
-            _extensibleWitnessWhiteList = null;
             _blockCache.Remove(block.PrevHash);
             Context.System.EventStream.Publish(new PersistCompleted(block));
             if (_system.HeaderCache.TryRemoveFirst(out var header))
@@ -672,9 +695,8 @@ namespace Neo.Ledger
             Context.System.EventStream.Publish(rr);
         }
 
-        private static ImmutableHashSet<UInt160> UpdateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot)
+        internal static ImmutableHashSet<UInt160> CreateExtensibleWitnessWhiteList(ProtocolSettings settings, DataCache snapshot, uint currentHeight)
         {
-            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             var builder = ImmutableHashSet.CreateBuilder<UInt160>();
             builder.Add(NativeContract.NEO.GetCommitteeAddress(snapshot));
             var validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
@@ -702,6 +724,7 @@ namespace Neo.Ledger
             return message switch
             {
                 Header[] or Block or ExtensiblePayload or Terminated => true,
+                Blockchain.NetworkExtensiblePayload { VerifiedHeight: not null } => true,
                 _ => false,
             };
         }

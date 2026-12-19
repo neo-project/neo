@@ -41,6 +41,20 @@ namespace Neo.UnitTests.Extensions
         }
 
         [TestMethod]
+        public void Compress_RetainsOnlyEncodedBytes()
+        {
+            var data = new byte[100_000];
+            ReadOnlyMemory<byte> compressed = data.AsSpan().CompressLz4();
+            Assert.IsTrue(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(compressed, out var segment));
+            Assert.AreEqual(compressed.Length, segment.Array!.Length);
+            Assert.IsTrue(compressed.Length < data.Length);
+
+            // Too little output space must not produce a retained buffer.
+            Assert.IsFalse(((ReadOnlySpan<byte>)data).TryCompressLz4(5, out var ineffective));
+            Assert.IsTrue(ineffective.IsEmpty);
+        }
+
+        [TestMethod]
         public void Decompress_Span_MismatchedLength_Throws()
         {
             byte[] data = [9, 8, 7];
@@ -51,6 +65,26 @@ namespace Neo.UnitTests.Extensions
             compressed[2] = 0x00;
             compressed[3] = 0x00;
             Assert.ThrowsExactly<FormatException>(() => compressed.AsSpan().DecompressLz4(maxOutput: 10));
+        }
+
+        [TestMethod]
+        public void Decompress_TruncatedHeader_ThrowsFormatException()
+        {
+            foreach (var len in new[] { 0, 1, 2, 3 })
+            {
+                var truncated = new byte[len];
+                Assert.ThrowsExactly<FormatException>(() => ((ReadOnlySpan<byte>)truncated).DecompressLz4(maxOutput: 64));
+                Assert.ThrowsExactly<FormatException>(() => truncated.AsSpan().DecompressLz4(maxOutput: 64));
+            }
+        }
+
+        [TestMethod]
+        public void Decompress_ImpossibleExpansionRatio_ThrowsBeforeAllocation()
+        {
+            // 5-byte payload claiming 32 MiB decompressed output from 1 compressed byte
+            byte[] forged = [0x00, 0x00, 0x00, 0x02, 0x00];
+            var ex = Assert.ThrowsExactly<FormatException>(() => ((ReadOnlySpan<byte>)forged).DecompressLz4(maxOutput: 0x02000000));
+            Assert.Contains("exceeds maximum possible LZ4 output", ex.Message);
         }
     }
 }

@@ -99,10 +99,47 @@ namespace Neo
         internal RelayCache RelayCache { get; } = new(100);
         protected IStoreProvider StorageProvider { get; }
 
+        private sealed record ExtensibleWhiteListCache(uint Height, ImmutableHashSet<UInt160> WhiteList);
+
         private ImmutableList<object> _services = ImmutableList<object>.Empty;
         private readonly IStore _store;
         private ChannelsConfig? _startMessage = null;
         private int _suspend = 0;
+        private volatile ExtensibleWhiteListCache? _extensibleWitnessWhiteList;
+        private readonly Lock _extensibleWhiteListLock = new();
+        private readonly Lock _extensibleSnapshotLock = new();
+        // Keep unauthenticated messages separate from those that have passed admission.
+        // Each budget must be able to accommodate a maximum-sized protocol payload.
+        private readonly ExtensiblePayloadBudget _verifiedExtensibleBudget = new(32L * 1024 * 1024);
+        private readonly ExtensiblePayloadBudget _unverifiedExtensibleBudget = new(32L * 1024 * 1024);
+
+        internal enum ExtensibleAdmissionResult
+        {
+            Verified,
+            Unverified,
+            Expired,
+            InvalidSignature,
+            Overloaded
+        }
+
+        internal sealed class ExtensiblePayloadBudget(long maxBytes)
+        {
+            private long _usedBytes;
+            internal long UsedBytes => Interlocked.Read(ref _usedBytes);
+
+            internal bool TryReserve(int size)
+            {
+                while (true)
+                {
+                    var current = UsedBytes;
+                    if (size > maxBytes - current) return false;
+                    if (Interlocked.CompareExchange(ref _usedBytes, current + size, current) == current)
+                        return true;
+                }
+            }
+
+            internal void Release(int size) => Interlocked.Add(ref _usedBytes, -size);
+        }
 
         static NeoSystem()
         {
@@ -320,6 +357,92 @@ namespace Neo
         public bool ContainsConflictHash(UInt256 hash, IEnumerable<UInt160> signers)
         {
             return NativeContract.Ledger.ContainsConflictHash(StoreView, hash, signers, this.GetMaxTraceableBlocks());
+        }
+
+        internal ImmutableHashSet<UInt160> GetExtensibleWitnessWhiteList(DataCache snapshot, uint height)
+        {
+            var cached = _extensibleWitnessWhiteList;
+            if (cached?.Height == height) return cached.WhiteList;
+
+            lock (_extensibleWhiteListLock)
+            {
+                cached = _extensibleWitnessWhiteList;
+                if (cached?.Height == height) return cached.WhiteList;
+                var whiteList = Ledger.Blockchain.CreateExtensibleWitnessWhiteList(Settings, snapshot, height);
+                // A concurrent reader of an older snapshot must not replace a newer entry.
+                if (cached is null || cached.Height < height)
+                    _extensibleWitnessWhiteList = new(height, whiteList);
+                return whiteList;
+            }
+        }
+
+        internal void InvalidateExtensibleWitnessWhiteList()
+        {
+            lock (_extensibleWhiteListLock)
+                _extensibleWitnessWhiteList = null;
+        }
+
+        internal void CommitBlockSnapshot(StoreCache snapshot)
+        {
+            // MemoryStore snapshots are copied from a live dictionary; avoid creating one
+            // while its write batch is only partially committed.
+            lock (_extensibleSnapshotLock)
+                snapshot.Commit();
+        }
+
+        private StoreCache GetExtensibleSnapshot()
+        {
+            lock (_extensibleSnapshotLock)
+                return GetSnapshotCache();
+        }
+
+        // The network actor may run concurrently with block persistence. Read the height,
+        // whitelist and witness state from the same immutable store snapshot.
+        internal ExtensibleAdmissionResult PreverifyExtensiblePayload(ExtensiblePayload payload, out uint? verifiedHeight)
+        {
+            verifiedHeight = null;
+            // A cached whitelist is sufficient to route unknown senders to ordered
+            // verification; avoid a potentially expensive snapshot for those messages.
+            var observedHeight = NativeContract.Ledger.CurrentIndex(StoreView);
+            if (observedHeight >= payload.ValidBlockEnd) return ExtensibleAdmissionResult.Expired;
+            var cached = _extensibleWitnessWhiteList;
+            if (cached?.Height == observedHeight && !cached.WhiteList.Contains(payload.Sender))
+                return ExtensibleAdmissionResult.Unverified;
+
+            using var snapshot = GetExtensibleSnapshot();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (height >= payload.ValidBlockEnd) return ExtensibleAdmissionResult.Expired;
+
+            var whiteList = GetExtensibleWitnessWhiteList(snapshot, height);
+            // The sender may become authorized when an already queued block is persisted.
+            // Defer this decision to the blockchain, using a separate bounded budget.
+            if (!whiteList.Contains(payload.Sender)) return ExtensibleAdmissionResult.Unverified;
+            if (!payload.VerifySignature(Settings, snapshot, whiteList)) return ExtensibleAdmissionResult.InvalidSignature;
+
+            verifiedHeight = height;
+            return ExtensibleAdmissionResult.Verified;
+        }
+
+        internal ExtensibleAdmissionResult QueueExtensiblePayload(ExtensiblePayload payload, IActorRef source)
+        {
+            var result = PreverifyExtensiblePayload(payload, out var verifiedHeight);
+            if (result is not (ExtensibleAdmissionResult.Verified or ExtensibleAdmissionResult.Unverified))
+                return result;
+
+            var budget = verifiedHeight.HasValue ? _verifiedExtensibleBudget : _unverifiedExtensibleBudget;
+            // Account for object and queue overhead as well as serialized payload bytes.
+            var size = payload.Size + 256;
+            if (!budget.TryReserve(size)) return ExtensibleAdmissionResult.Overloaded;
+            try
+            {
+                Blockchain.Tell(new Ledger.Blockchain.NetworkExtensiblePayload(payload, verifiedHeight, budget, size), source);
+                return result;
+            }
+            catch
+            {
+                budget.Release(size);
+                throw;
+            }
         }
     }
 }

@@ -62,8 +62,8 @@ namespace Neo.Network.P2P.Payloads
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            InvocationScript = reader.ReadVarMemory(MaxInvocationScript);
-            VerificationScript = reader.ReadVarMemory(MaxVerificationScript);
+            InvocationScript = reader.ReadVarMemoryDetached(MaxInvocationScript);
+            VerificationScript = reader.ReadVarMemoryDetached(MaxVerificationScript);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)

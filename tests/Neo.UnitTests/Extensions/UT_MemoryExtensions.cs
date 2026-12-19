@@ -75,5 +75,14 @@ namespace Neo.UnitTests.Extensions
             Assert.AreEqual(1 + 3, data.GetVarSize());
             Assert.AreEqual(0.GetVarSize() + 0, ReadOnlyMemory<byte>.Empty.GetVarSize());
         }
+
+        [TestMethod]
+        public void AsSerializable_ByType_TrailingBytes_ThrowsOnlyWhenRequested()
+        {
+            ReadOnlyMemory<byte> padded = new byte[12 + 100];
+            var lenient = (PingPayload)padded.AsSerializable(typeof(PingPayload));
+            Assert.IsNotNull(lenient);
+            Assert.ThrowsExactly<FormatException>(() => padded.AsSerializable(typeof(PingPayload), checkTrailingBytes: true));
+        }
     }
 }

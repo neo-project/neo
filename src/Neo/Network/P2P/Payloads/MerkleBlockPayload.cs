@@ -76,7 +76,7 @@ namespace Neo.Network.P2P.Payloads
             // can therefore contain up to the next power of two hashes.
             int maxHashes = (int)BitOperations.RoundUpToPowerOf2((uint)TxCount);
             Hashes = reader.ReadSerializableArray<UInt256>(maxHashes);
-            Flags = reader.ReadVarMemory((Math.Max(TxCount, 1) + 7) / 8);
+            Flags = reader.ReadVarMemoryDetached((Math.Max(TxCount, 1) + 7) / 8);
         }
 
         public void Serialize(BinaryWriter writer)

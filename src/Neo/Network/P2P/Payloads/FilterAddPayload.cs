@@ -31,7 +31,7 @@ namespace Neo.Network.P2P.Payloads
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            Data = reader.ReadVarMemory(520);
+            Data = reader.ReadVarMemoryDetached(520);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)

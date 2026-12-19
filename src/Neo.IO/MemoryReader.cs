@@ -13,6 +13,7 @@ using Neo.Extensions;
 using System;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Neo.IO
 {
@@ -221,10 +222,14 @@ namespace Neo.IO
             return data.ToStrictUtf8String();
         }
 
+        // .NET Large Object Heap threshold (85,000 bytes).
+        private const int LargeObjectHeapThreshold = 85_000;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlyMemory<byte> ReadMemory(int count)
         {
             EnsurePosition(count);
+            if (count == 0) return ReadOnlyMemory<byte>.Empty;
             var result = _memory.Slice(_pos, count);
             _pos += count;
             return result;
@@ -233,6 +238,19 @@ namespace Neo.IO
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlyMemory<byte> ReadVarMemory(int max = 0x1000000) =>
             ReadMemory((int)ReadVarInt((ulong)max));
+
+        // Explicitly opt in for fields that outlive the reader. Ordinary reads stay zero-copy.
+        public ReadOnlyMemory<byte> ReadVarMemoryDetached(int max = 0x1000000)
+        {
+            var result = ReadVarMemory(max);
+            if (result.IsEmpty) return result;
+            var backingLength = MemoryMarshal.TryGetArray(result, out var segment)
+                ? segment.Array!.Length
+                : _memory.Length;
+            return backingLength >= LargeObjectHeapThreshold && result.Length <= backingLength / 2
+                ? result.ToArray()
+                : result;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlyMemory<byte> ReadToEnd()

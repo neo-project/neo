@@ -45,7 +45,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void CheckExtensiblePayload()
         {
-            var dataLength = 0x1000000; // 16 MB
+            var dataLength = ExtensiblePayload.MaxDataSize;
             var data = new byte[dataLength];
             var witness = new Witness
             {
@@ -53,26 +53,35 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 VerificationScript = Array.Empty<byte>(),
             };
 
-            ExtensiblePayload MakePayload(int i)
+            ExtensiblePayload MakePayload(int i, byte[] payloadData)
             {
-                data[0] = (byte)i; data[1] = (byte)(i >> 8); data[2] = (byte)(i >> 16); data[3] = (byte)(i >> 24);
+                payloadData[0] = (byte)i;
+                payloadData[1] = (byte)(i >> 8);
+                payloadData[2] = (byte)(i >> 16);
+                payloadData[3] = (byte)(i >> 24);
                 return new ExtensiblePayload
                 {
                     Category = "",
                     ValidBlockStart = 0,
                     ValidBlockEnd = uint.MaxValue,
                     Sender = witness.ScriptHash, // un-whitelisted
-                    Data = data,
+                    Data = payloadData,
                     Witness = witness,
                 };
             }
 
-            var msgBuffer = Message.Create(MessageCommand.Extensible, MakePayload(0)).ToArray(true);
-            Message.TryDeserialize(Akka.IO.ByteString.FromBytes(msgBuffer), out var msg);
+            var msgBuffer = Message.Create(MessageCommand.Extensible, MakePayload(0, data)).ToArray(true);
+            var consumed = Message.TryDeserialize(Akka.IO.ByteString.FromBytes(msgBuffer), out var msg);
+            Assert.AreEqual(msgBuffer.Length, consumed);
             Assert.IsNotNull(msg);
 
             var ext = msg.Payload as ExtensiblePayload;
+            Assert.IsNotNull(ext);
             Assert.IsTrue(ext.TryGetHash(out _));
+
+            var oversized = MakePayload(1, new byte[ExtensiblePayload.MaxDataSize + 1]);
+            Assert.ThrowsExactly<FormatException>(() => oversized.ToArray().AsSerializable<ExtensiblePayload>());
+            Assert.ThrowsExactly<FormatException>(() => Message.Create(MessageCommand.Extensible, oversized));
         }
 
         [TestMethod]

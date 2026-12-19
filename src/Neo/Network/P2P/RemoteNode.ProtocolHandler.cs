@@ -40,6 +40,10 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
+        private readonly HashSet<UInt256> _pendingExtensibleHashes = [];
+        private readonly HashSetCache<UInt256> _retryExtensibleHashes = new(32);
+        private ICancelable? _retryExtensibleTimer;
+        private sealed record RetryExtensiblePayloads;
         // A block is expected again for each block the task management keeps track of for the node, which
         // are as many as an inventory holds at most; the oldest are forgotten beyond that.
         private readonly HashSetCache<UInt256> _expectedRepeats = new(InvPayload.MaxHashesCount);
@@ -332,6 +336,12 @@ namespace Neo.Network.P2P
 
         private void OnInventoryReceived(IInventory inventory)
         {
+            if (inventory is ExtensiblePayload extensible)
+            {
+                OnExtensiblePayloadReceived(extensible);
+                return;
+            }
+
             if (!_knownHashes.TryAdd(inventory.Hash))
             {
                 // The hash of a block leaves its witness out, so a node can be asked for the same block
@@ -369,11 +379,76 @@ namespace Neo.Network.P2P
             }
         }
 
+        private void OnExtensiblePayloadReceived(ExtensiblePayload payload)
+        {
+            var hash = payload.Hash;
+            if (_knownHashes.Contains(hash) || _pendingExtensibleHashes.Contains(hash)) return;
+            _pendingKnownHashes.Remove(hash);
+            // The hash identifies the unsigned payload. If a valid copy was already
+            // processed, there is no need to run witness verification again.
+            if (_system.RelayCache.TryGet(hash, out var cached) && cached is ExtensiblePayload)
+            {
+                _knownHashes.TryAdd(hash);
+                _system.TaskManager.Tell(cached, Self);
+                return;
+            }
+
+            switch (_system.QueueExtensiblePayload(payload, Self))
+            {
+                case NeoSystem.ExtensibleAdmissionResult.Verified:
+                case NeoSystem.ExtensibleAdmissionResult.Unverified:
+                    _pendingExtensibleHashes.Add(hash);
+                    _retryExtensibleHashes.Remove(hash);
+                    break;
+                case NeoSystem.ExtensibleAdmissionResult.InvalidSignature:
+                    Disconnect(true);
+                    break;
+                case NeoSystem.ExtensibleAdmissionResult.Overloaded:
+                    // The receipt was not completed; request it again after allowing the queue
+                    // to drain. Keep only a bounded set of hashes, never the rejected payloads.
+                    _retryExtensibleHashes.Add(hash);
+                    ScheduleExtensibleRetry();
+                    break;
+            }
+        }
+
+        private void ScheduleExtensibleRetry()
+        {
+            _retryExtensibleTimer ??= Context.System.Scheduler.ScheduleTellOnceCancelable(
+                TimeSpan.FromSeconds(1), Self, new RetryExtensiblePayloads(), Self);
+        }
+
+        private void OnRetryExtensiblePayloads()
+        {
+            _retryExtensibleTimer = null;
+            if (IsDisconnected) return;
+            var hashes = _retryExtensibleHashes
+                .Where(hash => !_knownHashes.Contains(hash) && !_pendingExtensibleHashes.Contains(hash)).ToArray();
+            _retryExtensibleHashes.Clear();
+            if (hashes.Length == 0) return;
+            if (!EnqueueMessage(MessageCommand.GetData, InvPayload.Create(InventoryType.Extensible, hashes)))
+            {
+                foreach (var hash in hashes) _retryExtensibleHashes.Add(hash);
+                ScheduleExtensibleRetry();
+            }
+        }
+
+        private void OnExtensibleRelayResult(Blockchain.RelayResult result)
+        {
+            var hash = result.Inventory.Hash;
+            if (!_pendingExtensibleHashes.Remove(hash)) return;
+            if (result.Result != VerifyResult.Succeed) return;
+
+            _knownHashes.TryAdd(hash);
+            _system.TaskManager.Tell(result.Inventory, Self);
+        }
+
         private void OnInvMessageReceived(InvPayload payload)
         {
             UInt256[] hashes;
             var source = payload.Hashes
-                .Where(p => !_pendingKnownHashes.Contains(p) && !_knownHashes.Contains(p) && !_sentHashes.Contains(p));
+                .Where(p => !_pendingKnownHashes.Contains(p) && !_knownHashes.Contains(p) && !_sentHashes.Contains(p) &&
+                    !_pendingExtensibleHashes.Contains(p));
             switch (payload.Type)
             {
                 case InventoryType.Block:

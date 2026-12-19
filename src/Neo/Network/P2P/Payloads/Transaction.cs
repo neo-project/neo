@@ -215,7 +215,7 @@ namespace Neo.Network.P2P.Payloads
             ValidUntilBlock = reader.ReadUInt32();
             Signers = DeserializeSigners(ref reader, MaxTransactionAttributes);
             Attributes = DeserializeAttributes(ref reader, MaxTransactionAttributes - Signers.Length);
-            Script = new Script(reader.ReadVarMemory(ushort.MaxValue));
+            Script = new Script(reader.ReadVarMemoryDetached(ushort.MaxValue));
             if (Script.Length == 0) throw new FormatException("Script in Transaction is empty");
         }
 

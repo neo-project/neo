@@ -10,9 +10,11 @@
 // modifications are permitted.
 
 using Akka.IO;
+using K4os.Compression.LZ4;
 using Neo.Extensions;
 using Neo.IO;
 using Neo.IO.Caching;
+using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
 using System;
 using System.IO;
@@ -31,6 +33,41 @@ namespace Neo.Network.P2P
 
         private const int CompressionMinSize = 128;
         private const int CompressionThreshold = 64;
+
+        // Structural upper bounds for per-command payloads (accounting for up to 9-byte VarInt prefixes).
+        private const int MaxVarIntSize = sizeof(byte) + sizeof(ulong);
+        private const int MaxWitnessSize =
+            (MaxVarIntSize + Witness.MaxInvocationScript) +
+            (MaxVarIntSize + Witness.MaxVerificationScript);
+        private const int MaxHeaderSize =
+            sizeof(uint) + UInt256.Length + UInt256.Length + sizeof(ulong) +
+            sizeof(ulong) + sizeof(uint) + sizeof(byte) + UInt160.Length +
+            MaxVarIntSize + MaxWitnessSize;
+        private const int MaxCapabilitySize =
+            sizeof(NodeCapabilityType) + MaxVarIntSize + UnknownCapability.MaxDataSize;
+        private const int MaxCapabilitiesArraySize =
+            MaxVarIntSize + VersionPayload.MaxCapabilities * MaxCapabilitySize;
+        private const int MaxVersionPayloadSize =
+            4 * sizeof(uint) + (MaxVarIntSize + 1024) + MaxCapabilitiesArraySize;
+        private const int MaxAddrPayloadSize =
+            MaxVarIntSize + AddrPayload.MaxCountToSend * (sizeof(uint) + 16 + MaxCapabilitiesArraySize);
+        private const int MaxPingPayloadSize = 3 * sizeof(uint);
+        private const int MaxGetBlockByIndexPayloadSize = sizeof(uint) + sizeof(short);
+        private const int MaxHeadersPayloadSize =
+            MaxVarIntSize + HeadersPayload.MaxHeadersCount * MaxHeaderSize;
+        private const int MaxGetBlocksPayloadSize = UInt256.Length + sizeof(short);
+        private const int MaxInvPayloadSize =
+            sizeof(InventoryType) + MaxVarIntSize + InvPayload.MaxHashesCount * UInt256.Length;
+        private const int MaxExtensiblePayloadSize =
+            (MaxVarIntSize + ExtensiblePayload.MaxCategorySize) + 2 * sizeof(uint) + UInt160.Length +
+            (MaxVarIntSize + ExtensiblePayload.MaxDataSize) + sizeof(byte) + MaxWitnessSize;
+        private const int MaxFilterLoadPayloadSize =
+            (MaxVarIntSize + 36000) + sizeof(byte) + sizeof(uint);
+        private const int MaxFilterAddPayloadSize = MaxVarIntSize + 520;
+        private const int MaxMerkleBlockPayloadSize =
+            MaxHeaderSize + MaxVarIntSize +
+            (MaxVarIntSize + 65536 * UInt256.Length) +
+            (MaxVarIntSize + (ushort.MaxValue + 7) / 8);
 
         /// <summary>
         /// The flags of the message.
@@ -58,15 +95,6 @@ namespace Neo.Network.P2P
 
         public int Size => sizeof(MessageFlags) + sizeof(MessageCommand) + _payloadCompressed.GetVarSize();
 
-        /// <summary>
-        /// Indicates whether the command may include a payload.
-        /// </summary>
-        protected virtual bool CanCarryPayload => Command switch
-        {
-            MessageCommand.Verack or MessageCommand.GetAddr or MessageCommand.Mempool or MessageCommand.Reject or MessageCommand.FilterClear or MessageCommand.Alert => false,
-            _ => true
-        };
-
         // Budget both serialized buffers and the serialized size of the object graph.
         // This is an accounting bound, not an estimate of exact CLR heap usage.
         internal long QueueSize => (long)(Payload?.Size ?? 0) + _payloadRaw.Length +
@@ -90,6 +118,56 @@ namespace Neo.Network.P2P
                 command == MessageCommand.FilterAdd;
         }
 
+        internal static int GetPayloadMaxSize(MessageCommand command)
+        {
+            return command switch
+            {
+                MessageCommand.Version => MaxVersionPayloadSize,
+                MessageCommand.Verack or MessageCommand.GetAddr or MessageCommand.Mempool or
+                MessageCommand.Reject or MessageCommand.FilterClear or MessageCommand.Alert => 0,
+                MessageCommand.Addr => MaxAddrPayloadSize,
+                MessageCommand.Ping or MessageCommand.Pong => MaxPingPayloadSize,
+                MessageCommand.GetHeaders or MessageCommand.GetBlockByIndex => MaxGetBlockByIndexPayloadSize,
+                MessageCommand.Headers => MaxHeadersPayloadSize,
+                MessageCommand.GetBlocks => MaxGetBlocksPayloadSize,
+                MessageCommand.Inv or MessageCommand.GetData or MessageCommand.NotFound => MaxInvPayloadSize,
+                MessageCommand.Transaction => Transaction.MaxTransactionSize,
+                MessageCommand.Block => PayloadMaxSize,
+                MessageCommand.Extensible => MaxExtensiblePayloadSize,
+                MessageCommand.FilterLoad => MaxFilterLoadPayloadSize,
+                MessageCommand.FilterAdd => MaxFilterAddPayloadSize,
+                MessageCommand.MerkleBlock => MaxMerkleBlockPayloadSize,
+                _ => throw new FormatException($"Invalid message command: {command}.")
+            };
+        }
+
+        private static int ValidateHeader(MessageFlags flags, MessageCommand command)
+        {
+            if ((flags & ~MessageFlags.Compressed) != 0)
+                throw new FormatException($"Invalid message flags: {flags}.");
+            int maxPayloadSize = GetPayloadMaxSize(command);
+            if (flags.HasFlag(MessageFlags.Compressed) && !ShallICompress(command))
+                throw new FormatException($"Compression is not allowed for {command} messages.");
+            return maxPayloadSize;
+        }
+
+        private static int GetMaxWireLength(MessageFlags flags, int maxPayloadSize) =>
+            flags.HasFlag(MessageFlags.Compressed)
+                ? Math.Min(PayloadMaxSize, sizeof(int) + LZ4Codec.MaximumOutputSize(maxPayloadSize))
+                : maxPayloadSize;
+
+        private static void ValidatePayloadLength(MessageCommand command, MessageFlags flags, ulong length, int maxPayloadSize)
+        {
+            if (maxPayloadSize == 0 && length != 0)
+                throw new FormatException($"The {command} message must not contain a payload.");
+            if (maxPayloadSize != 0 && length == 0)
+                throw new FormatException($"The {command} message requires a payload.");
+            if (length > (ulong)GetMaxWireLength(flags, maxPayloadSize))
+                throw new FormatException($"Invalid payload length: {length}. The {command} payload size exceeds the maximum of {maxPayloadSize} bytes.");
+            if (flags.HasFlag(MessageFlags.Compressed) && length < sizeof(int))
+                throw new FormatException("Compressed payload has an incomplete header.");
+        }
+
         /// <summary>
         /// Creates a new instance of the <see cref="Message"/> class.
         /// </summary>
@@ -98,7 +176,10 @@ namespace Neo.Network.P2P
         /// <returns><see cref="Message"/></returns>
         public static Message Create(MessageCommand command, ISerializable? payload = null)
         {
+            var maxPayloadSize = GetPayloadMaxSize(command);
             var tryCompression = ShallICompress(command);
+            if (payload is ExtensiblePayload extensible && extensible.Data.Length > ExtensiblePayload.MaxDataSize)
+                throw new FormatException("Extensible data exceeds the maximum allowed size.");
 
             Message message = new()
             {
@@ -108,57 +189,47 @@ namespace Neo.Network.P2P
                 _payloadRaw = payload?.ToArray() ?? Array.Empty<byte>()
             };
 
-            if (!message.CanCarryPayload && message._payloadRaw.Length != 0)
-                throw new FormatException($"The {command} message must not contain a payload.");
+            // Keep the existing ability to construct an empty message as a local placeholder.
+            // Non-empty payloads must obey the same limits as incoming messages.
+            if (message._payloadRaw.Length != 0)
+                ValidatePayloadLength(command, MessageFlags.None, (ulong)message._payloadRaw.Length, maxPayloadSize);
             message._payloadCompressed = message._payloadRaw;
 
-            // Try compression
-            if (tryCompression && message._payloadCompressed.Length > CompressionMinSize)
+            // Do not allocate a retained buffer for an ineffective compression attempt.
+            if (tryCompression && message._payloadRaw.Length > CompressionMinSize &&
+                message._payloadRaw.Span.TryCompressLz4(message._payloadRaw.Length - CompressionThreshold - 1, out var compressed))
             {
-                var compressed = message._payloadCompressed.Span.CompressLz4();
-                if (compressed.Length < message._payloadCompressed.Length - CompressionThreshold)
-                {
-                    message._payloadCompressed = compressed;
-                    message.Flags |= MessageFlags.Compressed;
-                }
+                message._payloadCompressed = compressed;
+                message.Flags |= MessageFlags.Compressed;
             }
 
             return message;
         }
 
-        private void DecompressPayload()
+        private void DecompressPayload(int maxPayloadSize)
         {
-            if (!CanCarryPayload)
+            if (maxPayloadSize == 0)
             {
-                if (_payloadCompressed.Length != 0 || IsCompressed)
-                    throw new FormatException($"The {Command} message must not contain a payload.");
+                Payload = null;
+                _payloadRaw = ReadOnlyMemory<byte>.Empty;
                 return;
             }
-            var maxLength = PayloadMaxSize;
-            if (Command == MessageCommand.Transaction)
-                maxLength = Transaction.MaxTransactionSize;
-            ReadOnlyMemory<byte> decompressed;
-            if (IsCompressed)
-            {
-                if (_payloadCompressed.IsEmpty)
-                    throw new FormatException("Compressed payload is empty.");
-                decompressed = _payloadCompressed.Span.DecompressLz4(maxLength);
-            }
-            else
-            {
-                if (_payloadCompressed.Length > maxLength)
-                    throw new FormatException($"The {Command} payload size exceeds the maximum of {maxLength} bytes.");
-                decompressed = _payloadCompressed;
-            }
+
+            ReadOnlyMemory<byte> decompressed = IsCompressed
+                ? _payloadCompressed.Span.DecompressLz4(maxPayloadSize)
+                : _payloadCompressed;
             Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, decompressed, checkTrailingBytes: true);
         }
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
+            _payloadRaw = ReadOnlyMemory<byte>.Empty;
             Flags = (MessageFlags)reader.ReadByte();
             Command = (MessageCommand)reader.ReadByte();
-            _payloadCompressed = reader.ReadVarMemory(PayloadMaxSize);
-            DecompressPayload();
+            var maxPayloadSize = ValidateHeader(Flags, Command);
+            _payloadCompressed = reader.ReadVarMemory(GetMaxWireLength(Flags, maxPayloadSize));
+            ValidatePayloadLength(Command, Flags, (ulong)_payloadCompressed.Length, maxPayloadSize);
+            DecompressPayload(maxPayloadSize);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)
@@ -183,7 +254,12 @@ namespace Neo.Network.P2P
 
                 writer.Write((byte)(Flags & ~MessageFlags.Compressed));
                 writer.Write((byte)Command);
-                writer.WriteVarBytes(_payloadRaw.Span);
+                // An incoming message has no retained raw buffer. Decode only if it is
+                // explicitly serialized without compression.
+                var raw = _payloadRaw.IsEmpty
+                    ? _payloadCompressed.Span.DecompressLz4(GetPayloadMaxSize(Command))
+                    : _payloadRaw;
+                writer.WriteVarBytes(raw.Span);
 
                 writer.Flush();
                 return ms.ToArray();
@@ -196,6 +272,9 @@ namespace Neo.Network.P2P
             if (data.Count < 3) return 0;
 
             var flags = (MessageFlags)data[0];
+            var command = (MessageCommand)data[1];
+            var maxPayloadSize = ValidateHeader(flags, command);
+
             ulong length = data[2];
             var payloadIndex = 3;
 
@@ -218,17 +297,17 @@ namespace Neo.Network.P2P
                 payloadIndex += 8;
             }
 
-            if (length > PayloadMaxSize) throw new FormatException($"Invalid payload length: {length}. The payload size exceeds the maximum allowed size of {PayloadMaxSize} bytes.");
+            ValidatePayloadLength(command, flags, length, maxPayloadSize);
 
             if (data.Count < (int)length + payloadIndex) return 0;
 
             msg = new Message()
             {
                 Flags = flags,
-                Command = (MessageCommand)data[1],
+                Command = command,
                 _payloadCompressed = length <= 0 ? ReadOnlyMemory<byte>.Empty : data.Slice(payloadIndex, (int)length).ToArray()
             };
-            msg.DecompressPayload();
+            msg.DecompressPayload(maxPayloadSize);
 
             return payloadIndex + (int)length;
         }
