@@ -23,6 +23,7 @@
 
 using Neo.Extensions.Factories;
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace Neo.Extensions.Tests.Factories
@@ -184,6 +185,21 @@ namespace Neo.Extensions.Tests.Factories
         }
 
         [TestMethod]
+        public void CheckNextUInt32RejectionSampling()
+        {
+            void Check(uint maxValue, uint expected, params uint[] draws)
+            {
+                var samples = new Queue<uint>(draws);
+                Assert.AreEqual(expected, RandomNumberFactory.NextUInt32(maxValue, samples.Dequeue));
+                Assert.HasCount(0, samples);
+            }
+
+            Check(10, 9, uint.MaxValue); // The first sample is accepted without entering the low-part branch.
+            Check(3, 1, 1_431_655_766); // The low part is below maxValue, but above the rejection threshold.
+            Check(10, 9, 0, uint.MaxValue); // The first sample is rejected and the second is accepted.
+        }
+
+        [TestMethod]
         public void CheckNextInt64InRange()
         {
             var expectedMax = long.MaxValue;
@@ -230,6 +246,21 @@ namespace Neo.Extensions.Tests.Factories
 
             actualValue = RandomNumberFactory.NextUInt64(expectedMax);
             Assert.IsTrue(actualValue >= 0 && actualValue < expectedMax);
+        }
+
+        [TestMethod]
+        public void CheckNextUInt64RejectionSampling()
+        {
+            void Check(ulong maxValue, ulong expected, params ulong[] draws)
+            {
+                var samples = new Queue<ulong>(draws);
+                Assert.AreEqual(expected, RandomNumberFactory.NextUInt64(maxValue, samples.Dequeue));
+                Assert.HasCount(0, samples);
+            }
+
+            Check(10, 9, ulong.MaxValue);
+            Check(3, 1, 6_148_914_691_236_517_206);
+            Check(10, 9, 0, ulong.MaxValue);
         }
 
         [TestMethod]
@@ -289,6 +320,26 @@ namespace Neo.Extensions.Tests.Factories
 
             actualValue = RandomNumberFactory.NextBigInteger(expectedMax);
             Assert.IsTrue(actualValue >= 0 && actualValue < expectedMax);
+        }
+
+        [TestMethod]
+        public void CheckNextBigIntegerRejectionSampling()
+        {
+            void Check(int expected, params int[] draws)
+            {
+                var samples = new Queue<int>(draws);
+                Assert.AreEqual(expected, RandomNumberFactory.NextBigInteger(10,
+                    bits =>
+                    {
+                        Assert.AreEqual(8, bits);
+                        return samples.Dequeue();
+                    }));
+                Assert.HasCount(0, samples);
+            }
+
+            Check(9, 255);
+            Check(2, 52);
+            Check(9, 0, 255);
         }
 
         [TestMethod]
