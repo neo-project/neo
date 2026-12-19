@@ -167,11 +167,18 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, ReadFromDiskPrice)]
         protected internal ReadOnlyMemory<byte>? Get(StorageContext context, byte[] key)
         {
+            ValidateStorageKeyLength(key);
             return SnapshotCache.TryGet(new StorageKey
             {
                 Id = context.Id,
                 Key = key
             })?.Value;
+        }
+
+        private void ValidateStorageKeyLength(byte[] key)
+        {
+            if (key.Length > MaxStorageKeySize && IsHardforkEnabled(Hardfork.HF_Iara))
+                throw new ArgumentException($"Key length {key.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(key));
         }
 
         /// <summary>
@@ -398,6 +405,7 @@ namespace Neo.SmartContract
         protected internal void Delete(StorageContext context, byte[] key)
         {
             if (context.IsReadOnly) throw new ArgumentException("StorageContext is read-only", nameof(context));
+            ValidateStorageKeyLength(key);
             SnapshotCache.Delete(new StorageKey
             {
                 Id = context.Id,
