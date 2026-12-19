@@ -1492,6 +1492,27 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Iara_RejectsSystemFeeAboveUInt64GasLimit()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.SystemFee = ApplicationEngine.MaxGas + 1;
+            tx.ValidUntilBlock = height + 1;
+
+            Assert.AreEqual(VerifyResult.InsufficientFunds,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height + 1));
+            Assert.AreEqual(VerifyResult.Invalid,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            tx.SystemFee = ApplicationEngine.MaxGas;
+            Assert.AreEqual(VerifyResult.InsufficientFunds,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+        }
+
+        [TestMethod]
         public void Test_VerifyStateInDependent_Multi()
         {
             var txData = Convert.FromBase64String("AHXd31W0NlsAAAAAAJRGawAAAAAA3g8CAAGSs5x3qmDym1fBc87ZF/F/0yGm6wEAX" +

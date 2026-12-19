@@ -73,6 +73,11 @@ namespace Neo.SmartContract
         private BigInteger _feeConsumed;
         // Decimals for fee calculation
         public static readonly BigInteger FeeFactor = 10000;
+        /// <summary>
+        /// The largest datoshi budget whose femtoGAS value fits in a <see cref="ulong"/>:
+        /// 1,844,674,407,370 datoshi (18,446.74407370 GAS).
+        /// </summary>
+        public const long MaxGas = (long)(ulong.MaxValue / (10000UL * OpcodePriceMultiplier));
         private Dictionary<Type, object>? states;
         private readonly DataCache originalSnapshotCache;
         private List<NotifyEventArgs>? notifications;
@@ -248,12 +253,15 @@ namespace Neo.SmartContract
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
+            var persistingIndex = GetPersistingIndex();
+            if (snapshotCache is not null && settings is not null &&
+                PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, persistingIndex))
+                gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
 
-            var persistingIndex = GetPersistingIndex();
             if (snapshotCache is null || persistingIndex == 0)
             {
                 // Policy storage isn't available yet (genesis or no snapshot): fall back to the defaults.
