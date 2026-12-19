@@ -19,6 +19,7 @@ using Neo.Extensions;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
+using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Net;
@@ -268,6 +269,82 @@ namespace Neo.UnitTests.Network.P2P
 
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Ping, PingPayload.Create(0, 1))));
             connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_ExtensiblePayload_PreAdmissionAndMailboxBudget()
+        {
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender);
+
+            // 1. Un-whitelisted sender is rejected by pre-admission.
+            var unwhitelisted = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = 0,
+                ValidBlockEnd = 100,
+                Sender = Witness.Empty.ScriptHash,
+                Data = new byte[] { 1, 2, 3 },
+                Witness = Witness.Empty
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(unwhitelisted));
+
+            // 2. Whitelisted sender (standby validator script hash) within height window is admitted,
+            //    while out-of-window heights are rejected.
+            var validatorScript = Neo.SmartContract.Contract.CreateSignatureRedeemScript(TestProtocolSettings.Default.StandbyValidators[0]);
+            var validatorHash = validatorScript.ToScriptHash();
+            var whitelistedWitness = new Witness
+            {
+                InvocationScript = new byte[] { 0x0C, 0x40 },
+                VerificationScript = validatorScript
+            };
+
+            var expired = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = 0,
+                ValidBlockEnd = 0,
+                Sender = validatorHash,
+                Data = new byte[] { 1 },
+                Witness = whitelistedWitness
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(expired));
+
+            var future = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = uint.MaxValue - 1,
+                ValidBlockEnd = uint.MaxValue,
+                Sender = validatorHash,
+                Data = new byte[] { 1 },
+                Witness = whitelistedWitness
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(future));
+
+            var admissible = new ExtensiblePayload
+            {
+                Category = "dBFT",
+                ValidBlockStart = 0,
+                ValidBlockEnd = uint.MaxValue,
+                Sender = validatorHash,
+                Data = new byte[256],
+                Witness = whitelistedWitness
+            };
+            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(admissible));
+
+            // Sending both un-whitelisted and admissible Extensible frames through RemoteNode keeps the peer alive.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, unwhitelisted)));
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, admissible)));
+            DrainOutbound(remote, connection, sender, TimeSpan.FromMilliseconds(300));
+            Assert.IsNotNull(remote.UnderlyingActor.Version);
+
+            // Verify BlockchainMailbox accounts only for ExtensiblePayload bytes.
+            var akkaSettings = new Settings(Sys, DefaultConfig);
+            var mailbox = new Neo.Ledger.BlockchainMailbox(akkaSettings, DefaultConfig);
+            Assert.AreEqual(Neo.Ledger.BlockchainMailbox.MaxQueuedExtensibleBytes, mailbox.MaxQueuedBytes);
+            Assert.AreEqual(admissible.Size, mailbox.GetMessageSize(admissible));
+            Assert.AreEqual(0, mailbox.GetMessageSize("other"));
         }
     }
 }

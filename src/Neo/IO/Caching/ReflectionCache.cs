@@ -12,6 +12,7 @@
 using Neo.Extensions;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Neo.IO.Caching
@@ -36,6 +37,11 @@ namespace Neo.IO.Caching
                 if (key == null) continue;
                 s_dictionary.Add(key, attribute.Type);
             }
+        }
+
+        public static bool TryGetType(T key, [NotNullWhen(true)] out Type? type)
+        {
+            return s_dictionary.TryGetValue(key, out type);
         }
 
         public static object? CreateInstance(T key, object? def = null)

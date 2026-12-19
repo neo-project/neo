@@ -363,6 +363,10 @@ namespace Neo.Network.P2P
                     // The node that sent the block is told with it, so that the result of a block invalid by its witness alone is applied to this node.
                     _system.Blockchain.Tell(block, Self);
                     break;
+                case ExtensiblePayload extensible:
+                    if (_system.CanAdmitExtensiblePayload(extensible))
+                        _system.Blockchain.Tell(extensible, Self);
+                    break;
                 default:
                     _system.Blockchain.Tell(inventory);
                     break;

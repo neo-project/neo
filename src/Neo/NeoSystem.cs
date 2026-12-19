@@ -99,10 +99,13 @@ namespace Neo
         internal RelayCache RelayCache { get; } = new(100);
         protected IStoreProvider StorageProvider { get; }
 
+        private sealed record ExtensibleWhiteListCache(uint Height, ImmutableHashSet<UInt160> WhiteList);
+
         private ImmutableList<object> _services = ImmutableList<object>.Empty;
         private readonly IStore _store;
         private ChannelsConfig? _startMessage = null;
         private int _suspend = 0;
+        private volatile ExtensibleWhiteListCache? _extensibleWitnessWhiteList;
 
         static NeoSystem()
         {
@@ -320,6 +323,32 @@ namespace Neo
         public bool ContainsConflictHash(UInt256 hash, IEnumerable<UInt160> signers)
         {
             return NativeContract.Ledger.ContainsConflictHash(StoreView, hash, signers, this.GetMaxTraceableBlocks());
+        }
+
+        internal ImmutableHashSet<UInt160> GetExtensibleWitnessWhiteList(DataCache snapshot)
+        {
+            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+            var cached = _extensibleWitnessWhiteList;
+            if (cached is not null && cached.Height == currentHeight)
+                return cached.WhiteList;
+
+            var whiteList = Ledger.Blockchain.CreateExtensibleWitnessWhiteList(Settings, snapshot);
+            _extensibleWitnessWhiteList = new ExtensibleWhiteListCache(currentHeight, whiteList);
+            return whiteList;
+        }
+
+        internal void InvalidateExtensibleWitnessWhiteList()
+        {
+            _extensibleWitnessWhiteList = null;
+        }
+
+        internal bool CanAdmitExtensiblePayload(ExtensiblePayload payload)
+        {
+            var snapshot = StoreView;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (currentHeight < payload.ValidBlockStart || currentHeight >= payload.ValidBlockEnd)
+                return false;
+            return GetExtensibleWitnessWhiteList(snapshot).Contains(payload.Sender);
         }
     }
 }

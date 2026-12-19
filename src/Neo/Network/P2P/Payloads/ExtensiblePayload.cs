@@ -26,6 +26,16 @@ namespace Neo.Network.P2P.Payloads
     public class ExtensiblePayload : IInventory
     {
         /// <summary>
+        /// Indicates the maximum size of the <see cref="Category"/> field in UTF-8 bytes.
+        /// </summary>
+        public const int MaxCategorySize = 32;
+
+        /// <summary>
+        /// Indicates the maximum size of the <see cref="Data"/> field (1 MiB).
+        /// </summary>
+        public const int MaxDataSize = 1024 * 1024;
+
+        /// <summary>
         /// The category of the extension.
         /// </summary>
         public required string Category;
@@ -98,13 +108,13 @@ namespace Neo.Network.P2P.Payloads
 
         void IVerifiable.DeserializeUnsigned(ref MemoryReader reader)
         {
-            Category = reader.ReadVarString(32);
+            Category = reader.ReadVarString(MaxCategorySize);
             ValidBlockStart = reader.ReadUInt32();
             ValidBlockEnd = reader.ReadUInt32();
             if (ValidBlockStart >= ValidBlockEnd)
                 throw new FormatException($"Invalid valid block range: {ValidBlockStart} >= {ValidBlockEnd}.");
             Sender = reader.ReadSerializable<UInt160>();
-            Data = reader.ReadVarMemory();
+            Data = reader.ReadVarMemory(MaxDataSize);
         }
 
         UInt160[] IVerifiable.GetScriptHashesForVerifying(DataCache snapshot)

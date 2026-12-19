@@ -28,6 +28,8 @@ namespace Neo.UnitTests.IO.Actors
             // expose defaults via base virtuals
             public bool CallIsHighPriority(object message) => IsHighPriority(message);
             public bool CallShallDrop(object message, IEnumerable queue) => ShallDrop(message, queue);
+            public int CallGetMessageSize(object message) => GetMessageSize(message);
+            public long CallMaxQueuedBytes() => MaxQueuedBytes;
         }
 
         [TestCleanup]
@@ -41,6 +43,8 @@ namespace Neo.UnitTests.IO.Actors
 
             Assert.IsFalse(mailbox.CallIsHighPriority("anything"));
             Assert.IsFalse(mailbox.CallShallDrop("anything", Enumerable.Empty<object>()));
+            Assert.AreEqual(0, mailbox.CallGetMessageSize("anything"));
+            Assert.AreEqual(long.MaxValue, mailbox.CallMaxQueuedBytes());
         }
 
         [TestMethod]

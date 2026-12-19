@@ -58,6 +58,8 @@ namespace Neo.Extensions
             var serializable = (ISerializable)Activator.CreateInstance(type)!;
             MemoryReader reader = new(value);
             serializable.Deserialize(ref reader);
+            if (reader.Position != value.Length)
+                throw new FormatException($"Unexpected trailing data of {value.Length - reader.Position} bytes when deserializing `{type.Name}`.");
             return serializable;
         }
 

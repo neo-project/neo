@@ -221,13 +221,21 @@ namespace Neo.IO
             return data.ToStrictUtf8String();
         }
 
+        // .NET Large Object Heap threshold (85,000 bytes).
+        private const int LargeObjectHeapThreshold = 85_000;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlyMemory<byte> ReadMemory(int count)
         {
             EnsurePosition(count);
+            if (count == 0) return ReadOnlyMemory<byte>.Empty;
             var result = _memory.Slice(_pos, count);
             _pos += count;
-            return result;
+            // Detach small slices from LOH-sized backing buffers so long-lived payload fields
+            // cannot retain multi-megabyte decompression or framing buffers.
+            return _memory.Length >= LargeObjectHeapThreshold && count <= _memory.Length / 2
+                ? result.ToArray()
+                : result;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

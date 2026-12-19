@@ -52,5 +52,25 @@ namespace Neo.UnitTests.Extensions
             compressed[3] = 0x00;
             Assert.ThrowsExactly<FormatException>(() => compressed.AsSpan().DecompressLz4(maxOutput: 10));
         }
+
+        [TestMethod]
+        public void Decompress_TruncatedHeader_ThrowsFormatException()
+        {
+            foreach (var len in new[] { 0, 1, 2, 3 })
+            {
+                var truncated = new byte[len];
+                Assert.ThrowsExactly<FormatException>(() => ((ReadOnlySpan<byte>)truncated).DecompressLz4(maxOutput: 64));
+                Assert.ThrowsExactly<FormatException>(() => truncated.AsSpan().DecompressLz4(maxOutput: 64));
+            }
+        }
+
+        [TestMethod]
+        public void Decompress_ImpossibleExpansionRatio_ThrowsBeforeAllocation()
+        {
+            // 5-byte payload claiming 32 MiB decompressed output from 1 compressed byte
+            byte[] forged = [0x00, 0x00, 0x00, 0x02, 0x00];
+            var ex = Assert.ThrowsExactly<FormatException>(() => ((ReadOnlySpan<byte>)forged).DecompressLz4(maxOutput: 0x02000000));
+            Assert.Contains("exceeds maximum possible LZ4 output", ex.Message);
+        }
     }
 }
