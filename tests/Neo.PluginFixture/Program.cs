@@ -30,7 +30,7 @@ internal static class Program
         var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
         loader.Invoke(null, null);
 
-        var plugin = Plugin.Plugins.Single(p => p.GetType().Assembly.Location == assemblyPath);
+        var plugin = Plugin.Plugins.Single(p => ResolveRealPath(p.GetType().Assembly.Location) == ResolveRealPath(assemblyPath));
         var assembly = plugin.GetType().Assembly;
         var context = AssemblyLoadContext.GetLoadContext(assembly)!;
         var hostAssembly = typeof(Plugin).Assembly.GetName().Name;
@@ -40,13 +40,41 @@ internal static class Program
         {
             loadedInDefaultContext = context == AssemblyLoadContext.Default,
             ownsHostAssembly = context.Assemblies.Any(a => a.GetName().Name == hostAssembly),
-            usesLocalDependency = dependencyLocation == dependencyPath,
+            usesLocalDependency = ResolveRealPath(dependencyLocation) == ResolveRealPath(dependencyPath),
             nativeAssetLoaded = CanLoadNativeImage("NeoPluginFixtureNative", context),
             nativeAssetLoadedByExactName = CanLoadNativeImage("NeoPluginFixtureNativeExact.bin", context),
             missingNativeAssetLoaded = CanLoadNativeImage("NeoPluginFixtureMissingNative", context)
         }));
 
         return 0;
+    }
+
+    private static string ResolveRealPath(string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        if (File.ResolveLinkTarget(fullPath, returnFinalTarget: true) is { } fileTarget)
+            fullPath = fileTarget.FullName;
+
+        var segments = new Stack<string>();
+        segments.Push(Path.GetFileName(fullPath));
+        var current = Path.GetDirectoryName(fullPath);
+        while (!string.IsNullOrEmpty(current))
+        {
+            var parent = Path.GetDirectoryName(current);
+            if (parent is null || parent == current)
+                break;
+            if (Directory.ResolveLinkTarget(current, returnFinalTarget: true) is { } dirTarget)
+            {
+                current = dirTarget.FullName;
+                continue;
+            }
+            segments.Push(Path.GetFileName(current));
+            current = parent;
+        }
+
+        foreach (var segment in segments)
+            current = string.IsNullOrEmpty(current) ? segment : Path.Combine(current, segment);
+        return Path.GetFullPath(current!);
     }
 
     private static bool CanLoadNativeImage(string libraryName, AssemblyLoadContext context)
