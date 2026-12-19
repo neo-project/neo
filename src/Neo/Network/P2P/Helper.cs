@@ -9,12 +9,12 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Cryptography;
 using Neo.Network.P2P.Payloads;
 using System;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Security.Cryptography;
 
 namespace Neo.Network.P2P
 {
@@ -36,7 +36,10 @@ namespace Neo.Network.P2P
             using BinaryWriter writer = new(ms);
             verifiable.SerializeUnsigned(writer);
             writer.Flush();
-            return new UInt256(ms.ToArray().Sha256());
+            ms.Position = 0;
+            Span<byte> hash = stackalloc byte[UInt256.Length];
+            SHA256.HashData(ms, hash);
+            return new UInt256(hash);
         }
 
         /// <summary>
