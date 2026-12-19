@@ -305,6 +305,44 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void Relay_CachedSuccessorWithATransactionWitnessOverTheDefaultLimits_IsNotPersisted()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
+
+                // The headers are verified ahead of the state, which does not know yet whether Iara is
+                // scheduled. So the second block is cached with a transaction witness over the default
+                // script limits, which only a block from Iara on may carry.
+                var header = CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false);
+                sender.Send(system.Blockchain, new Header[] { first.Header, header });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
+                var transaction = new Transaction
+                {
+                    Nonce = 1,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = Array.Empty<byte>(),
+                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }]
+                };
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, new Block { Header = header, Transactions = [transaction] }).Result);
+
+                // The check is made when the block is taken for persisting: its parent is persisted, it is not.
+                Assert.AreEqual(VerifyResult.Invalid, Relay(sender, system, first).Result);
+                PersistedHeightIs(system, 1);
+                IsNotPersistedAt(system, 2);
+
+                // The copy that failed is dropped, so the block without that witness takes its place.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, BlockOf(header)).Result);
+                PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
         public void Relay_BlockAheadOfTheState_IsPersistedOnlyWithTheWitnessTheChainRequires()
         {
             // The same block, with a witness that carries the script where it has to leave it out,

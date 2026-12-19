@@ -179,28 +179,24 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
-        /// Determines whether every transaction witness stays within the default script limits.
+        /// Determines whether any transaction witness is over the default script limits, which a transaction
+        /// witness may exceed only from <see cref="Hardfork.HF_Iara"/>.
         /// </summary>
         /// <remarks>
-        /// The wider transaction witness limits only apply from <see cref="Hardfork.HF_Iara"/>. The transactions of
-        /// a block are not verified one by one, so before that height a node has to make this check for every block
-        /// it caches or persists; otherwise it would accept a block that an unupgraded node could not even have
-        /// deserialized.
+        /// The transactions of a block are not verified one by one, so before that height this is the only
+        /// check that keeps a node from accepting a block that an unupgraded node could not even have
+        /// deserialized. Whether the hardfork is active for the block is decided by the caller, because
+        /// that depends on the state of the node at the time.
         /// </remarks>
-        /// <param name="settings">The <see cref="ProtocolSettings"/> used to verify the block.</param>
-        /// <param name="snapshot">The snapshot used to verify the block.</param>
-        /// <returns><see langword="true"/> if every transaction witness is within the limits; otherwise, <see langword="false"/>.</returns>
-        internal bool VerifyTransactionWitnesses(ProtocolSettings settings, DataCache snapshot)
+        /// <returns><see langword="true"/> if any transaction witness is over the default script limits; otherwise, <see langword="false"/>.</returns>
+        internal bool HasTransactionWitnessOverDefaultScriptLimits()
         {
-            if (PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index))
-                return true;
-
             foreach (var tx in Transactions)
                 foreach (var witness in tx.Witnesses)
                     if (witness.ExceedsDefaultScriptLimits())
-                        return false;
+                        return true;
 
-            return true;
+            return false;
         }
     }
 }

@@ -147,19 +147,36 @@ namespace Neo.Ledger
         private void OnImport(IEnumerable<Block> blocks, bool verify)
         {
             var currentHeight = NativeContract.Ledger.CurrentIndex(_system.StoreView);
+            var iaraEnabled = false;
             foreach (var block in blocks)
             {
                 if (block.Index <= currentHeight) continue;
                 if (block.Index != currentHeight + 1)
                     throw new InvalidOperationException();
-                if (verify && !block.VerifyTransactionWitnesses(_system.Settings, _system.StoreView))
-                    throw new InvalidOperationException();
-                if (verify && !block.Verify(_system.Settings, _system.StoreView))
-                    throw new InvalidOperationException();
+                if (verify)
+                {
+                    // Read for every block until the hardfork is active: until then its height can still be
+                    // postponed by one of the imported blocks, from then on it is fixed.
+                    iaraEnabled |= PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
+                    if (!iaraEnabled && block.HasTransactionWitnessOverDefaultScriptLimits())
+                        throw new InvalidOperationException();
+                    if (!block.Verify(_system.Settings, _system.StoreView))
+                        throw new InvalidOperationException();
+                }
                 Persist(block);
                 ++currentHeight;
             }
             Sender.Tell(new ImportCompleted());
+        }
+
+        /// <summary>
+        /// Determines whether the transaction witnesses of a block are within the limits that apply to it, that
+        /// is the default script limits, which a transaction witness may exceed only from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        private bool VerifyTransactionWitnesses(Block block, DataCache snapshot)
+        {
+            return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
+                || !block.HasTransactionWitnessOverDefaultScriptLimits();
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
@@ -330,11 +347,16 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
-            // A block whose header is already known, or that has to wait for its parent, is never passed to
-            // Block.Verify, so the transaction witnesses are checked here, for every block that may be cached
-            // or persisted.
-            if (!block.VerifyTransactionWitnesses(_system.Settings, snapshot))
-                return (VerifyResult.Invalid, null);
+            // A transaction witness may exceed the default script limits only from HF_Iara. Whether the hardfork
+            // is active for the block is read from the state of the node, which does not know that the hardfork
+            // has been scheduled yet while the block is far ahead of its persisted height. So the block is
+            // rejected here, against the node that sent it, only when that cannot be the case anymore: when it is
+            // the next one to be persisted, or when the activation height is already recorded. The other blocks
+            // are checked when they are taken for persisting.
+            if ((block.Index == currentHeight + 1
+                    || PolicyContract.TryGetActivationHeight(_system.Settings, snapshot, Hardfork.HF_Iara, currentHeight, out _))
+                && !VerifyTransactionWitnesses(block, snapshot))
+                return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
             {
                 AddUnverifiedBlockToCache(block, source);
@@ -379,6 +401,14 @@ namespace Neo.Ledger
                     : 0;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
+                    // The first block was checked when it was received. The cached ones that follow it are checked
+                    // here, now that the state decides whether HF_Iara is active for them.
+                    if (blockToPersist != block && !VerifyTransactionWitnesses(blockToPersist, snapshot))
+                    {
+                        // The copy kept for the hash is the one that failed, so it is dropped for a valid copy.
+                        _blockCache.Remove(blockToPersist.Hash);
+                        return (VerifyResult.Invalid, null);
+                    }
                     RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
                     Persist(blockToPersist);
 

@@ -18,7 +18,6 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using System;
 using System.Runtime.CompilerServices;
-using System.Text;
 using WitnessPayload = Neo.Network.P2P.Payloads.Witness;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
@@ -189,26 +188,24 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void VerifyTransactionWitnesses_FollowsIara()
+        public void HasTransactionWitnessOverDefaultScriptLimits()
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache();
             var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
-            Assert.IsTrue(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, snapshot));
+            Assert.IsFalse(block.HasTransactionWitnessOverDefaultScriptLimits());
 
-            // Before Iara a transaction witness over the default script limits makes the block invalid.
-            Assert.IsFalse(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
+            // A transaction witness over the default script limits is reported, whether it is one byte over
+            // or within the wider limits that apply from Iara.
             block.Transactions[0].Witnesses =
             [
                 new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxInvocationScript + 1] }
             ];
-            Assert.IsFalse(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, snapshot));
-
-            // From Iara the wider transaction witness limits apply.
-            var iaraSnapshot = snapshot.CloneCache();
-            iaraSnapshot.Add(
-                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
-                new StorageItem(0u));
-            Assert.IsTrue(block.VerifyTransactionWitnesses(TestProtocolSettings.Default, iaraSnapshot));
+            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript] }
+            ];
+            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
         }
 
         [TestMethod]

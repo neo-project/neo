@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Array = System.Array;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
@@ -1020,6 +1021,14 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
             Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // The limits are those of the block the transaction goes into, the next one.
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1], VerificationScript = new byte[10] }];
+            Assert.AreNotEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
 
