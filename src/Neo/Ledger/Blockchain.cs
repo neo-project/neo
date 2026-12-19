@@ -115,7 +115,7 @@ namespace Neo.Ledger
         /// </summary>
         private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
-        private readonly Dictionary<UInt256, Block> _blockCache = [];
+        private readonly Dictionary<UInt256, (Block Block, IActorRef? Source)> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private int _unverifiedBlockCount;
         private long _unverifiedBlockCacheSize;
@@ -375,18 +375,18 @@ namespace Neo.Ledger
                 if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
-            _blockCache.TryAdd(blockHash, block);
+            _blockCache.TryAdd(blockHash, (block, source));
             if (block.Index == currentHeight + 1)
             {
-                var blockPersist = block;
-                var blocksToPersistList = new List<Block>();
+                var cachedPersist = (Block: block, Source: source);
+                var blocksToPersistList = new List<(Block Block, IActorRef? Source)>();
                 while (true)
                 {
-                    blocksToPersistList.Add(blockPersist);
-                    if (blockPersist.Index + 1 > headerHeight) break;
-                    var header = _system.HeaderCache[blockPersist.Index + 1];
+                    blocksToPersistList.Add(cachedPersist);
+                    if (cachedPersist.Block.Index + 1 > headerHeight) break;
+                    var header = _system.HeaderCache[cachedPersist.Block.Index + 1];
                     if (header == null) break;
-                    if (!_blockCache.TryGetValue(header.Hash, out blockPersist)) break;
+                    if (!_blockCache.TryGetValue(header.Hash, out cachedPersist)) break;
                 }
 
                 var blocksPersisted = 0;
@@ -395,15 +395,16 @@ namespace Neo.Ledger
                     ? (ProtocolSettings.Default.MillisecondsPerBlock - (uint)timePerBlock.TotalMilliseconds) / 1000
                     : 0;
                 uint nextIndex = block.Index + 1;
-                foreach (var blockToPersist in blocksToPersistList)
+                foreach (var (blockToPersist, blockSource) in blocksToPersistList)
                 {
                     // The first block was checked when it was received. The cached ones that follow it are checked
-                    // here, now that the state decides whether HF_Iara is active for them.
-                    if (blockToPersist != block && !VerifyTransactionWitnesses(blockToPersist, snapshot))
+                    // here against the latest store state, now that preceding blocks have been persisted.
+                    if (blockToPersist != block && !VerifyTransactionWitnesses(blockToPersist, _system.StoreView))
                     {
-                        // The copy kept for the hash is the one that failed, so it is dropped for a valid copy
+                        // The copy kept for the hash is the one that failed: drop it and report its sender
                         // without blaming the valid block that triggered persistence.
                         _blockCache.Remove(blockToPersist.Hash);
+                        Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
                         break;
                     }
                     RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
