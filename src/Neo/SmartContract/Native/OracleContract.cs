@@ -292,30 +292,49 @@ namespace Neo.SmartContract.Native
         // future policy changes, or Oracle sets exceeding the witness size limits.
         internal long GetMinimumResponseBudget(ApplicationEngine engine)
         {
-            var n = RoleManagement.GetDesignatedByRole(engine.SnapshotCache, Role.Oracle, engine.GetPersistingIndex()).Length;
-            if (n <= 0) return MinGasForResponse;
+            var index = engine.GetPersistingIndex();
+            var n = RoleManagement.GetDesignatedByRole(engine.SnapshotCache, Role.Oracle, index).Length;
+            if (n == 0) return MinGasForResponse;
             var m = n - (n - 1) / 3;
-            // These opcodes have static Huyao prices. Count the multisig pushes,
-            // the fixed finish script and both native wrappers without building scripts.
-            long OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, new RunStats());
-            var opcodePrice = (m + n + 2) * OpcodePrice(OpCode.PUSHDATA1)
-                + OpcodePrice(m <= 16 ? (OpCode)((byte)OpCode.PUSH0 + m) : OpCode.PUSHINT8)
-                + OpcodePrice(n <= 16 ? (OpCode)((byte)OpCode.PUSH0 + n) : OpCode.PUSHINT8)
-                + OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
-                + 2 * OpcodePrice(OpCode.PUSH0) + 2 * OpcodePrice(OpCode.RET)
-                + 4 * OpcodePrice(OpCode.SYSCALL);
-            var nativeCpu = GetContractMethods(engine).Values
-                .Where(p => p.Descriptor.Name is "verify" or "finish").Sum(p => p.CpuFee);
-            var execution = (opcodePrice + nativeCpu * ApplicationEngine.OpcodePriceMultiplier) * engine.ExecFeePicoFactor
-                + n * engine.GetSysCallPrice(ApplicationEngine.System_Crypto_CheckSig)
-                + engine.GetSysCallPrice(ApplicationEngine.System_Crypto_CheckMultisig)
-                + engine.GetSysCallPrice(ApplicationEngine.System_Contract_Call)
-                + 2 * engine.GetSysCallPrice(ApplicationEngine.System_Contract_CallNative);
-            var executionFee = (long)execution.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
-            // 66 bytes/signature, 34 bytes/public key; 136 bounds the fixed fields
-            // and variable-length prefixes for all supported role sets (up to 32).
-            long size = 136 + 66 * m + 34 * n;
-            var fee = checked(executionFee + size * Policy.GetFeePerByte(engine.SnapshotCache)
+            var parameters = new MultiSigContractParameters(m, n,
+                m <= 16 ? (OpCode)((byte)OpCode.PUSH0 + m) : OpCode.PUSHINT8,
+                n <= 16 ? (OpCode)((byte)OpCode.PUSH0 + n) : OpCode.PUSHINT8);
+            var multisigFee = Helper.MultiSignatureContractCost(engine.ProtocolSettings, index, engine.ExecFeePicoFactor, parameters);
+
+            // The native verify and finish wrappers each execute PUSH0, SYSCALL and RET.
+            // All opcodes here have static prices, except the no-op callback's INITSLOT.
+            long OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, default);
+            var wrapperPrice = OpcodePrice(OpCode.PUSH0) + OpcodePrice(OpCode.SYSCALL) + OpcodePrice(OpCode.RET);
+            var wrapper = wrapperPrice * engine.ExecFeePicoFactor + engine.GetSysCallPrice(ApplicationEngine.System_Contract_CallNative);
+            var methods = GetContractMethods(engine).Values;
+            var verifyCpu = methods.Single(p => p.Descriptor.Name == "verify").CpuFee;
+            var finishMethod = methods.Single(p => p.Descriptor.Name == "finish");
+            var denominator = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var verifyFee = (long)(wrapper + verifyCpu * ApplicationEngine.OpcodePriceMultiplier * engine.ExecFeePicoFactor).DivideCeiling(denominator);
+
+            // The fixed response script calls the native Oracle contract, so the
+            // dynamic Contract.Call base fee applies, but no disk-read surcharge.
+            var callbackStats = new RunStats();
+            callbackStats.CollectOpLength(4);
+            var finishPrice = OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
+                + 2 * OpcodePrice(OpCode.PUSHDATA1) + OpcodePrice(OpCode.SYSCALL)
+                + ApplicationEngine.ContractCallPrice
+                + engine.OpcodeV1(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
+            var finishFee = (long)(wrapper + (finishPrice + finishMethod.CpuFee * ApplicationEngine.OpcodePriceMultiplier) * engine.ExecFeePicoFactor
+                + engine.GetSysCallPrice(ApplicationEngine.System_Contract_Call)).DivideCeiling(denominator);
+            if (Policy.IsWhitelistFeeContract(engine.SnapshotCache, Hash, finishMethod.Descriptor, out var fixedFee))
+                finishFee = checked(finishFee + fixedFee.Value);
+
+            // The role is limited to 32 nodes, so the counts use PUSH1..PUSH16
+            // or PUSHINT8. Each signature and public key uses PUSHDATA1 + length.
+            var invocationSize = 66 * m;
+            var verificationSize = 35 * n + (m <= 16 ? 1 : 2) + (n <= 16 ? 1 : 2) + 5; // SYSCALL + token
+            var size = Transaction.HeaderSize
+                + 3 + 2 * (UInt160.Length + sizeof(WitnessScope)) // signer, attribute and witness counts; two unscoped signers
+                + new OracleResponse().Size + OracleResponse.FixedScript.GetVarSize()
+                + Witness.Empty.Size + invocationSize.GetVarSize() + invocationSize
+                + verificationSize.GetVarSize() + verificationSize;
+            var fee = checked(multisigFee + verifyFee + finishFee + size * Policy.GetFeePerByte(engine.SnapshotCache)
                 + Policy.GetAttributeFeeV1(engine.SnapshotCache, (byte)TransactionAttributeType.OracleResponse));
             const long RoundingUnit = 0_01000000;
             return Math.Max(MinGasForResponse, checked((2 * fee + RoundingUnit - 1) / RoundingUnit * RoundingUnit));
