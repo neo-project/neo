@@ -355,6 +355,105 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void Relay_CachedSuccessorIsJudgedAfterThePrecedingBlockRescheduledIara()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                // Iara is scheduled far ahead, so the check of the first block reads a scheduled height.
+                using (var snapshot = system.GetSnapshotCache())
+                {
+                    snapshot.Add(
+                        StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                        new StorageItem(10u));
+                    snapshot.Commit();
+                }
+
+                // The first block reschedules Iara to the height of the second one.
+                using var script = new ScriptBuilder();
+                script.EmitDynamicCall(NativeContract.Policy.Hash, "activateHardfork", "Iara", (System.Numerics.BigInteger)1);
+                var reschedule = new Transaction
+                {
+                    Version = 0,
+                    Nonce = 1,
+                    SystemFee = 1_000_000_000,
+                    NetworkFee = 100_000_000,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = consensus.ScriptHash, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = script.ToArray(),
+                    Witnesses = []
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(reschedule.Sign(key, settings.Network));
+                    reschedule.Witnesses = [new Witness { InvocationScript = invocation.ToArray(), VerificationScript = consensus.Script }];
+                }
+
+                var transaction = new Transaction
+                {
+                    Nonce = 2,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = new[] { (byte)OpCode.RET },
+                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }]
+                };
+
+                // The first version 1 header carries the script of its witness; the second one leaves it out.
+                var genesis = system.GenesisBlock;
+                var firstHeader = new Header
+                {
+                    Version = 1,
+                    Index = 1,
+                    PrevHash = genesis.Hash,
+                    Timestamp = genesis.Timestamp + 1000,
+                    Nonce = 1,
+                    MerkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([reschedule.Hash]),
+                    NextConsensus = consensus.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(firstHeader.Sign(key, settings.Network));
+                    firstHeader.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = consensus.Script };
+                }
+                var first = new Block { Header = firstHeader, Transactions = [reschedule] };
+
+                var secondHeader = new Header
+                {
+                    Version = 1,
+                    Index = 2,
+                    PrevHash = firstHeader.Hash,
+                    Timestamp = firstHeader.Timestamp + 1000,
+                    Nonce = 2,
+                    MerkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([transaction.Hash]),
+                    NextConsensus = consensus.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(secondHeader.Sign(key, settings.Network));
+                    secondHeader.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = ReadOnlyMemory<byte>.Empty };
+                }
+                var second = new Block { Header = secondHeader, Transactions = [transaction] };
+
+                sender.Send(system.Blockchain, new Header[] { first.Header, second.Header });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)),
+                    $"The headers are not accepted: last={system.HeaderCache.Last?.Index}.");
+
+                // The second block is cached: it is not the next one to be persisted.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, second).Result);
+
+                // Persisting the first block reschedules Iara to height 2, so the second block passes
+                // when it is judged against the state that follows it.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, first).Result);
+                PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
         public void Import_VerifiedBlockWithTransactionWitnessOverTheDefaultLimits_FollowsIara()
         {
             var sender = CreateTestProbe();
