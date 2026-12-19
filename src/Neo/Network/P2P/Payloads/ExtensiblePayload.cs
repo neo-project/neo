@@ -142,6 +142,17 @@ namespace Neo.Network.P2P.Payloads
         {
             uint height = NativeContract.Ledger.CurrentIndex(snapshot);
             if (height < ValidBlockStart || height >= ValidBlockEnd) return false;
+            return VerifySignature(settings, snapshot, extensibleWitnessWhiteList);
+        }
+
+        /// <summary>
+        /// Verifies the sender whitelist membership and the witness signature, without checking the
+        /// valid-block window. Network admission uses this so that payloads becoming valid at the next
+        /// height are not rejected against a stale snapshot; the window is verified by the blockchain
+        /// actor in order, after any pending block persist.
+        /// </summary>
+        internal bool VerifySignature(ProtocolSettings settings, DataCache snapshot, ISet<UInt160> extensibleWitnessWhiteList)
+        {
             if (!extensibleWitnessWhiteList.Contains(Sender)) return false;
             return this.VerifyWitnesses(settings, snapshot, 0_06000000L);
         }

@@ -366,6 +366,11 @@ namespace Neo.Network.P2P
                 case ExtensiblePayload extensible:
                     if (_system.CanAdmitExtensiblePayload(extensible))
                         _system.Blockchain.Tell(extensible, Self);
+                    else
+                        // Un-whitelisted sender or invalid signature: abort like other invalid
+                        // inventory, so forged payloads cannot consume the blockchain mailbox
+                        // budget shared with legitimate consensus messages.
+                        Disconnect(true);
                     break;
                 default:
                     _system.Blockchain.Tell(inventory);

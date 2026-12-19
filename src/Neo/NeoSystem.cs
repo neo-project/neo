@@ -342,13 +342,18 @@ namespace Neo
             _extensibleWitnessWhiteList = null;
         }
 
+        /// <summary>
+        /// Admission gate for extensible payloads received from the network: the sender must be
+        /// whitelisted and the witness must carry a valid signature, so forged payloads cannot
+        /// consume the blockchain mailbox budget shared with legitimate consensus messages.
+        /// The valid-block window is intentionally not checked here; the blockchain actor verifies
+        /// it in order, after any pending block persist, so payloads that become valid at the next
+        /// height are not dropped against a stale snapshot.
+        /// </summary>
         internal bool CanAdmitExtensiblePayload(ExtensiblePayload payload)
         {
             var snapshot = StoreView;
-            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
-            if (currentHeight < payload.ValidBlockStart || currentHeight >= payload.ValidBlockEnd)
-                return false;
-            return GetExtensibleWitnessWhiteList(snapshot).Contains(payload.Sender);
+            return payload.VerifySignature(Settings, snapshot, GetExtensibleWitnessWhiteList(snapshot));
         }
     }
 }
