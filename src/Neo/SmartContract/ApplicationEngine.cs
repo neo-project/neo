@@ -262,19 +262,10 @@ namespace Neo.SmartContract
             }
             else
             {
-                if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex))
-                {
-                    // The values doesn't have the decimals stored
-                    _execFeeFactor = NativeContract.Policy.GetExecFeeFactor(this) * FeeFactor;
-                }
-                else
-                {
-                    // The values have the decimals stored starting from OnPersist of Faun's block.
-                    _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
-                        _execFeeFactor *= FeeFactor;
-                }
-
+                // OnPersist reads the Policy value stored by the previous block.
+                // Faun adds the decimals to that value during OnPersist of its activation block.
+                var feeFactorIndex = trigger == TriggerType.OnPersist ? persistingIndex - 1 : persistingIndex;
+                _execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshotCache, feeFactorIndex);
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 

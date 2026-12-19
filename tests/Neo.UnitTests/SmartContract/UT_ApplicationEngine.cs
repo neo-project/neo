@@ -63,6 +63,64 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestExecFeePicoFactorAroundFaun()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf,
+                    hf => hf < Hardfork.HF_Faun ? 0u : hf == Hardfork.HF_Faun ? 10u : 20u)
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            var expected = PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor;
+
+            Block CreateBlock(uint height) => new()
+            {
+                Header = new Header
+                {
+                    PrevHash = NativeContract.Ledger.CurrentHash(snapshot),
+                    MerkleRoot = UInt256.Zero,
+                    Timestamp = system.GenesisBlock.Timestamp + height * settings.MillisecondsPerBlock,
+                    Index = height,
+                    NextConsensus = system.GenesisBlock.NextConsensus,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            using var feeScript = new ScriptBuilder();
+            feeScript.Emit(OpCode.PUSH1);
+            var oneOpcodeScript = feeScript.ToArray();
+            var expectedFemtoGas = expected * ApplicationEngine.OpCodePriceTable[(byte)OpCode.PUSH1] * ApplicationEngine.OpcodePriceMultiplier;
+            var expectedFee = (long)expectedFemtoGas.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+
+            void AssertOneOpcodeFee(TriggerType trigger, Block block)
+            {
+                using var engine = ApplicationEngine.Create(trigger, null, snapshot, block, settings);
+                Assert.AreEqual(expected, engine.ExecFeePicoFactor);
+                engine.LoadScript(oneOpcodeScript);
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                Assert.AreEqual(expectedFee, engine.FeeConsumed);
+            }
+
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(9));
+
+            var activationBlock = CreateBlock(10);
+            AssertOneOpcodeFee(TriggerType.OnPersist, activationBlock);
+            using (var activation = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, activationBlock, settings, 0))
+            {
+                Assert.AreEqual(expected, activation.ExecFeePicoFactor);
+                using var persistScript = new ScriptBuilder();
+                persistScript.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                activation.LoadScript(persistScript.ToArray());
+                Assert.AreEqual(VMState.HALT, activation.Execute(), activation.FaultException?.ToString());
+            }
+
+            AssertOneOpcodeFee(TriggerType.Application, activationBlock);
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(11));
+        }
+
+        [TestMethod]
         [DataRow(Hardfork.HF_Echidna, true)]
         [DataRow(Hardfork.HF_Echidna, false)]
         [DataRow(Hardfork.HF_Faun, true)]
