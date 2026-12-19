@@ -44,7 +44,15 @@ namespace Neo.Network.P2P
         /// <param name="IsTrusted">Indicates whether the remote node is trusted. A trusted node will always be connected.</param>
         public record Connect(IPEndPoint EndPoint, bool IsTrusted);
 
-        private class Timer { }
+        internal sealed class Timer { }
+
+        private readonly record struct PeerRetryEntry(int Failures, DateTimeOffset? NextRetryAt, DateTimeOffset ExpiresAt);
+
+        internal const int MaxConnectionRetries = 3;
+        internal const int MaxBackoffEntries = 1000;
+        internal static readonly TimeSpan RetryBaseDelay = TimeSpan.FromSeconds(15);
+        internal static readonly TimeSpan RetryEntryRetention = TimeSpan.FromMinutes(5);
+        internal static readonly TimeSpan DefaultCooldownDuration = TimeSpan.FromMinutes(30);
 
         private static readonly IActorRef s_tcpManager = Context.System.Tcp();
 
@@ -55,6 +63,12 @@ namespace Neo.Network.P2P
         private static readonly HashSet<IPAddress> s_localAddresses = new();
 
         private readonly Dictionary<IPAddress, int> ConnectedAddresses = new();
+
+        private readonly Dictionary<IPEndPoint, PeerRetryEntry> _peerBackoff = new();
+
+        internal virtual DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow;
+
+        internal int BackoffCount => _peerBackoff.Count;
 
         /// <summary>
         /// A dictionary that stores the connected nodes.
@@ -123,10 +137,19 @@ namespace Neo.Network.P2P
         {
             if (UnconnectedPeers.Count < UnconnectedMax)
             {
-                // Do not select peers to be added that are already on the ConnectedPeers
-                // If the address is the same, the ListenerTcpPort should be different
-                peers = peers.Where(p => (p.Port != ListenerTcpPort || !s_localAddresses.Contains(p.Address)) && !ConnectedPeers.Values.Contains(p));
-                ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Union(peers));
+                var now = GetUtcNow();
+                PruneExpiredBackoff(now);
+
+                // Do not select peers that are local, already connected, connecting, or in failure backoff.
+                // If the address is the same, the ListenerTcpPort should be different.
+                var candidates = peers
+                    .Select(p => p.UnMap())
+                    .Where(p =>
+                        (p.Port != ListenerTcpPort || !s_localAddresses.Contains(p.Address)) &&
+                        !ConnectedPeers.Values.Contains(p) &&
+                        !ConnectingPeers.Contains(p) &&
+                        !_peerBackoff.ContainsKey(p));
+                ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Union(candidates));
             }
         }
 
@@ -149,9 +172,24 @@ namespace Neo.Network.P2P
             ImmutableInterlocked.Update(ref ConnectingPeers, p =>
             {
                 if ((p.Count >= ConnectingMax && !isTrusted) || p.Contains(endPoint)) return p;
-                s_tcpManager.Tell(new Tcp.Connect(endPoint));
+                SendTcpConnect(endPoint);
                 return p.Add(endPoint);
             });
+        }
+
+        internal virtual void SendTcpConnect(IPEndPoint endPoint)
+        {
+            s_tcpManager.Tell(new Tcp.Connect(endPoint));
+        }
+
+        internal virtual ICancelable ScheduleTimer()
+        {
+            return Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(0, 5000, Context.Self, new Timer(), ActorRefs.NoSender);
+        }
+
+        internal virtual TimeSpan GetCooldownDuration(IPEndPoint endPoint)
+        {
+            return DefaultCooldownDuration;
         }
 
         private static bool IsIntranetAddress(IPAddress address)
@@ -268,7 +306,7 @@ namespace Neo.Network.P2P
             Config = config;
 
             // schedule time to trigger `OnTimer` event every TimerMillisecondsInterval ms
-            _timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(0, 5000, Context.Self, new Timer(), ActorRefs.NoSender);
+            _timer = ScheduleTimer();
             if (ListenerTcpPort > 0)
             {
                 s_tcpManager.Tell(new Tcp.Bind(Self, config.Tcp, options: [new Inet.SO.ReuseAddress(true)]));
@@ -291,6 +329,7 @@ namespace Neo.Network.P2P
             }
 
             ImmutableInterlocked.Update(ref ConnectingPeers, p => p.Remove(remote));
+            _peerBackoff.Remove(remote);
             if (Config.MaxConnections != -1 && ConnectedPeers.Count >= Config.MaxConnections && !TrustedIpAddresses.Contains(remote.Address))
             {
                 Sender.Tell(Tcp.Abort.Instance);
@@ -323,7 +362,8 @@ namespace Neo.Network.P2P
 
         /// <summary>
         /// Will be triggered when a Tcp.CommandFailed message is received.
-        /// If it's a Tcp.Connect command, remove the related endpoint from ConnectingPeers.
+        /// If it's a Tcp.Connect command, remove the related endpoint from ConnectingPeers
+        /// and record it in the bounded retry/cooldown table.
         /// </summary>
         /// <param name="cmd">Tcp.Command message/event.</param>
         private void OnTcpCommandFailed(Tcp.Command cmd)
@@ -331,9 +371,122 @@ namespace Neo.Network.P2P
             switch (cmd)
             {
                 case Tcp.Connect connect:
-                    ImmutableInterlocked.Update(ref ConnectingPeers, p => p.Remove(((IPEndPoint)connect.RemoteAddress).UnMap()));
+                    var endpoint = ((IPEndPoint)connect.RemoteAddress).UnMap();
+                    ImmutableInterlocked.Update(ref ConnectingPeers, p => p.Remove(endpoint));
+                    ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Remove(endpoint));
+                    RecordConnectionFailure(endpoint);
                     break;
             }
+        }
+
+        private void RecordConnectionFailure(IPEndPoint endpoint)
+        {
+            var now = GetUtcNow();
+            PruneExpiredBackoff(now);
+
+            int failures = _peerBackoff.TryGetValue(endpoint, out var existing)
+                ? Math.Min(existing.Failures + 1, MaxConnectionRetries + 1)
+                : 1;
+
+            PeerRetryEntry entry;
+            if (failures <= MaxConnectionRetries)
+            {
+                var delay = TimeSpan.FromTicks(RetryBaseDelay.Ticks << (failures - 1));
+                var nextRetryAt = now + delay;
+                entry = new PeerRetryEntry(failures, nextRetryAt, nextRetryAt + RetryEntryRetention);
+            }
+            else
+            {
+                entry = new PeerRetryEntry(failures, null, now + GetCooldownDuration(endpoint));
+            }
+
+            if (!_peerBackoff.ContainsKey(endpoint) && _peerBackoff.Count >= MaxBackoffEntries)
+                EvictEarliestExpiringBackoff();
+
+            _peerBackoff[endpoint] = entry;
+        }
+
+        private void PruneExpiredBackoff(DateTimeOffset now)
+        {
+            if (_peerBackoff.Count == 0) return;
+
+            List<IPEndPoint>? expired = null;
+            foreach (var (endpoint, entry) in _peerBackoff)
+            {
+                if (now >= entry.ExpiresAt)
+                    (expired ??= []).Add(endpoint);
+            }
+
+            if (expired is not null)
+            {
+                foreach (var endpoint in expired)
+                    _peerBackoff.Remove(endpoint);
+            }
+        }
+
+        private void EvictEarliestExpiringBackoff()
+        {
+            IPEndPoint? victim = null;
+            var earliestExpiry = DateTimeOffset.MaxValue;
+            foreach (var (endpoint, entry) in _peerBackoff)
+            {
+                if (victim is null || entry.ExpiresAt < earliestExpiry)
+                {
+                    victim = endpoint;
+                    earliestExpiry = entry.ExpiresAt;
+                }
+            }
+
+            if (victim is not null)
+                _peerBackoff.Remove(victim);
+        }
+
+        private List<IPEndPoint> CollectDueRetryPeers(int limit, DateTimeOffset now)
+        {
+            if (limit <= 0 || _peerBackoff.Count == 0)
+                return [];
+
+            List<(IPEndPoint Endpoint, DateTimeOffset NextRetryAt)>? due = null;
+            List<IPEndPoint>? alreadyConnected = null;
+
+            foreach (var (endpoint, entry) in _peerBackoff)
+            {
+                if (ConnectedPeers.Values.Contains(endpoint))
+                {
+                    (alreadyConnected ??= []).Add(endpoint);
+                    continue;
+                }
+
+                if (entry.NextRetryAt is not DateTimeOffset retryAt || retryAt > now)
+                    continue;
+
+                if (ConnectingPeers.Contains(endpoint))
+                    continue;
+
+                if (ConnectedAddresses.TryGetValue(endpoint.Address, out int count) && count >= Config.MaxConnectionsPerAddress)
+                    continue;
+
+                (due ??= []).Add((endpoint, retryAt));
+            }
+
+            if (alreadyConnected is not null)
+            {
+                foreach (var endpoint in alreadyConnected)
+                    _peerBackoff.Remove(endpoint);
+            }
+
+            if (due is null || due.Count == 0)
+                return [];
+
+            if (due.Count == 1)
+                return [due[0].Endpoint];
+
+            due.Sort(static (a, b) => a.NextRetryAt.CompareTo(b.NextRetryAt));
+            int take = Math.Min(limit, due.Count);
+            var result = new List<IPEndPoint>(take);
+            for (int i = 0; i < take; i++)
+                result.Add(due[i].Endpoint);
+            return result;
         }
 
         private void OnTerminated(IActorRef actorRef)
@@ -354,15 +507,30 @@ namespace Neo.Network.P2P
             // Check if the number of desired connections is already enough
             if (ConnectedPeers.Count >= Config.MinDesiredConnections) return;
 
-            // If there aren't available UnconnectedPeers, it triggers an abstract implementation of NeedMorePeers
-            if (UnconnectedPeers.Count == 0)
-                NeedMorePeers(Config.MinDesiredConnections - ConnectedPeers.Count);
+            var now = GetUtcNow();
+            PruneExpiredBackoff(now);
 
-            var endpoints = UnconnectedPeers.Sample(Config.MinDesiredConnections - ConnectedPeers.Count);
+            int needed = Config.MinDesiredConnections - ConnectedPeers.Count;
+
+            // If there aren't available UnconnectedPeers, it triggers an abstract implementation of NeedMorePeers.
+            // Failed peers are tracked separately so retries and cooldowns never starve peer discovery.
+            if (UnconnectedPeers.Count == 0)
+                NeedMorePeers(needed);
+
+            var endpoints = UnconnectedPeers.Sample(needed);
             ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Except(endpoints));
             foreach (var endpoint in endpoints)
             {
                 ConnectToPeer(endpoint);
+            }
+
+            int remaining = needed - endpoints.Length;
+            if (remaining > 0)
+            {
+                foreach (var endpoint in CollectDueRetryPeers(remaining, now))
+                {
+                    ConnectToPeer(endpoint);
+                }
             }
         }
 
