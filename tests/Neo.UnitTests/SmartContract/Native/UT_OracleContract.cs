@@ -18,6 +18,7 @@ using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.VM.Types;
+using Neo.Wallets;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -56,6 +57,146 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             var key = new KeyBuilder(NativeContract.Oracle.Id, 7).AddBigEndian(id);
             _snapshot.Add(key, StorageItem.CreateSealed(request));
+        }
+
+        private void SeedOracleNodes(int count)
+        {
+            if (count == 0) return;
+            var nodes = new Neo.VM.Types.Array(Enumerable.Range(1, count)
+                .Select(i => new KeyPair(Enumerable.Repeat((byte)i, 32).ToArray()).PublicKey)
+                .OrderBy(p => p).Select(p => (StackItem)(ByteString)p.EncodePoint(true)));
+            _snapshot.Add(NativeContract.RoleManagement.CreateStorageKey((byte)Role.Oracle, 1u),
+                new StorageItem(BinarySerializer.Serialize(nodes, ExecutionEngineLimits.Default)));
+        }
+
+        [TestMethod]
+        [DataRow(2u, 32, 1000000L, 10000000L)]
+        [DataRow(2u, 4, 1000000L, 10000000L)]
+        [DataRow(1u, 0, 300000L, 10000000L)]
+        [DataRow(1u, 1, 300000L, 10000000L)]
+        [DataRow(1u, 4, 300000L, 10000000L)]
+        [DataRow(1u, 8, 300000L, 10000000L)]
+        [DataRow(1u, 9, 300000L, 10000000L)]
+        [DataRow(1u, 22, 300000L, 10000000L)]
+        [DataRow(1u, 32, 300000L, 13000000L)]
+        [DataRow(1u, 4, 1000000L, 11000000L)]
+        [DataRow(0u, 4, 1000000L, 11000000L)]
+        public void RequestResponseBudgetIsGatedByHuyao(uint activationHeight, int nodeCount, long picoFactor, long minimum)
+        {
+            SeedOracleNodes(nodeCount);
+            _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(18)).Set(picoFactor);
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, activationHeight)
+            };
+            foreach (long budget in new[] { minimum - 1, minimum })
+            {
+                var snapshot = _snapshot.CloneCache();
+                using var engine = ApplicationEngine.Create(TriggerType.Application, EmptyTx(), snapshot, settings: settings);
+                using var script = new ScriptBuilder();
+                script.EmitDynamicCall(NativeContract.Oracle.Hash, "request",
+                    "https://example.invalid", null, "callback", null, budget);
+                engine.LoadScript(script.ToArray());
+                engine.CurrentContext.GetState<ExecutionContextState>().ScriptHash = NativeContract.StdLib.Hash;
+                Assert.AreEqual(budget < minimum ? VMState.FAULT : VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                if (budget < minimum)
+                {
+                    Assert.Contains($"must be at least {minimum}", engine.FaultException.GetBaseException().Message);
+                    Assert.IsEmpty(NativeContract.Oracle.GetRequestsByUrl(snapshot, "https://example.invalid"));
+                }
+                else
+                {
+                    var requests = NativeContract.Oracle.GetRequestsByUrl(snapshot, "https://example.invalid").ToArray();
+                    Assert.HasCount(1, requests);
+                    Assert.AreEqual(budget, requests[0].Item2.GasForResponse);
+                }
+            }
+        }
+
+        [TestMethod]
+        [DataRow(4, 10000L, 1000L, 0u, 0L)]
+        [DataRow(4, 15000L, 1000L, 0u, 0L)]
+        [DataRow(4, 300000L, 1000L, 0u, 0L)]
+        [DataRow(1, 300000L, 1000L, 0u, 0L)]
+        [DataRow(3, 300000L, 1000L, 0u, 0L)]
+        [DataRow(4, 305000L, 1000L, 0u, 0L)]
+        [DataRow(8, 300000L, 1000L, 0u, 0L)]
+        [DataRow(9, 300000L, 1000L, 0u, 0L)]
+        [DataRow(16, 300000L, 1000L, 0u, 0L)]
+        [DataRow(17, 300000L, 1000L, 0u, 0L)]
+        [DataRow(22, 300000L, 1000L, 0u, 0L)]
+        [DataRow(31, 300000L, 1000L, 0u, 0L)]
+        [DataRow(32, 300000L, 1000L, 0u, 0L)]
+        [DataRow(4, 300000L, 10000L, 0u, 0L)]
+        [DataRow(4, 1000000L, 1000L, 0u, 0L)]
+        [DataRow(16, 300000L, 100000000L, 0u, 0L)]
+        [DataRow(32, 300000L, 100000000L, 0u, 0L)]
+        [DataRow(4, 300000L, 1000L, 5000000u, 0L)]
+        [DataRow(4, 300000L, 1000L, 0u, 5000000L)]
+        public void ResponseBudgetCoversNetworkAndFinish(int nodeCount, long picoFactor, long feePerByte, uint attributeFee, long fixedFinishFee)
+        {
+            SeedOracleNodes(nodeCount);
+            _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(18)).Set(picoFactor);
+            _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(10)).Set(feePerByte);
+            _snapshot.Add(NativeContract.Policy.CreateStorageKey(20, (byte)TransactionAttributeType.OracleResponse), new StorageItem(attributeFee));
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 0u)
+            };
+            if (fixedFinishFee > 0)
+            {
+                var method = NativeContract.ContractManagement.GetContract(_snapshot, NativeContract.Oracle.Hash)
+                    .Manifest.Abi.GetMethod("finish", 0);
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 16, NativeContract.Oracle.Hash, method.Offset),
+                    new StorageItem(new WhitelistedContract
+                    {
+                        ContractHash = NativeContract.Oracle.Hash,
+                        Method = "finish",
+                        ArgCount = 0,
+                        FixedFee = fixedFinishFee
+                    }));
+            }
+            var nodes = Enumerable.Range(1, nodeCount)
+                .Select(i => new KeyPair(Enumerable.Repeat((byte)i, 32).ToArray()).PublicKey).ToArray();
+            var contract = Contract.CreateMultiSigContract(nodeCount - (nodeCount - 1) / 3, nodes);
+            var tx = EmptyTx([new OracleResponse { Id = 1, Code = OracleResponseCode.InsufficientFunds, Result = ReadOnlyMemory<byte>.Empty }]);
+            tx.Script = OracleResponse.FixedScript;
+            tx.Signers = [new() { Account = NativeContract.Oracle.Hash }, new() { Account = contract.ScriptHash }];
+            tx.Witnesses = [Witness.Empty, new Witness { VerificationScript = contract.Script }];
+            var networkFee = tx.CalculateNetworkFee(_snapshot, settings,
+                hash => hash == contract.ScriptHash ? contract.Script : null);
+
+            var callback = new ContractState
+            {
+                Id = 123,
+                Hash = UInt160.Parse("0x0000000000000000000000000000000000000001"),
+                Nef = new NefFile { Compiler = "test", Source = "", Script = new byte[] { (byte)OpCode.INITSLOT, 0, 4, (byte)OpCode.RET }, Tokens = [] },
+                Manifest = TestUtils.CreateDefaultManifest()
+            };
+            callback.Nef.CheckSum = NefFile.ComputeChecksum(callback.Nef);
+            callback.Manifest.Abi.Methods = [new Neo.SmartContract.Manifest.ContractMethodDescriptor
+            {
+                Name = "callback", Offset = 0, ReturnType = ContractParameterType.Void,
+                Parameters = [
+                    new() { Name = "url", Type = ContractParameterType.String },
+                    new() { Name = "userData", Type = ContractParameterType.Any },
+                    new() { Name = "code", Type = ContractParameterType.Integer },
+                    new() { Name = "result", Type = ContractParameterType.ByteArray }
+                ]
+            }];
+            _snapshot.Add(NativeContract.ContractManagement.CreateStorageKey(8, callback.Hash), new StorageItem(callback));
+            var request = SampleRequest();
+            request.CallbackContract = callback.Hash;
+            request.UserData = BinarySerializer.Serialize(StackItem.Null, ExecutionEngineLimits.Default);
+            SeedRequest(1, request);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshot, settings: settings);
+            long minimum = NativeContract.Oracle.GetMinimumResponseBudget(engine);
+            Assert.AreEqual(0L, engine.FeeConsumed, "Estimation must not execute scripts or charge fees.");
+            engine.LoadScript(tx.Script);
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            long expected = Math.Max(10000000L, (2 * (networkFee + engine.FeeConsumed) + 999999) / 1000000 * 1000000);
+            Assert.IsTrue(minimum >= expected, $"nodes={nodeCount}, network={networkFee}, finish={engine.FeeConsumed}, expected at least {expected}, got {minimum}");
+            Assert.AreEqual(0L, minimum % 1000000, "The minimum must be rounded up to 0.01 GAS.");
         }
 
         private static Transaction EmptyTx(TransactionAttribute[] attributes = null)
