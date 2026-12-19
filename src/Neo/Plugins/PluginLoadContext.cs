@@ -13,6 +13,7 @@ using Akka.Actor;
 using Microsoft.Extensions.Configuration;
 using Neo.Json;
 using Neo.VM;
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.Loader;
 using static System.IO.Path;
@@ -21,6 +22,8 @@ namespace Neo.Plugins;
 
 internal sealed class PluginLoadContext : AssemblyLoadContext
 {
+    private static readonly ConcurrentDictionary<string, PluginLoadContext> s_contexts = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HashSet<string> s_sharedAssemblies = new(StringComparer.OrdinalIgnoreCase)
     {
         typeof(Plugin).Assembly.GetName().Name!,
@@ -33,16 +36,25 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
     private readonly AssemblyDependencyResolver _resolver;
     private readonly string _pluginDirectory;
 
-    public PluginLoadContext(string mainAssemblyPath)
+    private PluginLoadContext(string mainAssemblyPath, string pluginDirectory)
     {
         _resolver = new AssemblyDependencyResolver(mainAssemblyPath);
-        _pluginDirectory = GetDirectoryName(mainAssemblyPath)!;
+        _pluginDirectory = pluginDirectory;
+    }
+
+    internal static PluginLoadContext GetOrCreate(string mainAssemblyPath)
+    {
+        var directory = TrimEndingDirectorySeparator(GetFullPath(GetDirectoryName(mainAssemblyPath)!));
+        return s_contexts.GetOrAdd(directory, _ => new PluginLoadContext(mainAssemblyPath, directory));
     }
 
     internal Assembly? LoadPluginAssembly(string path)
     {
         var assemblyName = AssemblyName.GetAssemblyName(path);
-        return s_sharedAssemblies.Contains(assemblyName.Name!) ? null : LoadFromAssemblyPath(path);
+        if (s_sharedAssemblies.Contains(assemblyName.Name!))
+            return null;
+        return Assemblies.FirstOrDefault(a => string.Equals(a.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase))
+            ?? LoadFromAssemblyPath(path);
     }
 
     protected override Assembly? Load(AssemblyName assemblyName)
@@ -58,7 +70,11 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
             return null;
 
         var localPath = Combine(_pluginDirectory, $"{assemblyName.Name}.dll");
-        return File.Exists(localPath) ? LoadFromAssemblyPath(localPath) : null;
+        if (File.Exists(localPath))
+            return LoadFromAssemblyPath(localPath);
+
+        var siblingPath = Combine(GetDirectoryName(_pluginDirectory)!, assemblyName.Name, $"{assemblyName.Name}.dll");
+        return File.Exists(siblingPath) ? GetOrCreate(siblingPath).LoadFromAssemblyName(assemblyName) : null;
     }
 
     protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)

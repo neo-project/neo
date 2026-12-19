@@ -207,7 +207,7 @@ public abstract class Plugin : IDisposable
 
         var namedAssembly = Combine(directory, new DirectoryInfo(directory).Name + ".dll");
         var mainAssembly = File.Exists(namedAssembly) ? namedAssembly : paths[0];
-        var context = new PluginLoadContext(mainAssembly);
+        var context = PluginLoadContext.GetOrCreate(mainAssembly);
         foreach (var path in paths)
         {
             try

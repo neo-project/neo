@@ -23,7 +23,9 @@ internal static class Program
     {
         var fixtureRoot = args[0];
         var assemblyPath = args[1];
-        var dependencyPath = Path.Combine(Path.GetDirectoryName(assemblyPath)!, "Neo.PluginFixture.Dependency.dll");
+        var dependencyPath = args.Length > 2
+            ? args[2]
+            : Path.Combine(Path.GetDirectoryName(assemblyPath)!, "Neo.PluginFixture.Dependency.dll");
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
         var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
         loader.Invoke(null, null);

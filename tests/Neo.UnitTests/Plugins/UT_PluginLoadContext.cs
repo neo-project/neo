@@ -93,4 +93,64 @@ public class UT_PluginLoadContext
             root.Delete(recursive: true);
         }
     }
+
+    [TestMethod]
+    public async Task TestLoadPluginsResolvesSiblingPluginAssembly()
+    {
+        var root = Directory.CreateTempSubdirectory("neo-plugin-sibling-");
+        var testOutput = AppContext.BaseDirectory;
+        var fixture = Path.Combine(testOutput, FixtureAssemblyName + ".dll");
+        try
+        {
+            var pluginsDirectory = root.CreateSubdirectory("Plugins");
+            // Sort consumer directory before sibling directory so sibling assembly is pulled in via Load() first,
+            // then reused when LoadPlugins() visits the sibling directory (mirrors ApplicationLogs -> RpcServer).
+            var consumerDir = pluginsDirectory.CreateSubdirectory("AConsumerPlugin");
+            var assemblyPath = Path.Combine(consumerDir.FullName, FixtureAssemblyName + ".dll");
+            File.Copy(fixture, assemblyPath);
+
+            var siblingDir = pluginsDirectory.CreateSubdirectory(DependencyAssemblyName);
+            var siblingPath = Path.Combine(siblingDir.FullName, DependencyAssemblyName + ".dll");
+            File.Copy(Path.Combine(testOutput, DependencyAssemblyName + ".dll"), siblingPath);
+
+            var (nativeLibrary, nativeFixture) = OperatingSystem.IsWindows()
+                ? ("hostpolicy.dll", "NeoPluginFixtureNative.dll")
+                : OperatingSystem.IsMacOS()
+                    ? ("libhostpolicy.dylib", "libNeoPluginFixtureNative.dylib")
+                    : ("libhostpolicy.so", "libNeoPluginFixtureNative.so");
+            var nativePath = Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), nativeLibrary);
+            File.Copy(nativePath, Path.Combine(consumerDir.FullName, nativeFixture));
+            File.Copy(nativePath, Path.Combine(consumerDir.FullName, "NeoPluginFixtureNativeExact.bin"));
+
+            var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+            {
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                UseShellExecute = false
+            };
+            foreach (var argument in new[]
+            {
+                "exec", "--runtimeconfig", Path.Combine(testOutput, "Neo.UnitTests.runtimeconfig.json"),
+                "--depsfile", Path.Combine(testOutput, "Neo.UnitTests.deps.json"),
+                fixture, root.FullName, assemblyPath, siblingPath
+            })
+                startInfo.ArgumentList.Add(argument);
+
+            using var process = Process.Start(startInfo)!;
+            var errors = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.AreEqual(0, process.ExitCode, await errors);
+
+            using var result = JsonDocument.Parse(await output);
+            var observations = result.RootElement;
+            Assert.IsFalse(observations.GetProperty("loadedInDefaultContext").GetBoolean());
+            Assert.IsFalse(observations.GetProperty("ownsHostAssembly").GetBoolean());
+            Assert.IsTrue(observations.GetProperty("usesLocalDependency").GetBoolean());
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
 }

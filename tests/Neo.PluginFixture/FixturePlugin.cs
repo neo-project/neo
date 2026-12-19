@@ -15,6 +15,11 @@ namespace Neo.PluginFixture;
 
 public sealed class FixturePlugin : Plugin
 {
+    public FixturePlugin()
+    {
+        _ = Dependency.FixtureDependency.Value;
+    }
+
     public string GetDependencyAssemblyLocation() =>
         typeof(Dependency.FixtureDependency).Assembly.Location;
 }
