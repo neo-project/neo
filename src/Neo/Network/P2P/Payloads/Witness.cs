@@ -113,6 +113,19 @@ namespace Neo.Network.P2P.Payloads
             return InvocationScript.Length > MaxInvocationScript || VerificationScript.Length > MaxVerificationScript;
         }
 
+        /// <summary>
+        /// Determines whether this witness exceeds the transaction script limits, which apply to a
+        /// <see cref="Transaction"/> witness from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        /// <returns>
+        /// <see langword="true"/> if the invocation script is longer than <see cref="MaxTransactionInvocationScript"/>
+        /// or the verification script is longer than <see cref="MaxTransactionVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal bool ExceedsTransactionScriptLimits()
+        {
+            return InvocationScript.Length > MaxTransactionInvocationScript || VerificationScript.Length > MaxTransactionVerificationScript;
+        }
+
         void ISerializable.Serialize(BinaryWriter writer)
         {
             writer.WriteVarBytes(InvocationScript.Span);

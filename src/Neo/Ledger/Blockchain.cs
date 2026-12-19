@@ -159,7 +159,7 @@ namespace Neo.Ledger
                     // postponed by one of the imported blocks, from then on it is fixed.
                     if (!iaraEnabled)
                         iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
-                    if (!iaraEnabled && block.HasTransactionWitnessOverDefaultScriptLimits())
+                    if (iaraEnabled ? block.HasTransactionWitnessOverTransactionScriptLimits() : block.HasTransactionWitnessOverDefaultScriptLimits())
                         throw new InvalidOperationException();
                     if (!block.Verify(_system.Settings, _system.StoreView))
                         throw new InvalidOperationException();
@@ -171,13 +171,14 @@ namespace Neo.Ledger
         }
 
         /// <summary>
-        /// Determines whether the transaction witnesses of a block are within the limits that apply to it, that
-        /// is the default script limits, which a transaction witness may exceed only from <see cref="Hardfork.HF_Iara"/>.
+        /// Determines whether the transaction witnesses of a block are within the limits that apply to it: the
+        /// default script limits before <see cref="Hardfork.HF_Iara"/>, the wider transaction script limits from it.
         /// </summary>
         private bool VerifyTransactionWitnesses(Block block, DataCache snapshot)
         {
             return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
-                || !block.HasTransactionWitnessOverDefaultScriptLimits();
+                ? !block.HasTransactionWitnessOverTransactionScriptLimits()
+                : !block.HasTransactionWitnessOverDefaultScriptLimits();
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)

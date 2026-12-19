@@ -360,15 +360,16 @@ namespace Neo.Network.P2P.Payloads
                 return VerifyResult.Expired;
             if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
                 return VerifyResult.NotYetValid;
-            // The wider transaction witness limits only apply from HF_Iara, for the block the transaction goes
-            // into: the next one. Before that a witness has to stay within the default script limits, so a node
-            // that has not activated the hardfork never accepts a transaction that an unupgraded node could not
-            // even have deserialized.
-            if (!PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1))
+            // The witness limits depend on HF_Iara for the block the transaction goes into: the next one.
+            // Before it a witness has to stay within the default script limits, so a node that has not activated
+            // the hardfork never accepts a transaction that an unupgraded node could not even have deserialized.
+            // From it the wider transaction limits apply, but they are still a ceiling: a transaction built in
+            // memory never went through deserialization, so the limits have to be enforced here as well.
+            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
+            foreach (Witness witness in Witnesses)
             {
-                foreach (Witness witness in Witnesses)
-                    if (witness.ExceedsDefaultScriptLimits())
-                        return VerifyResult.OverSize;
+                if (iaraEnabled ? witness.ExceedsTransactionScriptLimits() : witness.ExceedsDefaultScriptLimits())
+                    return VerifyResult.OverSize;
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
             foreach (UInt160 hash in hashes)
