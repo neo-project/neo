@@ -343,17 +343,38 @@ namespace Neo
         }
 
         /// <summary>
-        /// Admission gate for extensible payloads received from the network: the sender must be
-        /// whitelisted and the witness must carry a valid signature, so forged payloads cannot
-        /// consume the blockchain mailbox budget shared with legitimate consensus messages.
-        /// The valid-block window is intentionally not checked here; the blockchain actor verifies
-        /// it in order, after any pending block persist, so payloads that become valid at the next
-        /// height are not dropped against a stale snapshot.
+        /// Admission gate for extensible payloads received from the network: the payload must not be
+        /// expired, its sender must be whitelisted and its witness must carry a valid signature, so
+        /// forged payloads cannot consume the blockchain mailbox budget shared with legitimate
+        /// consensus messages.
         /// </summary>
-        internal bool CanAdmitExtensiblePayload(ExtensiblePayload payload)
+        /// <remarks>
+        /// Only <paramref name="abort"/> being <see langword="true"/> justifies closing the
+        /// connection: an un-whitelisted sender can legitimately differ between honest nodes at
+        /// different heights (e.g. right after a validator change). A whitelisted sender with an
+        /// invalid signature cannot come from an honest peer, which only relays verified payloads.
+        /// The start of the valid-block window is intentionally not checked here, because the
+        /// blockchain actor may still be persisting the block that makes the payload valid; it
+        /// verifies the window in order.
+        /// </remarks>
+        internal bool CanAdmitExtensiblePayload(ExtensiblePayload payload, out bool abort)
         {
+            abort = false;
             var snapshot = StoreView;
-            return payload.VerifySignature(Settings, snapshot, GetExtensibleWitnessWhiteList(snapshot));
+            // The height only grows, so an expired payload can never become valid again and this
+            // cannot reject a payload that is only valid at the next height.
+            if (NativeContract.Ledger.CurrentIndex(snapshot) >= payload.ValidBlockEnd)
+                return false;
+
+            var whiteList = GetExtensibleWitnessWhiteList(snapshot);
+            if (!whiteList.Contains(payload.Sender))
+                return false;
+
+            if (payload.VerifySignature(Settings, snapshot, whiteList))
+                return true;
+
+            abort = true;
+            return false;
         }
     }
 }

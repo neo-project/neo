@@ -278,7 +278,7 @@ namespace Neo.UnitTests.Network.P2P
             var sender = CreateTestProbe();
             CompleteHandshake(remote, connection, sender);
 
-            // 1. Un-whitelisted sender is rejected by pre-admission.
+            // 1. Un-whitelisted sender is rejected by pre-admission, without closing the connection.
             var unwhitelisted = new ExtensiblePayload
             {
                 Category = "dBFT",
@@ -288,12 +288,13 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[] { 1, 2, 3 },
                 Witness = Witness.Empty
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(unwhitelisted));
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(unwhitelisted, out var abortUnwhitelisted));
+            Assert.IsFalse(abortUnwhitelisted);
 
             // 2. Whitelisted sender (standby validator script hash) with an invalid witness
             //    signature is rejected: admission verifies the signature so forged payloads
             //    cannot consume the blockchain mailbox budget shared with consensus messages.
-            //    The valid-block window is no longer checked at arrival (see
+            //    A payload that is only valid at the next height is not checked at arrival (see
             //    UT_RemoteNode_ExtensibleAdmission for the signature-gated admission tests).
             var validatorScript = Neo.SmartContract.Contract.CreateSignatureRedeemScript(TestProtocolSettings.Default.StandbyValidators[0]);
             var validatorHash = validatorScript.ToScriptHash();
@@ -312,7 +313,8 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[256],
                 Witness = forgedWitness
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(forged));
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(forged, out var abortForged));
+            Assert.IsTrue(abortForged);
 
             // A forged Extensible frame aborts the connection instead of entering the mailbox.
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, forged)));

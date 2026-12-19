@@ -35,7 +35,9 @@ namespace Neo.UnitTests.Network.P2P
     /// <summary>
     /// Signature-gated admission of network ExtensiblePayloads: forged payloads must never reach
     /// the blockchain mailbox (they abort the connection instead), while validly signed payloads
-    /// are admitted without checking the valid-block window against a possibly stale snapshot.
+    /// are admitted without checking the start of the valid-block window against a possibly stale
+    /// snapshot. Payloads an honest peer at a different height could still relay (expired window,
+    /// un-whitelisted sender) are ignored without closing the connection.
     /// Uses a dedicated system whose sole validator key is controlled by the test so payloads
     /// can be signed for real.
     /// </summary>
@@ -153,7 +155,7 @@ namespace Neo.UnitTests.Network.P2P
         public async Task ValidSignature_WithinWindow_IsAdmittedAndVerifiedByBlockchain()
         {
             var payload = MakeSignedPayload(0, uint.MaxValue, new byte[256]);
-            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload));
+            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload, out _));
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -182,7 +184,7 @@ namespace Neo.UnitTests.Network.P2P
             // blockchain actor in order, not by network admission.
             var height = NativeContract.Ledger.CurrentIndex(s_system.StoreView);
             var payload = MakeSignedPayload(height + 1, height + 10, new byte[64]);
-            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload));
+            Assert.IsTrue(s_system.CanAdmitExtensiblePayload(payload, out _));
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -195,15 +197,65 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void ExpiredWindow_IsIgnoredWithoutSignatureCheckOrDisconnect()
+        {
+            // A peer that is one block behind may still relay a payload whose window has just
+            // ended here. The expired window is rejected before any signature check and must not
+            // close the connection, even when the signature is invalid.
+            //
+            // Advance the chain by one block (imported without verification) so that a well-formed
+            // window [0, 1) is already expired at the current height.
+            var genesis = s_system.GenesisBlock;
+            var chain = CreateTestProbe();
+            chain.Send(s_system.Blockchain, new Blockchain.Import(
+            [
+                new Block
+                {
+                    Header = new Header
+                    {
+                        Index = 1,
+                        PrevHash = genesis.Hash,
+                        MerkleRoot = UInt256.Zero,
+                        NextConsensus = UInt160.Zero,
+                        Timestamp = genesis.Timestamp + 1,
+                        Witness = Witness.Empty
+                    },
+                    Transactions = []
+                }
+            ], Verify: false));
+            chain.ExpectMsg<Blockchain.ImportCompleted>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+
+            Assert.AreEqual(1u, NativeContract.Ledger.CurrentIndex(s_system.StoreView));
+            var payload = MakeSignedPayload(0, 1, new byte[64]);
+            payload.Witness = new Witness
+            {
+                InvocationScript = new byte[] { 0x0C, 0x40 },
+                VerificationScript = s_validatorScript
+            };
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
+            Assert.IsFalse(abort);
+
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, payload)));
+            var unexpected = connection.ReceiveOne(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None);
+            Assert.IsNull(unexpected, $"Connection received {unexpected?.GetType().Name} for an expired-window payload.");
+            Assert.IsNotNull(remote.UnderlyingActor.Version);
+        }
+
+        [TestMethod]
         public void InvalidSignature_WhitelistedSender_AbortsConnection()
         {
             var payload = MakeSignedPayload(0, uint.MaxValue, new byte[256]);
             payload.Witness = new Witness
             {
-                InvocationScript = new byte[] { 0x0C, 0x40 }, // truncated PUSHBYTES64: not a signature
+                InvocationScript = new byte[] { 0x0C, 0x40 }, // truncated PUSHDATA1: opcode and length, no signature
                 VerificationScript = s_validatorScript
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload));
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
+            Assert.IsTrue(abort);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
@@ -214,8 +266,10 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
-        public void UnwhitelistedSender_AbortsConnection()
+        public void UnwhitelistedSender_IsIgnoredWithoutDisconnect()
         {
+            // Honest nodes at different heights can disagree on the whitelist (e.g. right after a
+            // validator change), so an un-whitelisted sender is ignored rather than punished.
             var payload = new ExtensiblePayload
             {
                 Category = "dBFT",
@@ -225,14 +279,16 @@ namespace Neo.UnitTests.Network.P2P
                 Data = new byte[] { 1, 2, 3 },
                 Witness = Witness.Empty
             };
-            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload));
+            Assert.IsFalse(s_system.CanAdmitExtensiblePayload(payload, out var abort));
+            Assert.IsFalse(abort);
 
             var (remote, connection) = SpawnRemoteNode();
             var sender = CreateTestProbe();
             CompleteHandshake(remote, connection, sender);
 
             sender.Send(remote, AsReceived(Message.Create(MessageCommand.Extensible, payload)));
-            connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.IsNull(connection.ReceiveOne(TimeSpan.FromMilliseconds(500), cancellationToken: CancellationToken.None));
+            Assert.IsNotNull(remote.UnderlyingActor.Version);
         }
     }
 }
