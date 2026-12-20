@@ -338,6 +338,44 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void EvictedBackoffEntry_WithUnelapsedRetryDelay_MovesToOverflowSuppression()
+        {
+            var (peer, probe) = CreatePeer(minDesiredConnections: 0);
+            var firstSingleStrikeEp = new IPEndPoint(IPAddress.Parse("198.51.0.1"), 20333);
+
+            // Fill all MaxBackoffEntries slots with single-strike peers (retry delay 15s, expires 5m15s).
+            for (int i = 0; i < Peer.MaxBackoffEntries; i++)
+            {
+                var ip = new IPAddress(new byte[] { 198, 51, (byte)(i / 250), (byte)(i % 250 + 1) });
+                var ep = new IPEndPoint(ip, 20333);
+                probe.Send(peer, new AdvanceClock(TimeSpan.FromMilliseconds(1)));
+                probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(ep)));
+            }
+
+            // A new peer entering 10-minute cooldown (later expiry than 5m15s) evicts firstSingleStrikeEp.
+            // Because firstSingleStrikeEp's 15s retry delay has not elapsed yet, it must move to _overflowBackoff.
+            var deadEp = new IPEndPoint(IPAddress.Parse("203.0.113.88"), 20333);
+            for (int attempt = 0; attempt <= Peer.MaxConnectionRetries; attempt++)
+                probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(deadEp)));
+
+            var snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(Peer.MaxBackoffEntries, snap.BackoffCount);
+            Assert.AreEqual(1, snap.OverflowBackoffCount);
+
+            // Addr gossip must not reintroduce the evicted endpoint before its retry delay elapses.
+            probe.Send(peer, new Peer.Peers([firstSingleStrikeEp]));
+            Assert.AreEqual(0, ReadSnapshot(peer, probe).Unconnected.Length);
+
+            // Once the retry delay elapses, gossip can learn it again.
+            probe.Send(peer, new AdvanceClock(Peer.RetryBaseDelay));
+            probe.Send(peer, new Peer.Peers([firstSingleStrikeEp]));
+            snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(0, snap.OverflowBackoffCount);
+            Assert.AreEqual(1, snap.Unconnected.Length);
+            Assert.AreEqual(firstSingleStrikeEp, snap.Unconnected[0]);
+        }
+
+        [TestMethod]
         public void TrustedConnect_BypassesCooldownSuppression()
         {
             var (peer, probe) = CreatePeer(minDesiredConnections: 0);

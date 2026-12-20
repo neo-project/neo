@@ -421,7 +421,7 @@ namespace Neo.Network.P2P
             }
 
             if (!_peerBackoff.ContainsKey(endpoint) && _peerBackoff.Count >= MaxBackoffEntries &&
-                !TryEvictEarlierExpiringBackoff(entry.ExpiresAt))
+                !TryEvictEarlierExpiringBackoff(entry.ExpiresAt, now))
             {
                 RecordOverflowBackoff(endpoint, now + RetryBaseDelay);
                 return;
@@ -480,23 +480,26 @@ namespace Neo.Network.P2P
             }
         }
 
-        private bool TryEvictEarlierExpiringBackoff(DateTimeOffset candidateExpiry)
+        private bool TryEvictEarlierExpiringBackoff(DateTimeOffset candidateExpiry, DateTimeOffset now)
         {
             IPEndPoint? victim = null;
-            var earliestExpiry = DateTimeOffset.MaxValue;
+            PeerRetryEntry victimEntry = default;
             foreach (var (endpoint, entry) in _peerBackoff)
             {
-                if (victim is null || entry.ExpiresAt < earliestExpiry)
+                if (victim is null || entry.ExpiresAt < victimEntry.ExpiresAt)
                 {
                     victim = endpoint;
-                    earliestExpiry = entry.ExpiresAt;
+                    victimEntry = entry;
                 }
             }
 
-            if (victim is null || candidateExpiry <= earliestExpiry)
+            if (victim is null || candidateExpiry <= victimEntry.ExpiresAt)
                 return false;
 
             _peerBackoff.Remove(victim);
+            var suppressUntil = victimEntry.NextRetryAt ?? victimEntry.ExpiresAt;
+            if (suppressUntil > now)
+                RecordOverflowBackoff(victim, suppressUntil);
             return true;
         }
 
