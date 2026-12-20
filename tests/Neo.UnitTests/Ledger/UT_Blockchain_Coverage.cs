@@ -305,7 +305,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Relay_CachedSuccessorWithATransactionWitnessOverTheDefaultLimits_IsNotPersisted()
+        public void Relay_CachedSuccessorWithATransactionWitnessOverTheLegacyLimits_IsNotPersisted()
         {
             var sender = CreateTestProbe();
             var badSender = CreateTestProbe();
@@ -318,7 +318,7 @@ namespace Neo.UnitTests.Ledger
                 var first = BlockOf(CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true));
 
                 // The headers are verified ahead of the state, which does not know yet whether Iara is
-                // scheduled. So the second block is cached with a transaction witness over the default
+                // scheduled. So the second block is cached with a transaction witness over the legacy
                 // script limits, which only a block from Iara on may carry.
                 var header = CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false);
                 sender.Send(system.Blockchain, new Header[] { first.Header, header });
@@ -330,7 +330,7 @@ namespace Neo.UnitTests.Ledger
                     Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
                     Attributes = [],
                     Script = new[] { (byte)OpCode.RET },
-                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }]
+                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }]
                 };
                 var oversizedSecond = new Block { Header = header, Transactions = [transaction] };
                 Assert.AreEqual(VerifyResult.Succeed, Relay(badSender, system, oversizedSecond).Result);
@@ -398,7 +398,7 @@ namespace Neo.UnitTests.Ledger
                     Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
                     Attributes = [],
                     Script = new[] { (byte)OpCode.RET },
-                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }]
+                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }]
                 };
 
                 // The first version 1 header carries the script of its witness; the second one leaves it out.
@@ -454,7 +454,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Relay_CleanCopyReplacesCachedSuccessorOverTheDefaultLimits()
+        public void Relay_CleanCopyIsKeptAsFallbackForCachedSuccessorOverTheLegacyLimits()
         {
             var sender = CreateTestProbe();
             var (system, key, settings, consensus) = CreateChain(sender);
@@ -464,8 +464,8 @@ namespace Neo.UnitTests.Ledger
                 var firstHeader = CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true);
 
                 // The two copies of the second block share the header, so they share the hash: the transaction
-                // witnesses are left out of it. Before Iara the copy over the default limits can never be
-                // persisted, so the clean copy has to take its cache slot.
+                // witnesses are left out of it. Before Iara the copy over the legacy limits can only be persisted
+                // from Iara, so the clean copy is kept as a fallback and the choice is made at persist time.
                 Transaction Tx(byte[] invocation) => new()
                 {
                     Nonce = 1,
@@ -492,7 +492,7 @@ namespace Neo.UnitTests.Ledger
                     invocation.EmitPush(secondHeader.Sign(key, settings.Network));
                     secondHeader.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = ReadOnlyMemory<byte>.Empty };
                 }
-                var bad = new Block { Header = secondHeader, Transactions = [Tx(new byte[Witness.MaxInvocationScript + 1])] };
+                var bad = new Block { Header = secondHeader, Transactions = [Tx(new byte[Witness.MaxLegacyInvocationScript + 1])] };
                 var clean = new Block { Header = secondHeader, Transactions = [Tx(new byte[10])] };
                 Assert.AreEqual(bad.Hash, clean.Hash);
 
@@ -501,18 +501,91 @@ namespace Neo.UnitTests.Ledger
                     $"The headers are not accepted: last={system.HeaderCache.Last?.Index}.");
 
                 // The bad copy is cached: it is not the next one to be persisted, so its transactions are not
-                // judged yet. The clean copy takes its slot.
+                // judged yet. The clean copy is kept as a fallback for the same hash, not overwriting it.
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, bad).Result);
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, clean).Result);
 
-                // Persisting the first block judges the cached successor as the clean copy it now is.
+                // Persisting the first block judges the cached successor: the copy over the legacy limits fails
+                // before Iara, so the clean fallback is the one persisted.
                 Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, BlockOf(firstHeader)).Result);
                 PersistedHeightIs(system, 2);
             }
         }
 
         [TestMethod]
-        public void Import_VerifiedBlockWithTransactionWitnessOverTheDefaultLimits_FollowsIara()
+        public void Relay_StrippedCopyDoesNotDisplaceAPostIaraBlockOverTheLegacyLimits()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                // Iara is active for the second block, so a transaction witness over the legacy limits is valid.
+                using (var snapshot = system.GetSnapshotCache())
+                {
+                    snapshot.Add(
+                        StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                        new StorageItem(2u));
+                    snapshot.Commit();
+                }
+
+                var genesis = system.GenesisBlock;
+                var firstHeader = CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true);
+
+                Transaction Tx(byte[] invocation) => new()
+                {
+                    Nonce = 1,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = new[] { (byte)OpCode.RET },
+                    Witnesses = [new Witness { InvocationScript = invocation }]
+                };
+                var txHash = Tx(new byte[10]).Hash;
+                var secondHeader = new Header
+                {
+                    Version = 1,
+                    Index = 2,
+                    PrevHash = firstHeader.Hash,
+                    Timestamp = firstHeader.Timestamp + 1000,
+                    Nonce = 2,
+                    MerkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([txHash]),
+                    NextConsensus = consensus.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(secondHeader.Sign(key, settings.Network));
+                    secondHeader.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = ReadOnlyMemory<byte>.Empty };
+                }
+
+                // The honest copy carries a post-quantum-sized witness: over the legacy limits, valid from Iara.
+                var honest = new Block { Header = secondHeader, Transactions = [Tx(new byte[Witness.MaxLegacyInvocationScript + 1])] };
+                // A copy of the same block with the transaction witness stripped: same hash, within the legacy limits.
+                var stripped = new Block { Header = secondHeader, Transactions = [Tx(new byte[10])] };
+                Assert.AreEqual(honest.Hash, stripped.Hash);
+
+                sender.Send(system.Blockchain, new Header[] { firstHeader, secondHeader });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)),
+                    $"The headers are not accepted: last={system.HeaderCache.Last?.Index}.");
+
+                // The honest copy is cached. The stripped copy must not take its slot: from Iara the copy over
+                // the legacy limits is the valid one, so overwriting it with the stripped copy would persist a
+                // block whose transaction witnesses were removed.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, honest).Result);
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, stripped).Result);
+
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, BlockOf(firstHeader)).Result);
+                PersistedHeightIs(system, 2);
+
+                // The persisted transaction carries the honest witness, not the stripped one.
+                var persisted = NativeContract.Ledger.GetBlock(system.StoreView, 2);
+                Assert.IsNotNull(persisted);
+                Assert.AreEqual(Witness.MaxLegacyInvocationScript + 1, persisted.Transactions[0].Witnesses[0].InvocationScript.Length);
+            }
+        }
+
+        [TestMethod]
+        public void Import_VerifiedBlockWithTransactionWitnessOverTheLegacyLimits_FollowsIara()
         {
             var sender = CreateTestProbe();
             var (system, key, settings, consensus) = CreateChain(sender);
@@ -527,7 +600,7 @@ namespace Neo.UnitTests.Ledger
                     Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
                     Attributes = [],
                     Script = new[] { (byte)OpCode.RET },
-                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }]
+                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }]
                 };
                 var merkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([transaction.Hash]);
                 var header = new Header

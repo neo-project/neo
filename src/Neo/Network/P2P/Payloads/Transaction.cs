@@ -168,32 +168,12 @@ namespace Neo.Network.P2P.Payloads
         {
             int startPosition = reader.Position;
             DeserializeUnsigned(ref reader);
-            Witnesses = DeserializeWitnesses(ref reader, Signers.Length);
+            Witnesses = reader.ReadSerializableArray<Witness>(Signers.Length);
             if (Witnesses.Length != Signers.Length)
                 throw new FormatException($"Witnesses.Length({Witnesses.Length}) != Signers.Length({Signers.Length})");
             _size = reader.Position - startPosition;
             if (_size > MaxTransactionSize)
                 throw new FormatException($"Transaction size exceeds the maximum of {MaxTransactionSize} bytes.");
-        }
-
-        /// <summary>
-        /// Reads the witnesses of a transaction. Unlike the witnesses of the other payloads, a transaction
-        /// witness may carry an invocation script of up to <see cref="Witness.MaxTransactionInvocationScript"/>
-        /// bytes and a verification script of up to <see cref="Witness.MaxTransactionVerificationScript"/>
-        /// bytes, because it has to be able to hold a post-quantum signature or public key.
-        /// </summary>
-        /// <param name="reader">The reader to read from.</param>
-        /// <param name="maxCount">The maximum number of witnesses.</param>
-        /// <returns>The witnesses read from the reader.</returns>
-        private static Witness[] DeserializeWitnesses(ref MemoryReader reader, int maxCount)
-        {
-            var witnesses = new Witness[reader.ReadVarInt((ulong)maxCount)];
-            for (int i = 0; i < witnesses.Length; i++)
-            {
-                witnesses[i] = new Witness();
-                witnesses[i].Deserialize(ref reader, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
-            }
-            return witnesses;
         }
 
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
@@ -385,7 +365,7 @@ namespace Neo.Network.P2P.Payloads
                 return VerifyResult.OverSize;
             foreach (Witness witness in Witnesses)
             {
-                if (iaraEnabled ? witness.ExceedsTransactionScriptLimits() : witness.ExceedsDefaultScriptLimits())
+                if (iaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
                     return VerifyResult.OverSize;
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);

@@ -36,7 +36,7 @@ namespace Neo.UnitTests.Ledger
         private static readonly MethodInfo s_onNewBlock = typeof(Blockchain)
             .GetMethod("OnNewBlock", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-        private static Block MakeBlock(uint index, uint nonce, int transactionCount = 0, byte[] invocationScript = null)
+        private static Block MakeBlock(uint index, uint nonce, int transactionCount = 0, byte[] invocationScript = null, int scriptLength = 65_535)
         {
             var transactions = new Transaction[transactionCount];
             for (uint i = 0; i < transactionCount; i++)
@@ -50,7 +50,7 @@ namespace Neo.UnitTests.Ledger
                     ValidUntilBlock = uint.MaxValue,
                     Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
                     Attributes = [],
-                    Script = new byte[65_535],
+                    Script = new byte[scriptLength],
                     Witnesses = [Witness.Empty]
                 };
             }
@@ -351,9 +351,9 @@ namespace Neo.UnitTests.Ledger
             var index = currentHeight + 3;
 
             // A witness over the absolute ceiling is invalid in every hardfork state, even for a block that
-            // cannot be judged against the default limits yet.
+            // cannot be judged against the legacy limits yet.
             var overWitness = MakeBlock(index, 1, 1);
-            overWitness.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript + 1] }];
+            overWitness.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }];
             Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, overWitness));
 
             // A transaction over the total size limit is rejected the same way.
@@ -366,18 +366,19 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void CleanCopyTakesTheSlotOfACachedCopyOverTheDefaultLimits()
+        public void CleanCopyIsParkedAlongsideACachedCopyOverTheLegacyLimits()
         {
             var system = TestBlockchain.GetSystem();
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
             var index = currentHeight + 3;
 
-            // Before Iara a future block whose transaction witness exceeds the default limits can never be
-            // persisted. The hash leaves the transaction witnesses out, so an honest copy of the same block
-            // has the same hash and the same header witness.
+            // Before Iara a future block whose transaction witness exceeds the legacy limits can only be
+            // persisted from Iara. The hash leaves the transaction witnesses out, so another copy of the same
+            // block has the same hash and the same header witness. Which copy the chain requires is not known
+            // until persist time, so both are kept instead of one overwriting the other.
             var bad = MakeBlock(index, 1, 1);
-            bad.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }];
+            bad.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }];
             Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, bad));
             var blocks = GetBlocks(GetCache(blockchain)[index]!);
             Assert.HasCount(1, blocks);
@@ -386,16 +387,64 @@ namespace Neo.UnitTests.Ledger
             var clean = MakeBlock(index, 1, 1);
             Assert.AreEqual(bad.Hash, clean.Hash);
             Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, clean));
-            Assert.HasCount(1, blocks);
-            Assert.AreSame(clean, GetBlock(blocks[0]!));
+            // The clean copy is parked as a second copy through the capacity check, not overwriting the first:
+            // overwriting would bypass that check and could drop the copy a later hardfork state requires.
+            Assert.HasCount(2, blocks);
+            Assert.AreSame(bad, GetBlock(blocks[0]!));
+            Assert.AreSame(clean, GetBlock(blocks[1]!));
             AssertAccounting(blockchain);
 
-            // A later copy over the default limits does not displace the clean one.
+            // A later copy over the legacy limits adds no new persistable copy and is not kept.
             var badAgain = MakeBlock(index, 1, 1);
-            badAgain.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }];
+            badAgain.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }];
             Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, badAgain));
-            Assert.HasCount(1, blocks);
-            Assert.AreSame(clean, GetBlock(blocks[0]!));
+            Assert.HasCount(2, blocks);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void CleanCopyLargerThanTheCachedOverLimitCopyRespectsTheByteLimit()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var firstIndex = currentHeight + 3;
+            var cache = GetCache(blockchain);
+            const int transactionsPerBlock = 64;
+            var accepted = FillCacheToTheByteLimit(blockchain, cache, firstIndex, transactionsPerBlock);
+
+            // A cached copy over the legacy limits whose other transaction witnesses are empty, so a clean copy
+            // of the same block with every witness filled within the legacy limits is larger than it. The two
+            // share the hash and the header witness: the transaction witnesses are left out of both.
+            var closeIndex = currentHeight + 2;
+            var over = MakeBlock(closeIndex, 1, transactionsPerBlock);
+            over.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }];
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, over));
+            Assert.IsTrue(cache.Contains(closeIndex));
+
+            // Top up the remaining room with blocks smaller than the size difference between the two copies,
+            // so the free space cannot absorb that difference: replacing the cached copy in place would push
+            // the cache over the byte limit, while parking through the capacity check evicts to stay within it.
+            var topUp = 0;
+            while (true)
+            {
+                var filler = MakeBlock(firstIndex + (uint)accepted + (uint)topUp, (uint)(1_000_000 + topUp), 1, scriptLength: 32_768);
+                Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, filler));
+                if (!cache.Contains(filler.Index)) break;
+                topUp++;
+                Assert.IsLessThan(500, topUp, "the byte limit was not reached");
+            }
+
+            var clean = MakeBlock(closeIndex, 1, transactionsPerBlock);
+            foreach (var tx in clean.Transactions)
+                tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript] }];
+            Assert.AreEqual(over.Hash, clean.Hash);
+            Assert.IsGreaterThan(over.Size, clean.Size);
+
+            // The clean copy is parked through the capacity check, not by adding its size difference in place:
+            // even though it is larger than the copy it sits beside, the cache stays within the byte limit.
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, clean));
+            Assert.HasCount(2, GetBlocks(cache[closeIndex]!));
             AssertAccounting(blockchain);
         }
 
@@ -725,13 +774,13 @@ namespace Neo.UnitTests.Ledger
             _ = registered.ExpectMsg<RemoteNode.ExpectRepeat>(TimeSpan.FromSeconds(2), cancellationToken: CancellationToken.None);
         }
 
-        /// <summary>A block after the current one with a transaction witness over the default script limits.</summary>
-        private static Block BlockWithTransactionWitnessOverTheDefaultLimits(uint index)
+        /// <summary>A block after the current one with a transaction witness over the legacy script limits.</summary>
+        private static Block BlockWithTransactionWitnessOverTheLegacyLimits(uint index)
         {
             var block = MakeBlock(index, 1, transactionCount: 1);
             block.Transactions[0].Witnesses =
             [
-                new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }
+                new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
             ];
             return block;
         }
@@ -747,13 +796,13 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TransactionWitnessOverTheDefaultLimitsIsRejectedBeforeIara()
+        public void TransactionWitnessOverTheLegacyLimitsIsRejectedBeforeIara()
         {
             var system = TestBlockchain.GetSystem();
             ScheduleIara(system, uint.MaxValue);
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
+            var block = BlockWithTransactionWitnessOverTheLegacyLimits(currentHeight + 1);
 
             // When the block is the next one to be persisted, the state decides HF_Iara for it:
             // reject it before caching or verifying headers.
@@ -763,12 +812,12 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TransactionWitnessOverTheDefaultLimitsIsAcceptedFromIara()
+        public void TransactionWitnessOverTheLegacyLimitsIsAcceptedFromIara()
         {
             var system = TestBlockchain.GetSystem();
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            var block = BlockWithTransactionWitnessOverTheLegacyLimits(currentHeight + 3);
             ScheduleIara(system, block.Index);
 
             Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, block));
@@ -777,12 +826,12 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TransactionWitnessOverTheDefaultLimitsIsNotJudgedWhileIaraIsNotScheduled()
+        public void TransactionWitnessOverTheLegacyLimitsIsNotJudgedWhileIaraIsNotScheduled()
         {
             var system = TestBlockchain.GetSystem();
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            var block = BlockWithTransactionWitnessOverTheLegacyLimits(currentHeight + 3);
 
             // The node has not persisted the block that schedules Iara yet, so it cannot know whether the
             // hardfork is active for a block this far ahead: the block waits, as any other does.
@@ -792,12 +841,12 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TransactionWitnessOverTheDefaultLimitsIsNotJudgedWhileIaraCanBeRescheduledEarlier()
+        public void TransactionWitnessOverTheLegacyLimitsIsNotJudgedWhileIaraCanBeRescheduledEarlier()
         {
             var system = TestBlockchain.GetSystem();
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 3);
+            var block = BlockWithTransactionWitnessOverTheLegacyLimits(currentHeight + 3);
             ScheduleIara(system, currentHeight + 10);
 
             // An earlier unpersisted block can reschedule Iara via ActivateHardfork to activate at or before
@@ -808,14 +857,14 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void TransactionWitnessOverTheDefaultLimitsIsReportedAgainstTheNodeThatSentTheBlock()
+        public void TransactionWitnessOverTheLegacyLimitsIsReportedAgainstTheNodeThatSentTheBlock()
         {
             var system = TestBlockchain.GetSystem();
             ScheduleIara(system, uint.MaxValue);
             var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system));
             var node = CreateTestProbe();
             var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
-            var block = BlockWithTransactionWitnessOverTheDefaultLimits(currentHeight + 1);
+            var block = BlockWithTransactionWitnessOverTheLegacyLimits(currentHeight + 1);
 
             // The hash of a block leaves the witnesses of its transactions out, so a copy with such a witness
             // can be made from an honest block. Only the node that sent this copy is at fault.

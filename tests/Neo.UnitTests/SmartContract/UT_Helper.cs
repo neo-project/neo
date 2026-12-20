@@ -220,7 +220,7 @@ namespace Neo.UnitTests.SmartContract
             }
 
             // In-process API consistency between fast-path Transaction.Verify and NeoVM VerifyWitnesses
-            // (note: wire deserialization caps Witness.VerificationScript at Witness.MaxVerificationScript = 1024 bytes).
+            // (note: before HF_Iara the witness verification script is gated at Witness.MaxLegacyVerificationScript = 1024 bytes).
             var invalidN128 = BuildRawMultiSigScript([(byte)OpCode.PUSH1], encodedPubKey, 128, [(byte)OpCode.PUSHINT8, 0x80]);
             var snapshot = _snapshotCache.CloneCache();
             var account = invalidN128.ToScriptHash();
@@ -248,7 +248,7 @@ namespace Neo.UnitTests.SmartContract
             snapshot.Add(key, new StorageItem(new AccountState { Balance = 10_00000000 }));
 
             Assert.IsFalse(tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, 1_00000000));
-            // The 128-key script is larger than Witness.MaxVerificationScript, so before HF_Iara the transaction is
+            // The 128-key script is larger than Witness.MaxLegacyVerificationScript, so before HF_Iara the transaction is
             // rejected as oversized before the VM runs; the VM-level rejection is asserted above.
             Assert.AreEqual(VerifyResult.OverSize, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));
             Assert.AreEqual(VerifyResult.OverSize, tx.Verify(TestProtocolSettings.Default, snapshot, new TransactionVerificationContext(), []));

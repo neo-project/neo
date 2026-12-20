@@ -299,6 +299,11 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache, long datoshi = MaxVerificationGas)
         {
             if (Witness is null) return false;
+            // The witness deserializer reads up to the wider limits, so before HF_Iara the size has to be
+            // gated here: an unupgraded node cannot deserialize a witness over the legacy limits, and accepting
+            // one would split the chain. A header built in memory never went through deserialization either.
+            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
+            if (iaraEnabled ? Witness.ExceedsScriptLimits() : Witness.ExceedsLegacyScriptLimits()) return false;
             if (Version == 0)
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 

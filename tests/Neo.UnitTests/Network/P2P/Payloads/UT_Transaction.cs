@@ -128,19 +128,19 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Script = new byte[] { 0x01 },
                 Witnesses = [new Witness
                 {
-                    InvocationScript = new byte[Witness.MaxTransactionInvocationScript],
+                    InvocationScript = new byte[Witness.MaxInvocationScript],
                     VerificationScript = new byte[10]
                 }]
             };
             Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
 
-            // A transaction witness may carry an invocation script of up to MaxTransactionInvocationScript.
+            // A witness may carry an invocation script of up to MaxInvocationScript.
             var bytes = tx.ToArray();
             var copy = bytes.AsSerializable<Transaction>();
-            Assert.AreEqual(Witness.MaxTransactionInvocationScript, copy.Witnesses[0].InvocationScript.Length);
+            Assert.AreEqual(Witness.MaxInvocationScript, copy.Witnesses[0].InvocationScript.Length);
 
             // One byte more is rejected.
-            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxTransactionInvocationScript + 1];
+            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript + 1];
             Assert.ThrowsExactly<FormatException>(() => _ = tx.ToArray().AsSerializable<Transaction>());
         }
 
@@ -1012,14 +1012,14 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     }
                 ],
                 Script = new byte[] { (byte)OpCode.PUSH1 },
-                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1], VerificationScript = new byte[10] }],
+                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1], VerificationScript = new byte[10] }],
             };
 
-            // The wider transaction witness limits only apply from Iara.
+            // The wider witness limits only apply from Iara.
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
-            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxLegacyVerificationScript + 1] }];
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
@@ -1027,13 +1027,13 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             snapshotCache.Add(
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(height + 1));
-            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1], VerificationScript = new byte[10] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1], VerificationScript = new byte[10] }];
             Assert.AreNotEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
 
         [TestMethod]
-        public void Transaction_WitnessOverTheTransactionLimit_IsRejectedFromIara()
+        public void Transaction_WitnessOverTheScriptLimit_IsRejectedFromIara()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
@@ -1058,7 +1058,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     }
                 ],
                 Script = new byte[] { (byte)OpCode.PUSH1 },
-                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript + 1], VerificationScript = new byte[10] }],
+                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1], VerificationScript = new byte[10] }],
             };
 
             // This transaction was built in memory and never went through deserialization, so the wider
@@ -1067,12 +1067,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
             // One byte over the verification ceiling is rejected as well.
-            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxTransactionVerificationScript + 1] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
             // Exactly at the ceiling is allowed.
-            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript], VerificationScript = new byte[Witness.MaxTransactionVerificationScript] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript], VerificationScript = new byte[Witness.MaxVerificationScript] }];
             Assert.AreNotEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
@@ -1109,8 +1109,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             // signing does. Neither witness exceeds its own limit, but together they push the transaction
             // over MaxTransactionSize, and the cached size no longer reflects it.
             Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
-            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxTransactionInvocationScript];
-            tx.Witnesses[0].VerificationScript = new byte[Witness.MaxTransactionVerificationScript];
+            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript];
+            tx.Witnesses[0].VerificationScript = new byte[Witness.MaxVerificationScript];
             // VerifyStateDependent is judged on its own first: callers may invoke it without
             // VerifyStateIndependent, so it must not rely on a size another method refreshed.
             Assert.AreEqual(VerifyResult.OverSize,

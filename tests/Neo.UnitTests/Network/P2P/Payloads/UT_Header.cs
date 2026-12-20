@@ -194,5 +194,47 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsFalse(overLimit.Verify(settings, snapshot));
             Assert.IsFalse(overLimit.Verify(settings, snapshot, cache));
         }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheLegacyLimits_IsRejectedBeforeIara()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+            TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
+
+            Header CreateHeader(byte[] invocation)
+            {
+                var header = TestUtils.MakeHeader(snapshot, previous.Hash);
+                header.Version = 0;
+                header.Timestamp = previous.Timestamp + 1;
+                header.Witness = new Witness
+                {
+                    InvocationScript = invocation,
+                    VerificationScript = previous.Witness.VerificationScript
+                };
+                return header;
+            }
+
+            // The verification script returns true, so a witness within the legacy limits verifies.
+            Assert.IsTrue(CreateHeader(Array.Empty<byte>()).Verify(settings, snapshot));
+
+            // A witness whose invocation is over the legacy limits still verifies cryptographically, but before
+            // Iara it is rejected: an unupgraded node could not even have deserialized it.
+            using var large = new ScriptBuilder();
+            large.EmitPush(new byte[Witness.MaxLegacyInvocationScript + 1]);
+            large.Emit(OpCode.DROP);
+            var overLegacy = CreateHeader(large.ToArray());
+            Assert.IsFalse(overLegacy.Verify(settings, snapshot));
+
+            // From Iara the wider limits apply, so the same witness is accepted.
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(overLegacy.Index));
+            Assert.IsTrue(overLegacy.Verify(settings, snapshot));
+        }
     }
 }
