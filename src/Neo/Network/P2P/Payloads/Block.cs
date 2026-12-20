@@ -179,8 +179,8 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
-        /// Determines whether any transaction script or witness is over the default limits, which a
-        /// transaction may exceed only from <see cref="Hardfork.HF_Iara"/>.
+        /// Determines whether any transaction is over its total size limit or its script or witness is over the
+        /// default limits, which a transaction may exceed only from <see cref="Hardfork.HF_Iara"/>.
         /// </summary>
         /// <remarks>
         /// The transactions of a block are not verified one by one, so before that height this is the only
@@ -188,12 +188,12 @@ namespace Neo.Network.P2P.Payloads
         /// deserialized. Whether the hardfork is active for the block is decided by the caller, because
         /// that depends on the state of the node at the time.
         /// </remarks>
-        /// <returns><see langword="true"/> if any transaction script or witness is over the default limits; otherwise, <see langword="false"/>.</returns>
+        /// <returns><see langword="true"/> if any transaction is over its total size limit or its script or witness is over the default limits; otherwise, <see langword="false"/>.</returns>
         internal bool HasTransactionOverDefaultScriptLimits()
         {
             foreach (var tx in Transactions)
             {
-                if (tx.Script.Length > ushort.MaxValue)
+                if (tx.Size > Transaction.MaxTransactionSize || tx.Script.Length > ushort.MaxValue)
                     return true;
                 foreach (var witness in tx.Witnesses)
                     if (witness.ExceedsDefaultScriptLimits())
@@ -204,8 +204,8 @@ namespace Neo.Network.P2P.Payloads
         }
 
         /// <summary>
-        /// Determines whether any transaction script or witness is over the transaction limits, which apply
-        /// from <see cref="Hardfork.HF_Iara"/>.
+        /// Determines whether any transaction is over its total size limit or its script or witness is over the
+        /// transaction limits, which apply from <see cref="Hardfork.HF_Iara"/>.
         /// </summary>
         /// <remarks>
         /// The transactions of a block are not verified one by one, so this is the check that keeps a node from
@@ -213,12 +213,12 @@ namespace Neo.Network.P2P.Payloads
         /// was built in memory and never went through deserialization. Whether the hardfork is active for the
         /// block is decided by the caller, because that depends on the state of the node at the time.
         /// </remarks>
-        /// <returns><see langword="true"/> if any transaction script or witness is over the transaction limits; otherwise, <see langword="false"/>.</returns>
+        /// <returns><see langword="true"/> if any transaction is over its total size limit or its script or witness is over the transaction limits; otherwise, <see langword="false"/>.</returns>
         internal bool HasTransactionOverTransactionScriptLimits()
         {
             foreach (var tx in Transactions)
             {
-                if (tx.Script.Length > Transaction.MaxTransactionSize)
+                if (tx.Size > Transaction.MaxTransactionSize)
                     return true;
                 foreach (var witness in tx.Witnesses)
                     if (witness.ExceedsTransactionScriptLimits())

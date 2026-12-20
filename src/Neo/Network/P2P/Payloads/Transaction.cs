@@ -170,8 +170,8 @@ namespace Neo.Network.P2P.Payloads
         /// <summary>
         /// Reads the witnesses of a transaction. Unlike the witnesses of the other payloads, a transaction
         /// witness may carry an invocation script of up to <see cref="Witness.MaxTransactionInvocationScript"/>
-        /// bytes, because it has to be able to hold a post-quantum signature. The verification script keeps
-        /// <see cref="Witness.MaxVerificationScript"/>.
+        /// bytes and a verification script of up to <see cref="Witness.MaxTransactionVerificationScript"/>
+        /// bytes, because it has to be able to hold a post-quantum signature or public key.
         /// </summary>
         /// <param name="reader">The reader to read from.</param>
         /// <param name="maxCount">The maximum number of witnesses.</param>
@@ -182,7 +182,7 @@ namespace Neo.Network.P2P.Payloads
             for (int i = 0; i < witnesses.Length; i++)
             {
                 witnesses[i] = new Witness();
-                witnesses[i].Deserialize(ref reader, Witness.MaxTransactionInvocationScript, Witness.MaxVerificationScript);
+                witnesses[i].Deserialize(ref reader, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
             }
             return witnesses;
         }
@@ -360,12 +360,16 @@ namespace Neo.Network.P2P.Payloads
                 return VerifyResult.Expired;
             if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
                 return VerifyResult.NotYetValid;
+            // The total size limit applies regardless of the hardfork, and callers may invoke this method
+            // without VerifyStateIndependent, so it is enforced here as well.
+            if (Size > MaxTransactionSize)
+                return VerifyResult.OverSize;
             // The script and witness limits depend on HF_Iara for the block the transaction goes into: the
             // next one. Before it they have to stay within the limits an unupgraded node deserializes, so a
             // node that has not activated the hardfork never accepts a transaction that an unupgraded node
             // could not even have deserialized. From it the wider limits apply, but they are still a ceiling:
             // a transaction built in memory never went through deserialization, so the limits have to be
-            // enforced here as well. The script is then bounded by MaxTransactionSize through the size check.
+            // enforced here as well.
             bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
             if (!iaraEnabled && Script.Length > ushort.MaxValue)
                 return VerifyResult.OverSize;

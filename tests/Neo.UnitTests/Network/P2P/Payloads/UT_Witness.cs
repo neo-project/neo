@@ -160,29 +160,32 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void VerificationScriptKeepsTheDefaultLimit()
+        public void MaxTransactionVerificationScript()
         {
             var witness = new Witness
             {
                 InvocationScript = new byte[10],
-                VerificationScript = new byte[Witness.MaxVerificationScript]
+                VerificationScript = new byte[Witness.MaxTransactionVerificationScript]
             };
             var bytes = witness.ToArray();
 
-            // The verification script keeps MaxVerificationScript even with the transaction limits: a public
-            // key too large for it is registered on-chain and the account is a deployed contract.
-            var copy = DeserializeWithLimits(bytes, Witness.MaxTransactionInvocationScript, Witness.MaxVerificationScript);
-            Assert.AreEqual(Witness.MaxVerificationScript, copy.VerificationScript.Length);
+            // A transaction witness may carry a verification script of up to MaxTransactionVerificationScript,
+            // enough for a Falcon-padded-1024 public key and the logic to verify its signature.
+            var copy = DeserializeWithLimits(bytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript);
+            Assert.AreEqual(Witness.MaxTransactionVerificationScript, copy.VerificationScript.Length);
 
             // One byte more is rejected.
             var tooLarge = new Witness
             {
                 InvocationScript = new byte[10],
-                VerificationScript = new byte[Witness.MaxVerificationScript + 1]
+                VerificationScript = new byte[Witness.MaxTransactionVerificationScript + 1]
             };
             var tooLargeBytes = tooLarge.ToArray();
             Assert.ThrowsExactly<FormatException>(() =>
-                _ = DeserializeWithLimits(tooLargeBytes, Witness.MaxTransactionInvocationScript, Witness.MaxVerificationScript));
+                _ = DeserializeWithLimits(tooLargeBytes, Witness.MaxTransactionInvocationScript, Witness.MaxTransactionVerificationScript));
+
+            // Every other payload keeps MaxVerificationScript.
+            Assert.ThrowsExactly<FormatException>(() => _ = bytes.AsSerializable<Witness>());
         }
 
         private static Witness MakeWitnessWithValues(int lenghtInvocation, int lengthVerification)

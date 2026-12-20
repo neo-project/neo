@@ -314,9 +314,14 @@ namespace Neo.SmartContract
         {
             if (key.Length > MaxStorageKeySize)
                 throw new ArgumentException($"Key length {key.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(key));
-            int maxValueSize = IsHardforkEnabled(Hardfork.HF_Iara) ? MaxStorageValueSizeFromIara : MaxStorageValueSize;
-            if (value.Length > maxValueSize)
-                throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {maxValueSize} bytes.", nameof(value));
+            // The hardfork only has to be consulted when the value is beyond the legacy limit, which keeps
+            // the common path of small writes free of the hardfork lookup.
+            if (value.Length > MaxStorageValueSize)
+            {
+                int maxValueSize = IsHardforkEnabled(Hardfork.HF_Iara) ? MaxStorageValueSizeFromIara : MaxStorageValueSize;
+                if (value.Length > maxValueSize)
+                    throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {maxValueSize} bytes.", nameof(value));
+            }
             if (context.IsReadOnly) throw new ArgumentException("StorageContext is read-only", nameof(context));
 
             StorageKey skey = new()

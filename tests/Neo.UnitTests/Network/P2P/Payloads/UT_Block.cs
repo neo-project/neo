@@ -211,6 +211,10 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             block.Transactions[0].Witnesses = [];
             block.Transactions[0].Script = new byte[ushort.MaxValue + 1];
             Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
+
+            // A transaction over the total size limit is reported as well.
+            block.Transactions[0].Script = new byte[Transaction.MaxTransactionSize];
+            Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
         }
 
         [TestMethod]
@@ -227,19 +231,25 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             ];
             Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
 
-            // The verification script keeps the default limit.
+            // The verification script may be wider from Iara, but it is still a ceiling.
             block.Transactions[0].Witnesses =
             [
-                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxVerificationScript + 1] }
+                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript + 1] }
             ];
             Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
 
             // Exactly at the ceilings is allowed.
             block.Transactions[0].Witnesses =
             [
-                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript], VerificationScript = new byte[WitnessPayload.MaxVerificationScript] }
+                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript], VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript] }
             ];
             Assert.IsFalse(block.HasTransactionOverTransactionScriptLimits());
+
+            // A transaction over the total size limit is reported even when its script and witnesses are
+            // within their own limits.
+            block.Transactions[0].Witnesses = [];
+            block.Transactions[0].Script = new byte[Transaction.MaxTransactionSize];
+            Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
         }
 
         [TestMethod]

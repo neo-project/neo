@@ -1066,13 +1066,13 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
-            // The verification script keeps the default limit even from Iara.
-            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
+            // One byte over the verification ceiling is rejected as well.
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxTransactionVerificationScript + 1] }];
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
             // Exactly at the ceiling is allowed.
-            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript], VerificationScript = new byte[Witness.MaxVerificationScript] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript], VerificationScript = new byte[Witness.MaxTransactionVerificationScript] }];
             Assert.AreNotEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
@@ -1122,6 +1122,49 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
             var copy = tx.ToArray().AsSerializable<Transaction>();
             Assert.AreEqual(66581, copy.Script.Length);
+        }
+
+        [TestMethod]
+        public void Transaction_OverMaxTransactionSize_IsRejectedByStateDependentVerification()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[66581],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Grow the script until the whole transaction is exactly MaxTransactionSize bytes. The script
+            // itself stays within its own limit, so only the total size check can reject one byte more.
+            int overhead = tx.Size - 66581;
+            tx.Script = new byte[Transaction.MaxTransactionSize - overhead];
+            Assert.AreEqual(Transaction.MaxTransactionSize, tx.Size);
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // Callers may invoke VerifyStateDependent without VerifyStateIndependent, so the total size
+            // limit has to be enforced here as well.
+            tx.Script = new byte[Transaction.MaxTransactionSize - overhead + 1];
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
 
         [TestMethod]

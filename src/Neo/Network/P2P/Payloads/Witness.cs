@@ -35,15 +35,27 @@ namespace Neo.Network.P2P.Payloads
         /// </summary>
         /// <remarks>
         /// A transaction witness has to be able to carry one post-quantum signature as a single data push:
-        /// a Falcon-padded-1024 signature is 1,280 bytes, beyond <see cref="MaxInvocationScript"/>. The limit
-        /// is the smallest multiple of 512 bytes that holds its 1,283-byte push. Public keys stay out of the
-        /// witness: a key too large for <see cref="MaxVerificationScript"/> is registered on-chain and the
-        /// account is a deployed contract used as the signer. Only transactions use this limit; the witness
-        /// of a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A
-        /// transaction is still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest
+        /// a Falcon-padded-1024 signature is 1,280 bytes and its push takes 1,283 bytes, beyond
+        /// <see cref="MaxInvocationScript"/>. The limit is 2 KiB. Only transactions use this limit; the
+        /// witness of a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>.
+        /// A transaction is still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest
         /// transaction on the wire does not grow; a single witness may just take up more of it.
         /// </remarks>
-        public const int MaxTransactionInvocationScript = 1536;
+        public const int MaxTransactionInvocationScript = 2048;
+
+        /// <summary>
+        /// The maximum length of the verification script of a <see cref="Transaction"/> witness.
+        /// </summary>
+        /// <remarks>
+        /// A Falcon-padded-1024 account can embed its public key directly in the verification script: the
+        /// 1,796-byte push of the key plus the logic to build the signed message and call
+        /// CryptoLib.verifyWithFalconPadded1024 takes about 1,879 bytes, beyond <see cref="MaxVerificationScript"/>
+        /// but within the 2 KiB limit. A key too large for it, such as the 66,576-byte UOV-Is-pkc public key,
+        /// is registered on-chain instead and the account is a deployed contract used as the signer. Only
+        /// transactions use this limit; the witness of a block header or of an extensible payload keeps
+        /// <see cref="MaxVerificationScript"/>.
+        /// </remarks>
+        public const int MaxTransactionVerificationScript = 2048;
 
         /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
@@ -105,18 +117,13 @@ namespace Neo.Network.P2P.Payloads
         /// Determines whether this witness exceeds the transaction script limits, which apply to a
         /// <see cref="Transaction"/> witness from <see cref="Hardfork.HF_Iara"/>.
         /// </summary>
-        /// <remarks>
-        /// Only the invocation script is widened, to hold one post-quantum signature. The verification
-        /// script keeps <see cref="MaxVerificationScript"/>: a public key too large for it is registered
-        /// on-chain and the account is a deployed contract used as the signer.
-        /// </remarks>
         /// <returns>
         /// <see langword="true"/> if the invocation script is longer than <see cref="MaxTransactionInvocationScript"/>
-        /// or the verification script is longer than <see cref="MaxVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// or the verification script is longer than <see cref="MaxTransactionVerificationScript"/>; otherwise, <see langword="false"/>.
         /// </returns>
         internal bool ExceedsTransactionScriptLimits()
         {
-            return InvocationScript.Length > MaxTransactionInvocationScript || VerificationScript.Length > MaxVerificationScript;
+            return InvocationScript.Length > MaxTransactionInvocationScript || VerificationScript.Length > MaxTransactionVerificationScript;
         }
 
         void ISerializable.Serialize(BinaryWriter writer)
