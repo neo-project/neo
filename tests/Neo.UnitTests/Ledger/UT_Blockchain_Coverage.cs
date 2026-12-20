@@ -355,7 +355,7 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
-        public void Relay_CachedSuccessorIsJudgedAfterThePrecedingBlockRescheduledIara()
+        public void Relay_CachedSuccessorFollowsRescheduledIara()
         {
             var sender = CreateTestProbe();
             var (system, key, settings, consensus) = CreateChain(sender);
