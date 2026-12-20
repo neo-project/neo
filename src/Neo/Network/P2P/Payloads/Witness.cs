@@ -34,28 +34,16 @@ namespace Neo.Network.P2P.Payloads
         /// The maximum length of the invocation script of a <see cref="Transaction"/> witness.
         /// </summary>
         /// <remarks>
-        /// A transaction witness has to be able to carry one post-quantum public key or signature as a single
-        /// data push: UOV-Is-pkc needs a 66,576-byte public key and Falcon-padded-1024 a 1,280-byte signature,
-        /// both far beyond <see cref="MaxInvocationScript"/>. Only transactions use this limit; the witness of
-        /// a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A transaction is
-        /// still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest transaction on the wire
-        /// does not grow; a single witness may just take up more of it. The limit is the smallest multiple of
-        /// 512 bytes that holds the 66,581-byte push of a UOV-Is-pkc public key.
+        /// A transaction witness has to be able to carry one post-quantum signature as a single data push:
+        /// a Falcon-padded-1024 signature is 1,280 bytes, beyond <see cref="MaxInvocationScript"/>. The limit
+        /// is the smallest multiple of 512 bytes that holds its 1,283-byte push. Public keys stay out of the
+        /// witness: a key too large for <see cref="MaxVerificationScript"/> is registered on-chain and the
+        /// account is a deployed contract used as the signer. Only transactions use this limit; the witness
+        /// of a block header or of an extensible payload keeps <see cref="MaxInvocationScript"/>. A
+        /// transaction is still bounded by <see cref="Transaction.MaxTransactionSize"/>, so the largest
+        /// transaction on the wire does not grow; a single witness may just take up more of it.
         /// </remarks>
-        public const int MaxTransactionInvocationScript = 67072;
-
-        /// <summary>
-        /// The maximum length of the verification script of a <see cref="Transaction"/> witness.
-        /// </summary>
-        /// <remarks>
-        /// A post-quantum account that keeps its public key in the verification script needs more than
-        /// <see cref="MaxVerificationScript"/>: pushing a Falcon-padded-1024 public key takes 1,796 bytes and
-        /// pushing a UOV-Is-pkc public key 66,581 bytes, both beyond 1,024. Only transactions use this limit;
-        /// the witness of a block header or of an extensible payload keeps <see cref="MaxVerificationScript"/>.
-        /// The limit is the smallest multiple of 512 bytes that holds the 66,581-byte push of a UOV-Is-pkc public
-        /// key.
-        /// </remarks>
-        public const int MaxTransactionVerificationScript = 67072;
+        public const int MaxTransactionInvocationScript = 1536;
 
         /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
@@ -117,13 +105,18 @@ namespace Neo.Network.P2P.Payloads
         /// Determines whether this witness exceeds the transaction script limits, which apply to a
         /// <see cref="Transaction"/> witness from <see cref="Hardfork.HF_Iara"/>.
         /// </summary>
+        /// <remarks>
+        /// Only the invocation script is widened, to hold one post-quantum signature. The verification
+        /// script keeps <see cref="MaxVerificationScript"/>: a public key too large for it is registered
+        /// on-chain and the account is a deployed contract used as the signer.
+        /// </remarks>
         /// <returns>
         /// <see langword="true"/> if the invocation script is longer than <see cref="MaxTransactionInvocationScript"/>
-        /// or the verification script is longer than <see cref="MaxTransactionVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// or the verification script is longer than <see cref="MaxVerificationScript"/>; otherwise, <see langword="false"/>.
         /// </returns>
         internal bool ExceedsTransactionScriptLimits()
         {
-            return InvocationScript.Length > MaxTransactionInvocationScript || VerificationScript.Length > MaxTransactionVerificationScript;
+            return InvocationScript.Length > MaxTransactionInvocationScript || VerificationScript.Length > MaxVerificationScript;
         }
 
         void ISerializable.Serialize(BinaryWriter writer)

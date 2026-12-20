@@ -188,24 +188,58 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void HasTransactionWitnessOverDefaultScriptLimits()
+        public void HasTransactionOverDefaultScriptLimits()
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache();
             var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
-            Assert.IsFalse(block.HasTransactionWitnessOverDefaultScriptLimits());
+            Assert.IsFalse(block.HasTransactionOverDefaultScriptLimits());
 
             // A transaction witness over the default script limits is reported, whether it is one byte over
-            // or within the wider limits that apply from Iara.
+            // or within the wider invocation limit that applies from Iara.
             block.Transactions[0].Witnesses =
             [
                 new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxInvocationScript + 1] }
             ];
-            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
+            Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
             block.Transactions[0].Witnesses =
             [
-                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript] }
+                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxVerificationScript + 1] }
             ];
-            Assert.IsTrue(block.HasTransactionWitnessOverDefaultScriptLimits());
+            Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
+
+            // A transaction script over the legacy limit is reported as well.
+            block.Transactions[0].Witnesses = [];
+            block.Transactions[0].Script = new byte[ushort.MaxValue + 1];
+            Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
+        }
+
+        [TestMethod]
+        public void HasTransactionOverTransactionScriptLimits()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
+            Assert.IsFalse(block.HasTransactionOverTransactionScriptLimits());
+
+            // The invocation script may be wider from Iara, but it is still a ceiling.
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript + 1] }
+            ];
+            Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
+
+            // The verification script keeps the default limit.
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { VerificationScript = new byte[WitnessPayload.MaxVerificationScript + 1] }
+            ];
+            Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
+
+            // Exactly at the ceilings is allowed.
+            block.Transactions[0].Witnesses =
+            [
+                new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript], VerificationScript = new byte[WitnessPayload.MaxVerificationScript] }
+            ];
+            Assert.IsFalse(block.HasTransactionOverTransactionScriptLimits());
         }
 
         [TestMethod]

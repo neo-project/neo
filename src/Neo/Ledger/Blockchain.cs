@@ -159,7 +159,7 @@ namespace Neo.Ledger
                     // postponed by one of the imported blocks, from then on it is fixed.
                     if (!iaraEnabled)
                         iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
-                    if (iaraEnabled ? block.HasTransactionWitnessOverTransactionScriptLimits() : block.HasTransactionWitnessOverDefaultScriptLimits())
+                    if (iaraEnabled ? block.HasTransactionOverTransactionScriptLimits() : block.HasTransactionOverDefaultScriptLimits())
                         throw new InvalidOperationException();
                     if (!block.Verify(_system.Settings, _system.StoreView))
                         throw new InvalidOperationException();
@@ -171,14 +171,14 @@ namespace Neo.Ledger
         }
 
         /// <summary>
-        /// Determines whether the transaction witnesses of a block are within the limits that apply to it: the
-        /// default script limits before <see cref="Hardfork.HF_Iara"/>, the wider transaction script limits from it.
+        /// Determines whether the transaction scripts and witnesses of a block are within the limits that apply
+        /// to it: the default limits before <see cref="Hardfork.HF_Iara"/>, the wider transaction limits from it.
         /// </summary>
-        private bool VerifyTransactionWitnesses(Block block, DataCache snapshot)
+        private bool VerifyTransactionScriptLimits(Block block, DataCache snapshot)
         {
             return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
-                ? !block.HasTransactionWitnessOverTransactionScriptLimits()
-                : !block.HasTransactionWitnessOverDefaultScriptLimits();
+                ? !block.HasTransactionOverTransactionScriptLimits()
+                : !block.HasTransactionOverDefaultScriptLimits();
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
@@ -349,10 +349,10 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
-            // A transaction witness may exceed the default script limits only from HF_Iara. Because an earlier
+            // A transaction script or witness may exceed the default limits only from HF_Iara. Because an earlier
             // unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only judge
             // a block when it is the next one to be persisted; cached successors are checked in the persist loop.
-            if (block.Index == currentHeight + 1 && !VerifyTransactionWitnesses(block, snapshot))
+            if (block.Index == currentHeight + 1 && !VerifyTransactionScriptLimits(block, snapshot))
                 return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
             {
@@ -401,7 +401,7 @@ namespace Neo.Ledger
                 {
                     // The first block was checked when it was received. The cached ones that follow it are checked
                     // here against the latest store state, now that preceding blocks have been persisted.
-                    if (blockToPersist != block && !VerifyTransactionWitnesses(blockToPersist, _system.StoreView))
+                    if (blockToPersist != block && !VerifyTransactionScriptLimits(blockToPersist, _system.StoreView))
                     {
                         // The copy kept for the hash is the one that failed: drop it and report its sender
                         // without blaming the valid block that triggered persistence.

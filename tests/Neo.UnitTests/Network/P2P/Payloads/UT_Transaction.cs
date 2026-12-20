@@ -1066,14 +1066,62 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
-            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxTransactionVerificationScript + 1] }];
+            // The verification script keeps the default limit even from Iara.
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
             Assert.AreEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
 
             // Exactly at the ceiling is allowed.
-            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript], VerificationScript = new byte[10] }];
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript], VerificationScript = new byte[Witness.MaxVerificationScript] }];
             Assert.AreNotEqual(VerifyResult.OverSize,
                 tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Transaction_ScriptOverTheLegacyLimit_IsRejectedBeforeIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[ushort.MaxValue + 1],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Before Iara the script has to stay within the limit an unupgraded node deserializes, even
+            // though this transaction was built in memory.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // Exactly at the legacy limit is allowed.
+            tx.Script = new byte[ushort.MaxValue];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // From Iara the script may be as large as MaxTransactionSize, enough to push a UOV-Is-pkc
+            // public key (66,581 bytes) to register it on-chain.
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            tx.Script = new byte[66581];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+            var copy = tx.ToArray().AsSerializable<Transaction>();
+            Assert.AreEqual(66581, copy.Script.Length);
         }
 
         [TestMethod]
