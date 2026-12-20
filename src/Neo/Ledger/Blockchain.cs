@@ -177,14 +177,15 @@ namespace Neo.Ledger
         }
 
         /// <summary>
-        /// Determines whether the transaction scripts and witnesses of a block are within the limits that apply
-        /// to it: the legacy limits before <see cref="Hardfork.HF_Iara"/>, the wider script limits from it.
+        /// Determines whether the scripts and witnesses of a block, its header's included, are within the limits
+        /// that apply to it: the legacy limits before <see cref="Hardfork.HF_Iara"/>, the wider script limits from it.
         /// </summary>
-        private bool VerifyTransactionScriptLimits(Block block, DataCache snapshot)
+        private bool VerifyBlockScriptLimits(Block block, DataCache snapshot)
         {
-            return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
-                ? !block.HasTransactionOverScriptLimits()
-                : !block.HasTransactionOverLegacyScriptLimits();
+            bool iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index);
+            if (iaraEnabled ? block.Header.Witness.ExceedsScriptLimits() : block.Header.Witness.ExceedsLegacyScriptLimits())
+                return false;
+            return iaraEnabled ? !block.HasTransactionOverScriptLimits() : !block.HasTransactionOverLegacyScriptLimits();
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
@@ -368,16 +369,16 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
-            // A transaction over the absolute ceilings is invalid in every hardfork state. Reject it before
-            // it can take a cache slot away from an honest copy of the same hash.
-            if (block.HasTransactionOverScriptLimits())
+            // A transaction or header witness over the absolute ceilings is invalid in every hardfork state.
+            // Reject it before it can take a cache slot away from an honest copy of the same hash.
+            if (block.HasTransactionOverScriptLimits() || block.Header.Witness.ExceedsScriptLimits())
                 return (VerifyResult.Invalid, source);
-            // A transaction script or witness may exceed the legacy limits only from HF_Iara. Because an earlier
-            // unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only judge
-            // a block against the legacy limits when it is the next one to be persisted; cached successors are
+            // A script or witness, the header's included, may exceed the legacy limits only from HF_Iara. Because
+            // an earlier unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only
+            // judge a block against the legacy limits when it is the next one to be persisted; cached successors are
             // checked in the persist loop. Once HF_Iara is active it cannot be postponed, so the check above
             // already covers every later block.
-            if (block.Index == currentHeight + 1 && !VerifyTransactionScriptLimits(block, snapshot))
+            if (block.Index == currentHeight + 1 && !VerifyBlockScriptLimits(block, snapshot))
                 return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
             {
@@ -440,12 +441,15 @@ namespace Neo.Ledger
                     var persistBlock = blockToPersist;
                     // The first block was checked when it was received. The cached ones that follow it are checked
                     // here against the latest store state, now that preceding blocks have been persisted.
-                    if (blockToPersist != block && !VerifyTransactionScriptLimits(blockToPersist, _system.StoreView))
+                    if (blockToPersist != block && !VerifyBlockScriptLimits(blockToPersist, _system.StoreView))
                     {
                         // The cached copy fails the applicable limits. A fallback copy within the legacy limits
                         // may have been kept for the same hash: it is the one the chain requires before HF_Iara.
-                        if (_blockCacheFallback.TryGetValue(blockToPersist.Hash, out var fallback) && VerifyTransactionScriptLimits(fallback.Block, _system.StoreView))
+                        if (_blockCacheFallback.TryGetValue(blockToPersist.Hash, out var fallback) && VerifyBlockScriptLimits(fallback.Block, _system.StoreView))
                         {
+                            // The copy that failed is still reported against its own sender, as when there is
+                            // no fallback: persisting the other copy does not make this one valid.
+                            Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
                             persistBlock = fallback.Block;
                             _blockCache[blockToPersist.Hash] = fallback;
                             _blockCacheFallback.Remove(blockToPersist.Hash);

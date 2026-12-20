@@ -235,6 +235,49 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(overLegacy.Index));
             Assert.IsTrue(overLegacy.Verify(settings, snapshot));
+
+            // Past the wider limits the witness is rejected even after Iara.
+            using var tooLarge = new ScriptBuilder();
+            tooLarge.EmitPush(new byte[Witness.MaxInvocationScript + 1]);
+            tooLarge.Emit(OpCode.DROP);
+            Assert.IsFalse(CreateHeader(tooLarge.ToArray()).Verify(settings, snapshot));
+        }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheLegacyLimits_IsNotJudgedWhileTheParentIsNotPersisted()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+
+            using var large = new ScriptBuilder();
+            large.EmitPush(new byte[Witness.MaxLegacyInvocationScript + 1]);
+            large.Emit(OpCode.DROP);
+            var overLegacy = TestUtils.MakeHeader(null, previous.Hash);
+            overLegacy.Index = 2;
+            overLegacy.Version = 0;
+            overLegacy.Timestamp = previous.Timestamp + 1;
+            overLegacy.Witness = new Witness
+            {
+                InvocationScript = large.ToArray(),
+                VerificationScript = previous.Witness.VerificationScript
+            };
+
+            // The parent is only held by the header cache, not persisted: an unpersisted block can still
+            // schedule or reschedule HF_Iara, so the size gate is deferred to persist time and the witness
+            // verifies. The state cannot judge the hardfork for this header yet.
+            using var headerCache = new HeaderCache();
+            Assert.IsTrue(headerCache.Add(previous));
+            Assert.IsTrue(overLegacy.Verify(settings, snapshot, headerCache));
+
+            // Once the parent is persisted the state can judge: before Iara the witness is over the legacy
+            // limits, so the same header is rejected.
+            TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
+            Assert.IsTrue(headerCache.TryRemoveFirst(out _));
+            Assert.IsFalse(overLegacy.Verify(settings, snapshot, headerCache));
         }
     }
 }

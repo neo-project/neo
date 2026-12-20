@@ -302,8 +302,15 @@ namespace Neo.Network.P2P.Payloads
             // The witness deserializer reads up to the wider limits, so before HF_Iara the size has to be
             // gated here: an unupgraded node cannot deserialize a witness over the legacy limits, and accepting
             // one would split the chain. A header built in memory never went through deserialization either.
-            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
-            if (iaraEnabled ? Witness.ExceedsScriptLimits() : Witness.ExceedsLegacyScriptLimits()) return false;
+            // The hardfork state can only be judged when the parent is already persisted, which is exactly when
+            // it is not held by the header cache: while it is, an unpersisted block can still schedule or
+            // reschedule HF_Iara, so the gate is deferred to the persist loop, which checks the header witness
+            // against the state at the persist height.
+            if (headerCache?[Index - 1] is null)
+            {
+                bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index);
+                if (iaraEnabled ? Witness.ExceedsScriptLimits() : Witness.ExceedsLegacyScriptLimits()) return false;
+            }
             if (Version == 0)
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 

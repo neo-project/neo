@@ -159,5 +159,41 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             tooLarge.Emit(OpCode.DROP);
             Assert.IsFalse(MakePayload(tooLarge.ToArray()).Verify(settings, snapshot, whitelist));
         }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheLegacyLimits_IsAcceptedWhenIaraActivatesAtTheNextHeight()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var verificationScript = new[] { (byte)OpCode.PUSH1 };
+            var sender = verificationScript.ToScriptHash();
+            var whitelist = new HashSet<UInt160> { sender };
+            uint height = NativeContract.Ledger.CurrentIndex(snapshot);
+
+            using var large = new ScriptBuilder();
+            large.EmitPush(new byte[Neo.Network.P2P.Payloads.Witness.MaxLegacyInvocationScript + 1]);
+            large.Emit(OpCode.DROP);
+            var overLegacy = new ExtensiblePayload
+            {
+                Category = "test",
+                ValidBlockStart = 0,
+                ValidBlockEnd = uint.MaxValue,
+                Sender = sender,
+                Data = new byte[] { 1 },
+                Witness = new Witness
+                {
+                    InvocationScript = large.ToArray(),
+                    VerificationScript = verificationScript
+                }
+            };
+
+            // The witness is verified at the height of the block being produced, height + 1, so Iara
+            // activating at that height already applies to this payload.
+            Assert.IsFalse(overLegacy.Verify(settings, snapshot, whitelist));
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            Assert.IsTrue(overLegacy.Verify(settings, snapshot, whitelist));
+        }
     }
 }
