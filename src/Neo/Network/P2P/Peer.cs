@@ -50,6 +50,7 @@ namespace Neo.Network.P2P
 
         internal const int MaxConnectionRetries = 3;
         internal const int MaxBackoffEntries = 1000;
+        internal const int MaxOverflowBackoffEntries = 1000;
         internal static readonly TimeSpan RetryBaseDelay = TimeSpan.FromSeconds(15);
         internal static readonly TimeSpan RetryEntryRetention = TimeSpan.FromMinutes(5);
         internal static readonly TimeSpan DefaultCooldownDuration = TimeSpan.FromMinutes(10);
@@ -65,10 +66,13 @@ namespace Neo.Network.P2P
         private readonly Dictionary<IPAddress, int> ConnectedAddresses = new();
 
         private readonly Dictionary<IPEndPoint, PeerRetryEntry> _peerBackoff = new();
+        private readonly Dictionary<IPEndPoint, DateTimeOffset> _overflowBackoff = new();
 
         internal virtual DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow;
 
         internal int BackoffCount => _peerBackoff.Count;
+
+        internal int OverflowBackoffCount => _overflowBackoff.Count;
 
         /// <summary>
         /// A dictionary that stores the connected nodes.
@@ -148,7 +152,8 @@ namespace Neo.Network.P2P
                         (p.Port != ListenerTcpPort || !s_localAddresses.Contains(p.Address)) &&
                         !ConnectedPeers.Values.Contains(p) &&
                         !ConnectingPeers.Contains(p) &&
-                        !_peerBackoff.ContainsKey(p));
+                        !_peerBackoff.ContainsKey(p) &&
+                        !_overflowBackoff.ContainsKey(p));
                 ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Union(candidates));
             }
         }
@@ -160,21 +165,35 @@ namespace Neo.Network.P2P
         /// <param name="isTrusted">Indicates whether the remote node is trusted. A trusted node will always be connected.</param>
         protected void ConnectToPeer(IPEndPoint endPoint, bool isTrusted = false)
         {
+            TryConnectToPeer(endPoint, isTrusted);
+        }
+
+        private bool TryConnectToPeer(IPEndPoint endPoint, bool isTrusted = false)
+        {
             endPoint = endPoint.UnMap();
             // If the address is the same, the ListenerTcpPort should be different, otherwise, return
-            if (endPoint.Port == ListenerTcpPort && s_localAddresses.Contains(endPoint.Address)) return;
+            if (endPoint.Port == ListenerTcpPort && s_localAddresses.Contains(endPoint.Address)) return false;
 
             if (isTrusted) TrustedIpAddresses.Add(endPoint.Address);
             // If connections with the peer greater than or equal to MaxConnectionsPerAddress, return.
             if (ConnectedAddresses.TryGetValue(endPoint.Address, out int count) && count >= Config.MaxConnectionsPerAddress)
-                return;
-            if (ConnectedPeers.Values.Contains(endPoint)) return;
+                return false;
+            if (ConnectedPeers.Values.Contains(endPoint)) return false;
+
+            bool initiated = false;
             ImmutableInterlocked.Update(ref ConnectingPeers, p =>
             {
-                if ((p.Count >= ConnectingMax && !isTrusted) || p.Contains(endPoint)) return p;
-                SendTcpConnect(endPoint);
+                if ((p.Count >= ConnectingMax && !isTrusted) || p.Contains(endPoint))
+                {
+                    initiated = false;
+                    return p;
+                }
+                initiated = true;
                 return p.Add(endPoint);
             });
+            if (initiated)
+                SendTcpConnect(endPoint);
+            return initiated;
         }
 
         internal virtual void SendTcpConnect(IPEndPoint endPoint)
@@ -330,6 +349,7 @@ namespace Neo.Network.P2P
 
             ImmutableInterlocked.Update(ref ConnectingPeers, p => p.Remove(remote));
             _peerBackoff.Remove(remote);
+            _overflowBackoff.Remove(remote);
             if (Config.MaxConnections != -1 && ConnectedPeers.Count >= Config.MaxConnections && !TrustedIpAddresses.Contains(remote.Address))
             {
                 Sender.Tell(Tcp.Abort.Instance);
@@ -403,27 +423,60 @@ namespace Neo.Network.P2P
             if (!_peerBackoff.ContainsKey(endpoint) && _peerBackoff.Count >= MaxBackoffEntries &&
                 !TryEvictEarlierExpiringBackoff(entry.ExpiresAt))
             {
+                RecordOverflowBackoff(endpoint, now + RetryBaseDelay);
                 return;
             }
 
+            _overflowBackoff.Remove(endpoint);
             _peerBackoff[endpoint] = entry;
+        }
+
+        private void RecordOverflowBackoff(IPEndPoint endpoint, DateTimeOffset expiresAt)
+        {
+            if (!_overflowBackoff.ContainsKey(endpoint) && _overflowBackoff.Count >= MaxOverflowBackoffEntries)
+            {
+                IPEndPoint? victim = null;
+                var earliestExpiry = DateTimeOffset.MaxValue;
+                foreach (var (candidate, candidateExpiry) in _overflowBackoff)
+                {
+                    if (victim is null || candidateExpiry < earliestExpiry)
+                    {
+                        victim = candidate;
+                        earliestExpiry = candidateExpiry;
+                    }
+                }
+
+                if (victim is not null)
+                    _overflowBackoff.Remove(victim);
+            }
+
+            _overflowBackoff[endpoint] = expiresAt;
         }
 
         private void PruneExpiredBackoff(DateTimeOffset now)
         {
-            if (_peerBackoff.Count == 0) return;
+            PruneExpiredEntries(_peerBackoff, now, static entry => entry.ExpiresAt);
+            PruneExpiredEntries(_overflowBackoff, now, static expiresAt => expiresAt);
+        }
+
+        private static void PruneExpiredEntries<TValue>(
+            Dictionary<IPEndPoint, TValue> table,
+            DateTimeOffset now,
+            Func<TValue, DateTimeOffset> getExpiresAt)
+        {
+            if (table.Count == 0) return;
 
             List<IPEndPoint>? expired = null;
-            foreach (var (endpoint, entry) in _peerBackoff)
+            foreach (var (endpoint, value) in table)
             {
-                if (now >= entry.ExpiresAt)
+                if (now >= getExpiresAt(value))
                     (expired ??= []).Add(endpoint);
             }
 
             if (expired is not null)
             {
                 foreach (var endpoint in expired)
-                    _peerBackoff.Remove(endpoint);
+                    table.Remove(endpoint);
             }
         }
 
@@ -525,17 +578,19 @@ namespace Neo.Network.P2P
 
             var endpoints = UnconnectedPeers.Sample(needed);
             ImmutableInterlocked.Update(ref UnconnectedPeers, p => p.Except(endpoints));
+            int initiated = 0;
             foreach (var endpoint in endpoints)
             {
-                ConnectToPeer(endpoint);
+                if (TryConnectToPeer(endpoint))
+                    initiated++;
             }
 
-            int remaining = needed - endpoints.Length;
+            int remaining = needed - initiated;
             if (remaining > 0)
             {
                 foreach (var endpoint in CollectDueRetryPeers(remaining, now))
                 {
-                    ConnectToPeer(endpoint);
+                    TryConnectToPeer(endpoint);
                 }
             }
         }

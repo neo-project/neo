@@ -34,6 +34,7 @@ namespace Neo.UnitTests.Network.P2P
             IPEndPoint[] Unconnected,
             IPEndPoint[] Connecting,
             int BackoffCount,
+            int OverflowBackoffCount,
             int NeedMorePeersCalls,
             IPEndPoint[] Dialed);
 
@@ -66,6 +67,7 @@ namespace Neo.UnitTests.Network.P2P
                             UnconnectedPeers.ToArray(),
                             ConnectingPeers.ToArray(),
                             BackoffCount,
+                            OverflowBackoffCount,
                             _needMorePeersCalls,
                             _dialed.ToArray()));
                         break;
@@ -298,16 +300,41 @@ namespace Neo.UnitTests.Network.P2P
             }
 
             // A new single-strike failure (5m15s expiry) expires earlier than every suppressed entry (10m),
-            // so it must not evict firstDeadEp.
+            // so it must not evict firstDeadEp and must instead enter the bounded overflow suppression table.
             probe.Send(peer, new AdvanceClock(TimeSpan.FromSeconds(1)));
             var singleStrikeEp = new IPEndPoint(IPAddress.Parse("203.0.113.99"), 20333);
             probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(singleStrikeEp)));
 
             var snap = ReadSnapshot(peer, probe);
             Assert.AreEqual(Peer.MaxBackoffEntries, snap.BackoffCount);
+            Assert.AreEqual(1, snap.OverflowBackoffCount);
 
-            probe.Send(peer, new Peer.Peers([firstDeadEp]));
+            // Re-advertising either the protected cooled-down peer or the overflowed peer must not trigger an immediate redial.
+            probe.Send(peer, new Peer.Peers([firstDeadEp, singleStrikeEp]));
             Assert.AreEqual(0, ReadSnapshot(peer, probe).Unconnected.Length);
+            probe.Send(peer, new Peer.Timer());
+            Assert.AreEqual(0, ReadSnapshot(peer, probe).Dialed.Length);
+
+            // Overflow suppression itself remains strictly bounded under sustained flooding.
+            for (int i = 0; i < Peer.MaxOverflowBackoffEntries + 5; i++)
+            {
+                var ip = new IPAddress(new byte[] { 198, 51, (byte)(100 + i / 250), (byte)(i % 250 + 1) });
+                var ep = new IPEndPoint(ip, 20334);
+                probe.Send(peer, new AdvanceClock(TimeSpan.FromMilliseconds(1)));
+                probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(ep)));
+            }
+
+            snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(Peer.MaxBackoffEntries, snap.BackoffCount);
+            Assert.AreEqual(Peer.MaxOverflowBackoffEntries, snap.OverflowBackoffCount);
+
+            // Once the overflow suppression window expires, the peer can be learned again via gossip.
+            probe.Send(peer, new AdvanceClock(Peer.RetryBaseDelay));
+            probe.Send(peer, new Peer.Peers([singleStrikeEp]));
+            snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(0, snap.OverflowBackoffCount);
+            Assert.AreEqual(1, snap.Unconnected.Length);
+            Assert.AreEqual(singleStrikeEp, snap.Unconnected[0]);
         }
 
         [TestMethod]
@@ -411,15 +438,43 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void DueRetryDialed_WhenFreshCandidateRejectedByMaxConnectionsPerAddress()
+        {
+            var (peer, probe) = CreatePeer(minDesiredConnections: 2, maxConnectionsPerAddress: 1);
+            var sameIpConnected = new IPEndPoint(IPAddress.Parse("203.0.113.36"), 20333);
+            var sameIpFresh = new IPEndPoint(IPAddress.Parse("203.0.113.36"), 20334);
+            var dueRetry = new IPEndPoint(IPAddress.Parse("203.0.113.37"), 20333);
+
+            // Establish one real connection so needed == 1 and ConnectedAddresses[203.0.113.36] == 1.
+            var connProbe = CreateTestProbe();
+            connProbe.Send(peer, new Tcp.Connected(sameIpConnected, new IPEndPoint(IPAddress.Loopback, 20335)));
+            connProbe.ExpectMsg<Tcp.Register>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+
+            // Put dueRetry into backoff and advance until it is due.
+            probe.Send(peer, new Tcp.CommandFailed(new Tcp.Connect(dueRetry)));
+            probe.Send(peer, new AdvanceClock(Peer.RetryBaseDelay));
+
+            // Add a fresh candidate whose IP is already at MaxConnectionsPerAddress.
+            probe.Send(peer, new Peer.Peers([sameIpFresh]));
+            Assert.AreEqual(1, ReadSnapshot(peer, probe).Unconnected.Length);
+
+            // The rejected fresh candidate must not consume the retry budget, so dueRetry is dialed.
+            probe.Send(peer, new Peer.Timer());
+            var snap = ReadSnapshot(peer, probe);
+            Assert.AreEqual(1, snap.Dialed.Length);
+            Assert.AreEqual(dueRetry, snap.Dialed[0]);
+        }
+
+        [TestMethod]
         public void LocalNode_UsesShorterCooldownForSeedPeers()
         {
-            var system = TestBlockchain.GetSystem();
+            // Empty SeedList avoids spawning background DNS resolution tasks in LocalNode's constructor.
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default with { SeedList = [] });
             var actor = ActorOfAsTestActorRef(() => new LocalNode(system));
             var local = actor.UnderlyingActor;
             var seedEp = new IPEndPoint(IPAddress.Parse("203.0.113.40"), 20333);
             var otherEp = new IPEndPoint(IPAddress.Parse("203.0.113.41"), 20333);
 
-            // Replace SeedList with an isolated array so background DNS tasks from the ctor cannot overwrite it.
             var seedListField = typeof(LocalNode).GetField("SeedList", BindingFlags.Instance | BindingFlags.NonPublic)!;
             seedListField.SetValue(local, new IPEndPoint[] { new IPEndPoint(seedEp.Address.MapToIPv6(), seedEp.Port) });
 
