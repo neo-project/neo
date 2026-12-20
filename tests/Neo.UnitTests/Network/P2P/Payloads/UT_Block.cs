@@ -207,9 +207,19 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             ];
             Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
 
-            // A transaction script over the legacy limit is reported as well.
+            // A transaction script over the legacy limit is reported even when the total size stays within
+            // its own limit.
             block.Transactions[0].Witnesses = [];
             block.Transactions[0].Script = new byte[ushort.MaxValue + 1];
+            Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
+
+            // The total size limit is reported on its own as well: the script stays within the legacy limit
+            // and every witness within the default limits, but together they exceed the total.
+            block.Transactions[0].Script = new byte[ushort.MaxValue];
+            var witnesses = new WitnessPayload[40];
+            for (int i = 0; i < witnesses.Length; i++)
+                witnesses[i] = new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxInvocationScript] };
+            block.Transactions[0].Witnesses = witnesses;
             Assert.IsTrue(block.HasTransactionOverDefaultScriptLimits());
 
             // A transaction over the total size limit is reported as well.
@@ -244,6 +254,15 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript], VerificationScript = new byte[WitnessPayload.MaxTransactionVerificationScript] }
             ];
             Assert.IsFalse(block.HasTransactionOverTransactionScriptLimits());
+
+            // The total size limit is reported on its own as well: the script and every witness stay within
+            // their own limits, but together they exceed the total.
+            block.Transactions[0].Script = new byte[ushort.MaxValue];
+            var witnesses = new WitnessPayload[20];
+            for (int i = 0; i < witnesses.Length; i++)
+                witnesses[i] = new WitnessPayload { InvocationScript = new byte[WitnessPayload.MaxTransactionInvocationScript] };
+            block.Transactions[0].Witnesses = witnesses;
+            Assert.IsTrue(block.HasTransactionOverTransactionScriptLimits());
 
             // A transaction over the total size limit is reported even when its script and witnesses are
             // within their own limits.

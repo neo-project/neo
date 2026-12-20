@@ -454,6 +454,64 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void Relay_CleanCopyReplacesCachedSuccessorOverTheDefaultLimits()
+        {
+            var sender = CreateTestProbe();
+            var (system, key, settings, consensus) = CreateChain(sender);
+            using (system)
+            {
+                var genesis = system.GenesisBlock;
+                var firstHeader = CreateSignedHeader(key, settings, consensus, 1, genesis.Hash, genesis.Timestamp + 1000, carryScript: true);
+
+                // The two copies of the second block share the header, so they share the hash: the transaction
+                // witnesses are left out of it. Before Iara the copy over the default limits can never be
+                // persisted, so the clean copy has to take its cache slot.
+                Transaction Tx(byte[] invocation) => new()
+                {
+                    Nonce = 1,
+                    ValidUntilBlock = uint.MaxValue,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Attributes = [],
+                    Script = new[] { (byte)OpCode.RET },
+                    Witnesses = [new Witness { InvocationScript = invocation }]
+                };
+                var txHash = Tx(new byte[10]).Hash;
+                var secondHeader = new Header
+                {
+                    Version = 1,
+                    Index = 2,
+                    PrevHash = firstHeader.Hash,
+                    Timestamp = firstHeader.Timestamp + 1000,
+                    Nonce = 2,
+                    MerkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([txHash]),
+                    NextConsensus = consensus.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(secondHeader.Sign(key, settings.Network));
+                    secondHeader.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = ReadOnlyMemory<byte>.Empty };
+                }
+                var bad = new Block { Header = secondHeader, Transactions = [Tx(new byte[Witness.MaxInvocationScript + 1])] };
+                var clean = new Block { Header = secondHeader, Transactions = [Tx(new byte[10])] };
+                Assert.AreEqual(bad.Hash, clean.Hash);
+
+                sender.Send(system.Blockchain, new Header[] { firstHeader, secondHeader });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)),
+                    $"The headers are not accepted: last={system.HeaderCache.Last?.Index}.");
+
+                // The bad copy is cached: it is not the next one to be persisted, so its transactions are not
+                // judged yet. The clean copy takes its slot.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, bad).Result);
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, clean).Result);
+
+                // Persisting the first block judges the cached successor as the clean copy it now is.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, BlockOf(firstHeader)).Result);
+                PersistedHeightIs(system, 2);
+            }
+        }
+
+        [TestMethod]
         public void Import_VerifiedBlockWithTransactionWitnessOverTheDefaultLimits_FollowsIara()
         {
             var sender = CreateTestProbe();

@@ -190,15 +190,27 @@ namespace Neo.Ledger
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
                 var copies = 0;
-                foreach (var unverifiedBlock in list.Blocks)
+                for (var i = 0; i < list.Blocks.Count; i++)
                 {
+                    var unverifiedBlock = list.Blocks[i];
                     if (block.Hash != unverifiedBlock.Block.Hash) continue;
                     knownHash = true;
                     // The hash of a block leaves its witness out, so the nodes can send the same block with
                     // different witnesses: a copy of each witness is kept, up to a bound, so that the copy
                     // the chain requires is not dropped for the one that came first.
-                    if (unverifiedBlock.Block.Witness.Equals(block.Witness) || ++copies >= MaxParkedCopiesPerHash)
+                    if (unverifiedBlock.Block.Witness.Equals(block.Witness))
+                    {
+                        // The transaction witnesses are left out of the hash as well. A copy whose transactions
+                        // exceed the default limits can never be persisted before HF_Iara; when a copy within
+                        // them arrives, it takes the slot of the one that cannot.
+                        if (unverifiedBlock.Block.HasTransactionOverDefaultScriptLimits() && !block.HasTransactionOverDefaultScriptLimits())
+                        {
+                            _unverifiedBlockCacheSize += block.Size - unverifiedBlock.Block.Size;
+                            list.Blocks[i] = (block, source);
+                        }
                         return;
+                    }
+                    if (++copies >= MaxParkedCopiesPerHash) return;
                 }
 
                 if (!knownHash && list.Nodes.Contains(Sender))
@@ -349,9 +361,15 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
+            // A transaction over the absolute ceilings is invalid in every hardfork state. Reject it before
+            // it can take a cache slot away from an honest copy of the same hash.
+            if (block.HasTransactionOverTransactionScriptLimits())
+                return (VerifyResult.Invalid, source);
             // A transaction script or witness may exceed the default limits only from HF_Iara. Because an earlier
             // unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only judge
-            // a block when it is the next one to be persisted; cached successors are checked in the persist loop.
+            // a block against the default limits when it is the next one to be persisted; cached successors are
+            // checked in the persist loop. Once HF_Iara is active it cannot be postponed, so the check above
+            // already covers every later block.
             if (block.Index == currentHeight + 1 && !VerifyTransactionScriptLimits(block, snapshot))
                 return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
@@ -377,7 +395,17 @@ namespace Neo.Ledger
                 if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
-            _blockCache.TryAdd(blockHash, (block, source));
+            if (_blockCache.TryGetValue(blockHash, out var cachedBlock))
+            {
+                // The transaction witnesses are left out of the hash. A cached copy whose transactions exceed
+                // the default limits can never be persisted before HF_Iara; a copy within them takes its slot.
+                if (cachedBlock.Block.HasTransactionOverDefaultScriptLimits() && !block.HasTransactionOverDefaultScriptLimits())
+                    _blockCache[blockHash] = (block, source);
+            }
+            else
+            {
+                _blockCache.Add(blockHash, (block, source));
+            }
             if (block.Index == currentHeight + 1)
             {
                 var cachedPersist = (Block: block, Source: source);

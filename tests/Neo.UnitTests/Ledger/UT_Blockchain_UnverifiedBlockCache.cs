@@ -342,6 +342,63 @@ namespace Neo.UnitTests.Ledger
             AssertAccounting(blockchain);
         }
 
+        [TestMethod]
+        public void AbsoluteCeilingIsRejectedBeforeTheBlockIsCached()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var index = currentHeight + 3;
+
+            // A witness over the absolute ceiling is invalid in every hardfork state, even for a block that
+            // cannot be judged against the default limits yet.
+            var overWitness = MakeBlock(index, 1, 1);
+            overWitness.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxTransactionInvocationScript + 1] }];
+            Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, overWitness));
+
+            // A transaction over the total size limit is rejected the same way.
+            var overSize = MakeBlock(index, 2, 1);
+            overSize.Transactions[0].Script = new byte[Transaction.MaxTransactionSize];
+            Assert.AreEqual(VerifyResult.Invalid, OnNewBlock(blockchain, overSize));
+
+            Assert.AreEqual(0, GetCache(blockchain).Count);
+            AssertAccounting(blockchain);
+        }
+
+        [TestMethod]
+        public void CleanCopyTakesTheSlotOfACachedCopyOverTheDefaultLimits()
+        {
+            var system = TestBlockchain.GetSystem();
+            var blockchain = ActorOfAsTestActorRef(() => new Blockchain(system)).UnderlyingActor;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            var index = currentHeight + 3;
+
+            // Before Iara a future block whose transaction witness exceeds the default limits can never be
+            // persisted. The hash leaves the transaction witnesses out, so an honest copy of the same block
+            // has the same hash and the same header witness.
+            var bad = MakeBlock(index, 1, 1);
+            bad.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }];
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, bad));
+            var blocks = GetBlocks(GetCache(blockchain)[index]!);
+            Assert.HasCount(1, blocks);
+            Assert.AreSame(bad, GetBlock(blocks[0]!));
+
+            var clean = MakeBlock(index, 1, 1);
+            Assert.AreEqual(bad.Hash, clean.Hash);
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, clean));
+            Assert.HasCount(1, blocks);
+            Assert.AreSame(clean, GetBlock(blocks[0]!));
+            AssertAccounting(blockchain);
+
+            // A later copy over the default limits does not displace the clean one.
+            var badAgain = MakeBlock(index, 1, 1);
+            badAgain.Transactions[0].Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1] }];
+            Assert.AreEqual(VerifyResult.UnableToVerify, OnNewBlock(blockchain, badAgain));
+            Assert.HasCount(1, blocks);
+            Assert.AreSame(clean, GetBlock(blocks[0]!));
+            AssertAccounting(blockchain);
+        }
+
         private static int FillCacheToTheByteLimit(Blockchain blockchain, IDictionary cache, uint firstIndex, int transactionsPerBlock)
         {
             var accepted = 0;

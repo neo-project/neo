@@ -1078,6 +1078,47 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Transaction_WitnessesFilledInPlaceAreStillBoundedByTheTotalSize()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[100_000],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Read the size once, as fee estimation does, then fill the witness scripts in place the way
+            // signing does. Neither witness exceeds its own limit, but together they push the transaction
+            // over MaxTransactionSize, and the cached size no longer reflects it.
+            Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
+            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxTransactionInvocationScript];
+            tx.Witnesses[0].VerificationScript = new byte[Witness.MaxTransactionVerificationScript];
+            // VerifyStateDependent is judged on its own first: callers may invoke it without
+            // VerifyStateIndependent, so it must not rely on a size another method refreshed.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+            Assert.AreEqual(VerifyResult.OverSize, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+        }
+
+        [TestMethod]
         public void Transaction_ScriptOverTheLegacyLimit_IsRejectedBeforeIara()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

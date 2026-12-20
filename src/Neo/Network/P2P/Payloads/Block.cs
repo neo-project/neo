@@ -193,7 +193,7 @@ namespace Neo.Network.P2P.Payloads
         {
             foreach (var tx in Transactions)
             {
-                if (tx.Size > Transaction.MaxTransactionSize || tx.Script.Length > ushort.MaxValue)
+                if (tx.RefreshSize() > Transaction.MaxTransactionSize || tx.Script.Length > ushort.MaxValue)
                     return true;
                 foreach (var witness in tx.Witnesses)
                     if (witness.ExceedsDefaultScriptLimits())
@@ -218,7 +218,7 @@ namespace Neo.Network.P2P.Payloads
         {
             foreach (var tx in Transactions)
             {
-                if (tx.Size > Transaction.MaxTransactionSize)
+                if (tx.RefreshSize() > Transaction.MaxTransactionSize)
                     return true;
                 foreach (var witness in tx.Witnesses)
                     if (witness.ExceedsTransactionScriptLimits())

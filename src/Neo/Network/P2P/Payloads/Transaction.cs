@@ -143,16 +143,25 @@ namespace Neo.Network.P2P.Payloads
         {
             get
             {
-                if (_size == 0)
-                {
-                    _size = HeaderSize +
-                        Signers.GetVarSize() +      // Signers
-                        Attributes.GetVarSize() +   // Attributes
-                        Script.GetVarSize() +       // Script
-                        Witnesses.GetVarSize();     // Witnesses
-                }
+                if (_size == 0) RefreshSize();
                 return _size;
             }
+        }
+
+        /// <summary>
+        /// Recomputes the serialized size from the current fields and refreshes the cached <see cref="Size"/>.
+        /// The scripts of a witness are public fields that may be filled in place after the size was first
+        /// read, so a limit check has to recompute it instead of relying on the cache.
+        /// </summary>
+        /// <returns>The serialized size of the transaction as it is now.</returns>
+        internal int RefreshSize()
+        {
+            _size = HeaderSize +
+                Signers.GetVarSize() +      // Signers
+                Attributes.GetVarSize() +   // Attributes
+                Script.GetVarSize() +       // Script
+                Witnesses.GetVarSize();     // Witnesses
+            return _size;
         }
 
         void ISerializable.Deserialize(ref MemoryReader reader)
@@ -361,8 +370,9 @@ namespace Neo.Network.P2P.Payloads
             if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
                 return VerifyResult.NotYetValid;
             // The total size limit applies regardless of the hardfork, and callers may invoke this method
-            // without VerifyStateIndependent, so it is enforced here as well.
-            if (Size > MaxTransactionSize)
+            // without VerifyStateIndependent, so it is enforced here as well. The size is recomputed because
+            // the witness scripts may have been filled in place after it was cached.
+            if (RefreshSize() > MaxTransactionSize)
                 return VerifyResult.OverSize;
             // The script and witness limits depend on HF_Iara for the block the transaction goes into: the
             // next one. Before it they have to stay within the limits an unupgraded node deserializes, so a
@@ -421,7 +431,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The result of the verification.</returns>
         public virtual VerifyResult VerifyStateIndependent(ProtocolSettings settings)
         {
-            if (Size > MaxTransactionSize) return VerifyResult.OverSize;
+            if (RefreshSize() > MaxTransactionSize) return VerifyResult.OverSize;
             if (!Script.IsStrictMode)
             {
                 try
