@@ -209,7 +209,7 @@ namespace Neo.Wallets
                 {
                     // Run the verification script with the invocation script of the witness. Signature and
                     // multi-signature accounts that aren't signed yet get a stub with M 64-byte signatures.
-                    invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index].InvocationScript.ToArray() : [];
+                    invocationScript = tx.Witnesses?.Length > index ? tx.Witnesses[index]?.InvocationScript.ToArray() ?? [] : [];
                     if (invocationScript.Length == 0)
                     {
                         var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out var parameters) ? parameters.M : 0;
@@ -228,9 +228,13 @@ namespace Neo.Wallets
                         p.ScriptHash = hash;
                     });
                     engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
-                    engine.Execute();
+                    var state = engine.Execute();
                     maxExecutionCost -= engine.FeeConsumed;
                     if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
+                    // A fault stops before the full verification cost, so the fee would be understated.
+                    if (state == VMState.FAULT)
+                        throw new ArgumentException($"The verification script of {hash} ({hash.ToAddress(settings.AddressVersion)}) faults " +
+                            $"with this invocation script, so its network fee can't be calculated. Provide the invocation script in the witness.", engine.FaultException);
                     networkFee += engine.FeeConsumed;
                 }
             }

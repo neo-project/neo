@@ -488,6 +488,35 @@ namespace Neo.UnitTests.SmartContract
             tx.Witnesses = [new Witness { InvocationScript = stub.ToArray(), VerificationScript = verification }];
             Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null));
             Assert.AreEqual(networkFee, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
+
+            // Unsigned: the script faults on an empty invocation script, so there is no fee to understate.
+            tx.Witnesses = [];
+            Assert.ThrowsExactly<ArgumentException>(() => tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
+            tx.Witnesses = [null!];
+            Assert.ThrowsExactly<ArgumentException>(() => tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
+        }
+
+        [TestMethod]
+        public void TestCalculateNetworkFeeWithNullWitness()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = _snapshotCache.CloneCache();
+            var key = new KeyPair(Enumerable.Repeat((byte)0x01, 32).ToArray());
+            var verification = Contract.CreateSignatureRedeemScript(key.PublicKey);
+            var account = verification.ToScriptHash();
+            var tx = new Transaction
+            {
+                Script = new[] { (byte)OpCode.PUSH1 },
+                Signers = [new Signer { Account = account, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                ValidUntilBlock = 10,
+                Witnesses = []
+            };
+            var expected = tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null);
+
+            // A null witness slot is treated like a missing one (stub signature), not a NullReferenceException.
+            tx.Witnesses = [null!];
+            Assert.AreEqual(expected, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
         }
 
         private DataCache CreateSnapshot(uint persistedHeight, BigInteger storedExecFeeFactor)
