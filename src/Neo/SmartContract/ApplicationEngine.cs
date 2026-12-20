@@ -255,8 +255,7 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
-            if (snapshotCache is not null && settings is not null &&
-                PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, persistingIndex))
+            if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
                 gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
