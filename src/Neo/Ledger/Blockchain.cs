@@ -116,12 +116,6 @@ namespace Neo.Ledger
         private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, (Block Block, IActorRef? Source)> _blockCache = [];
-        /// <summary>
-        /// A second copy kept for a block hash whose cached copy is over the legacy script limits while this
-        /// one is within them. Which copy the chain requires depends on HF_Iara at persist time, so the choice
-        /// is made in the persist loop rather than by overwriting the cached copy on arrival.
-        /// </summary>
-        private readonly Dictionary<UInt256, (Block Block, IActorRef? Source)> _blockCacheFallback = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private int _unverifiedBlockCount;
         private long _unverifiedBlockCacheSize;
@@ -178,14 +172,13 @@ namespace Neo.Ledger
 
         /// <summary>
         /// Determines whether the scripts and witnesses of a block, its header's included, are within the limits
-        /// that apply to it: the legacy limits before <see cref="Hardfork.HF_Iara"/>, the wider script limits from it.
+        /// that apply to it. From <see cref="Hardfork.HF_Iara"/> the wider script limits are the absolute ceilings
+        /// already enforced when the block was received, so only the legacy limits before it have to be checked here.
         /// </summary>
         private bool VerifyBlockScriptLimits(Block block, DataCache snapshot)
         {
-            bool iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index);
-            if (iaraEnabled ? block.Header.Witness.ExceedsScriptLimits() : block.Header.Witness.ExceedsLegacyScriptLimits())
-                return false;
-            return iaraEnabled ? !block.HasTransactionOverScriptLimits() : !block.HasTransactionOverLegacyScriptLimits();
+            return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
+                || (!block.Header.Witness.ExceedsLegacyScriptLimits() && !block.HasTransactionOverLegacyScriptLimits());
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
@@ -197,28 +190,15 @@ namespace Neo.Ledger
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
                 var copies = 0;
-                for (var i = 0; i < list.Blocks.Count; i++)
+                foreach (var unverifiedBlock in list.Blocks)
                 {
-                    var unverifiedBlock = list.Blocks[i];
                     if (block.Hash != unverifiedBlock.Block.Hash) continue;
                     knownHash = true;
                     // The hash of a block leaves its witness out, so the nodes can send the same block with
                     // different witnesses: a copy of each witness is kept, up to a bound, so that the copy
                     // the chain requires is not dropped for the one that came first.
-                    if (unverifiedBlock.Block.Witness.Equals(block.Witness))
-                    {
-                        // The transaction witnesses are left out of the hash as well. A copy within the legacy
-                        // limits can be persisted before HF_Iara; one over them only from it. Which one the
-                        // chain requires is not known until the block is taken for persisting, so when the
-                        // cached copy is over the legacy limits and the new one is within them, the new copy
-                        // is parked alongside it instead of overwriting it: overwriting would bypass the
-                        // capacity check and could drop the copy a later hardfork state requires. Any other
-                        // pairing adds no new persistable copy.
-                        if (!unverifiedBlock.Block.HasTransactionOverLegacyScriptLimits() || block.HasTransactionOverLegacyScriptLimits())
-                            return;
-                        // Fall through to park the new copy as a second one, through the capacity check below.
-                    }
-                    if (++copies >= MaxParkedCopiesPerHash) return;
+                    if (unverifiedBlock.Block.Witness.Equals(block.Witness) || ++copies >= MaxParkedCopiesPerHash)
+                        return;
                 }
 
                 if (!knownHash && list.Nodes.Contains(Sender))
@@ -403,20 +383,7 @@ namespace Neo.Ledger
                 if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
-            if (_blockCache.TryGetValue(blockHash, out var cachedBlock))
-            {
-                // The transaction witnesses are left out of the hash. A cached copy over the legacy limits can
-                // only be persisted from HF_Iara; a copy within them can be persisted before it. Which one the
-                // chain requires is not known until persist time, so the new copy is kept as a fallback rather
-                // than overwriting the cached one: overwriting would let a copy with stripped transaction
-                // witnesses replace a valid post-Iara block, and would erase the sender of the cached copy.
-                if (cachedBlock.Block.HasTransactionOverLegacyScriptLimits() && !block.HasTransactionOverLegacyScriptLimits())
-                    _blockCacheFallback[blockHash] = (block, source);
-            }
-            else
-            {
-                _blockCache.Add(blockHash, (block, source));
-            }
+            _blockCache.TryAdd(blockHash, (block, source));
             if (block.Index == currentHeight + 1)
             {
                 var cachedPersist = (Block: block, Source: source);
@@ -438,43 +405,26 @@ namespace Neo.Ledger
                 uint nextIndex = block.Index + 1;
                 foreach (var (blockToPersist, blockSource) in blocksToPersistList)
                 {
-                    var persistBlock = blockToPersist;
                     // The first block was checked when it was received. The cached ones that follow it are checked
                     // here against the latest store state, now that preceding blocks have been persisted.
                     if (blockToPersist != block && !VerifyBlockScriptLimits(blockToPersist, _system.StoreView))
                     {
-                        // The cached copy fails the applicable limits. A fallback copy within the legacy limits
-                        // may have been kept for the same hash: it is the one the chain requires before HF_Iara.
-                        if (_blockCacheFallback.TryGetValue(blockToPersist.Hash, out var fallback) && VerifyBlockScriptLimits(fallback.Block, _system.StoreView))
-                        {
-                            // The copy that failed is still reported against its own sender, as when there is
-                            // no fallback: persisting the other copy does not make this one valid.
-                            Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
-                            persistBlock = fallback.Block;
-                            _blockCache[blockToPersist.Hash] = fallback;
-                            _blockCacheFallback.Remove(blockToPersist.Hash);
-                        }
-                        else
-                        {
-                            // The copy kept for the hash is the one that failed: drop it and report its sender
-                            // without blaming the valid block that triggered persistence.
-                            _blockCache.Remove(blockToPersist.Hash);
-                            _blockCacheFallback.Remove(blockToPersist.Hash);
-                            Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
-                            break;
-                        }
+                        // The copy kept for the hash is the one that failed: drop it and report its sender
+                        // without blaming the valid block that triggered persistence.
+                        _blockCache.Remove(blockToPersist.Hash);
+                        Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
+                        break;
                     }
-                    RemoveUnverifiedBlocksFromCache(persistBlock.Index, notifyTaskManager: false);
-                    Persist(persistBlock);
-                    _blockCacheFallback.Remove(persistBlock.Hash);
-                    nextIndex = persistBlock.Index + 1;
+                    RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
+                    Persist(blockToPersist);
+                    nextIndex = blockToPersist.Index + 1;
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
                     // Empirically calibrated for relaying the most recent 2 blocks persisted with 15s network
                     // Increase in the rate of 1 block per second in configurations with faster blocks
 
-                    if (persistBlock.Index + 99 >= headerHeight)
-                        _system.LocalNode.Tell(new LocalNode.RelayDirectly(persistBlock));
+                    if (blockToPersist.Index + 99 >= headerHeight)
+                        _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
                 if (RemoveUnverifiedBlocksFromCache(nextIndex, notifyTaskManager: false) is { } unverifiedBlocks)
                 {
@@ -686,7 +636,6 @@ namespace Neo.Ledger
             _system.MemPool.UpdatePoolForBlockPersisted(block, _system.StoreView);
             _extensibleWitnessWhiteList = null;
             _blockCache.Remove(block.PrevHash);
-            _blockCacheFallback.Remove(block.PrevHash);
             Context.System.EventStream.Publish(new PersistCompleted(block));
             if (_system.HeaderCache.TryRemoveFirst(out var header))
                 Debug.Assert(header.Index == block.Index);

@@ -279,5 +279,43 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(headerCache.TryRemoveFirst(out _));
             Assert.IsFalse(overLegacy.Verify(settings, snapshot, headerCache));
         }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheScriptLimits_IsRejectedEvenWhileTheParentIsNotPersisted()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+
+            using var tooLarge = new ScriptBuilder();
+            tooLarge.EmitPush(new byte[Witness.MaxInvocationScript + 1]);
+            tooLarge.Emit(OpCode.DROP);
+            var overScript = TestUtils.MakeHeader(null, previous.Hash);
+            overScript.Index = 2;
+            overScript.Version = 0;
+            overScript.Timestamp = previous.Timestamp + 1;
+            overScript.Witness = new Witness
+            {
+                InvocationScript = tooLarge.ToArray(),
+                VerificationScript = previous.Witness.VerificationScript
+            };
+
+            // The parent is only held by the header cache, so the legacy gate is deferred; but the absolute
+            // ceilings hold in every hardfork state, so a witness over them is rejected even for a header built
+            // in memory whose parent is not persisted yet. The signature itself would verify (trivially-true
+            // script, clean stack), so it is the size alone that rejects it.
+            using var headerCache = new HeaderCache();
+            Assert.IsTrue(headerCache.Add(previous));
+            Assert.IsFalse(overScript.Verify(settings, snapshot, headerCache));
+
+            // Activating Iara does not lift the absolute ceilings either.
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(overScript.Index));
+            Assert.IsFalse(overScript.Verify(settings, snapshot, headerCache));
+        }
     }
 }
