@@ -320,19 +320,55 @@ namespace Neo.UnitTests.Ledger
                 // The headers are verified ahead of the state, which does not know yet whether Iara is
                 // scheduled. So the second block is cached with a transaction witness over the legacy
                 // script limits, which only a block from Iara on may carry.
-                var header = CreateSignedHeader(key, settings, consensus, 2, first.Hash, first.Timestamp + 1000, carryScript: false);
-                sender.Send(system.Blockchain, new Header[] { first.Header, header });
-                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
-                var transaction = new Transaction
+                Transaction BuildTx(Witness witness) => new()
                 {
+                    Version = 0,
                     Nonce = 1,
+                    SystemFee = 0,
+                    NetworkFee = 0,
                     ValidUntilBlock = uint.MaxValue,
-                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.Global }],
+                    Signers = [new Signer { Account = consensus.ScriptHash, Scopes = WitnessScope.Global }],
                     Attributes = [],
                     Script = new[] { (byte)OpCode.RET },
-                    Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }]
+                    Witnesses = [witness]
                 };
-                var oversizedSecond = new Block { Header = header, Transactions = [transaction] };
+
+                var oversizedTx = BuildTx(new Witness
+                {
+                    InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1],
+                    VerificationScript = consensus.Script
+                });
+                var validTx = BuildTx(Witness.Empty);
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(validTx.Sign(key, settings.Network));
+                    validTx.Witnesses = [new Witness { InvocationScript = invocation.ToArray(), VerificationScript = consensus.Script }];
+                }
+                Assert.AreEqual(oversizedTx.Hash, validTx.Hash);
+
+                var header = new Header
+                {
+                    Version = 1,
+                    Index = 2,
+                    PrevHash = first.Hash,
+                    Timestamp = first.Timestamp + 1000,
+                    Nonce = 2,
+                    MerkleRoot = Neo.Cryptography.MerkleTree.ComputeRoot([validTx.Hash]),
+                    NextConsensus = consensus.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using (var invocation = new ScriptBuilder())
+                {
+                    invocation.EmitPush(header.Sign(key, settings.Network));
+                    header.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = ReadOnlyMemory<byte>.Empty };
+                }
+
+                sender.Send(system.Blockchain, new Header[] { first.Header, header });
+                Assert.IsTrue(SpinWait.SpinUntil(() => system.HeaderCache.Last?.Index == 2, TimeSpan.FromSeconds(5)));
+
+                var oversizedSecond = new Block { Header = header, Transactions = [oversizedTx] };
+                var validSecond = new Block { Header = header, Transactions = [validTx] };
+                Assert.AreEqual(oversizedSecond.Hash, validSecond.Hash);
                 Assert.AreEqual(VerifyResult.Succeed, Relay(badSender, system, oversizedSecond).Result);
 
                 // The check is made when the block is taken for persisting: its parent succeeds and is persisted,
@@ -348,9 +384,10 @@ namespace Neo.UnitTests.Ledger
                 Assert.AreEqual(VerifyResult.Invalid, reported.Result);
                 Assert.AreEqual(badSender.TestActor, reported.Source);
 
-                // The copy that failed is dropped, so the block without that witness takes its place.
-                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, BlockOf(header)).Result);
+                // The copy that failed is dropped, so the copy with the valid witness takes its place.
+                Assert.AreEqual(VerifyResult.Succeed, Relay(sender, system, validSecond).Result);
                 PersistedHeightIs(system, 2);
+                Assert.IsTrue(NativeContract.Ledger.ContainsTransaction(system.StoreView, validTx.Hash));
             }
         }
 

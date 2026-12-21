@@ -306,14 +306,27 @@ namespace Neo.Network.P2P
         private void OnGetHeadersMessageReceived(GetBlockByIndexPayload payload)
         {
             var snapshot = _system.StoreView;
-            if (payload.IndexStart > NativeContract.Ledger.CurrentIndex(snapshot)) return;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (payload.IndexStart > currentHeight) return;
             var headers = new List<Header>();
             uint count = payload.Count == -1 ? HeadersPayload.MaxHeadersCount : (uint)payload.Count;
+            bool? iaraKnownActive = null;
             for (uint i = 0; i < count; i++)
             {
                 uint index = payload.IndexStart + i;
                 Header? header = _system.HeaderCache[index];
-                if (header == null)
+                if (header != null)
+                {
+                    if (index > currentHeight && header.Witness.ExceedsLegacyScriptLimits())
+                    {
+                        // Until HF_Iara is active at the next persisted height, an unpersisted block
+                        // can still postpone or reschedule it, so cached headers above the legacy
+                        // witness limits must not be served yet.
+                        iaraKnownActive ??= PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, currentHeight + 1);
+                        if (!iaraKnownActive.Value) break;
+                    }
+                }
+                else
                 {
                     header = NativeContract.Ledger.GetHeader(snapshot, index);
                     if (header == null) break;

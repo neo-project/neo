@@ -337,6 +337,93 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void AfterHandshake_GetHeaders_OmitsCachedHeaderOverLegacyLimitsBeforeIara()
+        {
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var connection = CreateTestProbe("conn");
+            var sender = CreateTestProbe();
+            var remote = ActorOfAsTestActorRef(() =>
+                new RemoteNode(
+                    system,
+                    new LocalNode(system),
+                    connection,
+                    new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333),
+                    new IPEndPoint(IPAddress.Loopback, 20334),
+                    new ChannelsConfig()));
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var genesis = system.GenesisBlock;
+            var cached = new Header
+            {
+                Index = 1,
+                PrevHash = genesis.Hash,
+                Timestamp = genesis.Timestamp + 1000,
+                Nonce = 1,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            system.HeaderCache.Add(cached);
+
+            sender.Send(remote, AsReceived(Message.Create(
+                MessageCommand.GetHeaders,
+                GetBlockByIndexPayload.Create(0, 5))));
+
+            var msg = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Headers);
+            var headers = (HeadersPayload)msg.Payload;
+            Assert.HasCount(1, headers.Headers);
+            Assert.AreEqual(0u, headers.Headers[0].Index);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_GetHeaders_ServesCachedHeaderOverLegacyLimitsWhenIaraActive()
+        {
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            using (var snapshot = system.GetSnapshotCache())
+            {
+                snapshot.Add(
+                    Neo.SmartContract.StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                    new Neo.SmartContract.StorageItem(0u));
+                snapshot.Commit();
+            }
+
+            var connection = CreateTestProbe("conn");
+            var sender = CreateTestProbe();
+            var remote = ActorOfAsTestActorRef(() =>
+                new RemoteNode(
+                    system,
+                    new LocalNode(system),
+                    connection,
+                    new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333),
+                    new IPEndPoint(IPAddress.Loopback, 20334),
+                    new ChannelsConfig()));
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var genesis = system.GenesisBlock;
+            var cached = new Header
+            {
+                Index = 1,
+                PrevHash = genesis.Hash,
+                Timestamp = genesis.Timestamp + 1000,
+                Nonce = 1,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            system.HeaderCache.Add(cached);
+
+            sender.Send(remote, AsReceived(Message.Create(
+                MessageCommand.GetHeaders,
+                GetBlockByIndexPayload.Create(0, 5))));
+
+            var msg = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Headers);
+            var headers = (HeadersPayload)msg.Payload;
+            Assert.HasCount(2, headers.Headers);
+            Assert.AreEqual(0u, headers.Headers[0].Index);
+            Assert.AreEqual(1u, headers.Headers[1].Index);
+        }
+
+        [TestMethod]
         public void AfterHandshake_GetData_MissingTx_SendsNotFound()
         {
             var (remote, connection) = SpawnRemoteNode();
