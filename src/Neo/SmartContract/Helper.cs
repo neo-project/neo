@@ -221,11 +221,11 @@ namespace Neo.SmartContract
             switch (script[i])
             {
                 case (byte)OpCode.PUSHINT8:
-                    m = script[++i];
+                    m = (sbyte)script[++i];
                     ++i;
                     break;
                 case (byte)OpCode.PUSHINT16:
-                    m = BinaryPrimitives.ReadUInt16LittleEndian(script[++i..]);
+                    m = BinaryPrimitives.ReadInt16LittleEndian(script[++i..]);
                     i += 2;
                     break;
                 case byte b when b >= (byte)OpCode.PUSH1 && b <= (byte)OpCode.PUSH16:
@@ -238,7 +238,7 @@ namespace Neo.SmartContract
             if (m < 1 || m > 1024) return false;
             while (script[i] == (byte)OpCode.PUSHDATA1)
             {
-                if (script.Length <= i + 35) return false;
+                if (n >= 1024 || script.Length <= i + 35) return false;
                 if (script[++i] != 33) return false;
                 try
                 {
@@ -257,11 +257,11 @@ namespace Neo.SmartContract
             switch (script[i])
             {
                 case (byte)OpCode.PUSHINT8:
-                    if (script.Length <= i + 1 || n != script[++i]) return false;
+                    if (script.Length <= i + 1 || n != (sbyte)script[++i]) return false;
                     ++i;
                     break;
                 case (byte)OpCode.PUSHINT16:
-                    if (script.Length < i + 3 || n != BinaryPrimitives.ReadUInt16LittleEndian(script[++i..])) return false;
+                    if (script.Length < i + 3 || n != BinaryPrimitives.ReadInt16LittleEndian(script[++i..])) return false;
                     i += 2;
                     break;
                 case byte b when b >= (byte)OpCode.PUSH1 && b <= (byte)OpCode.PUSH16:
@@ -339,6 +339,16 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Computes the hash of the specified script.
+        /// </summary>
+        /// <param name="script">The specified script.</param>
+        /// <returns>The hash of the script.</returns>
+        public static UInt160 ToScriptHash(this Script script)
+        {
+            return new UInt160(script.ScriptHash.Span);
+        }
+
+        /// <summary>
         /// Verifies the witnesses of the specified <see cref="IVerifiable"/>.
         /// </summary>
         /// <param name="verifiable">The <see cref="IVerifiable"/> to be verified.</param>
@@ -351,6 +361,12 @@ namespace Neo.SmartContract
         {
             if (datoshi < 0) return false;
             if (capGas && datoshi > MaxVerificationGas) datoshi = MaxVerificationGas;
+
+            // A v1 header can inherit its verification script from an earlier block.
+            // Resolve it before treating an empty script as a deployed contract.
+            var header = verifiable is Block block ? block.Header : verifiable as Header;
+            if (header is { Version: 1 })
+                return header.VerifyWitness(settings, snapshot, headerCache: null, datoshi);
 
             UInt160[] hashes;
             try

@@ -32,60 +32,6 @@ namespace Neo.SmartContract
     public static class JsonSerializer
     {
         /// <summary>
-        /// Serializes a <see cref="StackItem"/> to a <see cref="JToken"/>.
-        /// </summary>
-        /// <param name="item">The <see cref="StackItem"/> to serialize.</param>
-        /// <returns>The serialized object.</returns>
-        [Obsolete("This method will be removed in the future, do not use.")]
-        public static JToken? Serialize(StackItem item)
-        {
-            switch (item)
-            {
-                case Array array:
-                    {
-                        return array.Select(p => Serialize(p)).ToArray();
-                    }
-                case ByteString _:
-                case Buffer _:
-                    {
-                        return item.GetString();
-                    }
-                case Integer num:
-                    {
-                        var integer = num.GetInteger();
-                        if (integer > JNumber.MAX_SAFE_INTEGER || integer < JNumber.MIN_SAFE_INTEGER)
-                            throw new InvalidOperationException();
-                        return (double)integer;
-                    }
-                case Boolean boolean:
-                    {
-                        return boolean.GetBoolean();
-                    }
-                case Map map:
-                    {
-                        var ret = new JObject();
-
-                        foreach (var entry in map)
-                        {
-                            if (!(entry.Key is ByteString)) throw new FormatException("Key is not a ByteString");
-
-                            var key = entry.Key.GetString()!;
-                            var value = Serialize(entry.Value);
-
-                            ret[key] = value;
-                        }
-
-                        return ret;
-                    }
-                case Null _:
-                    {
-                        return JToken.Null;
-                    }
-                default: throw new FormatException($"Invalid StackItemType({item.Type})");
-            }
-        }
-
-        /// <summary>
         /// Serializes a <see cref="StackItem"/> to JSON, optionally rejecting cyclic compound references.
         /// </summary>
         /// <param name="item">The item to convert.</param>
@@ -205,6 +151,14 @@ namespace Neo.SmartContract
                 case JNumber num:
                     {
                         if ((num.Value % 1) != 0) throw new FormatException("Decimal value is not allowed");
+                        // Note (#4815): Paired Mainnet replay through Basilisk (4,120,000)
+                        // found identical state (11,578,495 entries) and no differing
+                        // applied transaction results. Testnet diverged before Basilisk:
+                        // block 2,342,940, tx 0x4c9e33b29bb75ae2a77e180f82879195fe541afa04aabe0e4a1a1ec858629938
+                        // HALTed in both variants but produced different applied deltas
+                        // (baseline C1F832CEE858520137A3E27A68E703FAF4F777E87A965EE569C49849EFBAC8CD;
+                        // modern 07F97FDE0F5DB2762DA155CD0AB7217C4ABCE95697CE9E0151D2675D563293DC).
+                        // Keep this check to preserve Testnet's existing history.
                         if (engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
                         {
                             return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);

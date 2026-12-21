@@ -54,7 +54,7 @@ namespace Neo.UnitTests.SmartContract.Manifest
         [TestMethod]
         public void TestContractManifestFromJson()
         {
-            Assert.ThrowsExactly<NullReferenceException>(() => _ = ContractManifest.FromJson(new JObject()));
+            Assert.ThrowsExactly<FormatException>(() => _ = ContractManifest.FromJson(new JObject()));
             var jsonFiles = Directory.GetFiles(Path.Combine("SmartContract", "Manifest", "TestFile"));
             foreach (var item in jsonFiles)
             {

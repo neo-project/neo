@@ -11,7 +11,6 @@
 
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using Array = Neo.VM.Types.Array;
@@ -69,28 +68,8 @@ namespace Neo.SmartContract
             {
                 ScriptHash.ToArray(),
                 EventName,
-                State,
+                State.DeepCopy(),
             };
-        }
-
-        public StackItem ToStackItem(ApplicationEngine engine)
-        {
-            if (engine.IsHardforkEnabled(Hardfork.HF_Domovoi))
-            {
-                return new Array()
-                {
-                    ScriptHash.ToArray(),
-                    EventName,
-                    State.DeepCopy(true)
-                };
-            }
-
-            return new Array()
-                {
-                    ScriptHash.ToArray(),
-                    EventName,
-                    State
-                };
         }
     }
 }

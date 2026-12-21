@@ -92,6 +92,36 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(0x80000000u)]
+        [DataRow(uint.MaxValue)]
+        public void TestParseNetworkAboveInt32(uint network)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            var tx = TestUtils.GetTransaction(UInt160.Parse("0x1bd5c777ec35768892bd3daab60fb7a1cb905066"));
+            var context = new ContractParametersContext(snapshotCache, tx, network);
+            var parsed = ContractParametersContext.Parse(context.ToString(), snapshotCache);
+            Assert.AreEqual(network, parsed.Network);
+            Assert.AreEqual(context.ToString(), parsed.ToString());
+        }
+
+        [TestMethod]
+        [DataRow("-1")]
+        [DataRow("4294967296")]
+        [DataRow("1.5")]
+        public void TestParseInvalidNetwork(string network)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            var json = """
+            {
+                "type":"Neo.Network.P2P.Payloads.Transaction",
+                "data":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFmUJDLobcPtqo9vZKIdjXsd8fVGwEAARI=",
+                "items":{},
+                "network":
+            """ + network + "}";
+            Assert.ThrowsExactly<FormatException>(() => ContractParametersContext.Parse(json, snapshotCache));
+        }
+
+        [TestMethod]
         public void TestFromJson()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

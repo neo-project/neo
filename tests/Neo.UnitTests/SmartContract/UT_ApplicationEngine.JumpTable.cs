@@ -17,7 +17,6 @@ using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
 using System.Globalization;
-using System.Numerics;
 using System.Text;
 
 namespace Neo.UnitTests.SmartContract
@@ -46,7 +45,6 @@ namespace Neo.UnitTests.SmartContract
                         .SetItem(Hardfork.HF_Gorgon, 10u)
                         .SetItem(Hardfork.HF_Huyao, 20u)
                 };
-                // Before Gorgon, PICKITEM is implemented by ApplicationEngine.
                 var engine = Execute(script.ToArray(), settings, index: 5u);
                 Assert.AreEqual(VMState.HALT, engine.State);
                 Assert.AreEqual(expected, Encoding.UTF8.GetString(engine.ResultStack.Peek().GetSpan()));
@@ -101,135 +99,113 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestSHR_SHL_WithDifferentHF()
+        public void TestRollOnEmptyStackBeforeAndAfterHuyao()
         {
-            foreach (var op in new OpCode[] { OpCode.SHL, OpCode.SHR })
+            var settings = ProtocolSettings.Default with
             {
-                using var sb = new ScriptBuilder();
+                Hardforks = ProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Gorgon, 10u)
+                    .SetItem(Hardfork.HF_Huyao, 20u)
+            };
 
-                sb.Emit(OpCode.NEWARRAY0); // intentionally wrong argument for SHL or SHR.
-                sb.EmitPush(0); // zero shift.
-                sb.Emit(op);
+            // The depth is the only stack item, leaving an empty stack after it is popped.
+            byte[][] zeroDepthScripts =
+            [
+                [(byte)OpCode.PUSH0, (byte)OpCode.ROLL],
+                [(byte)OpCode.PUSHDATA1, 1, 0, (byte)OpCode.ROLL]
+            ];
 
-                var script = sb.ToArray();
-
-                const uint EchidnaEnable = 10u;
-                const uint GorgonEnable = 20u;
-                // Hardfork heights:
-                // Echidna at 10, Gorgon at 20
-                //  - index=5 => pre-Echidna (NotEchidnaJumpTable)
-                //  - index=15 => Echidna enabled, Gorgon NOT enabled (NotGorgonJumpTable)
-                //  - index=30 => Gorgon enabled (DefaultJumpTable)
-                var settings = ProtocolSettings.Default with
+            foreach (var script in zeroDepthScripts)
+            {
+                foreach (uint index in new uint[] { 5, 15, 19 })
                 {
-                    Hardforks = ProtocolSettings.Default.Hardforks
-                        .SetItem(Hardfork.HF_Echidna, EchidnaEnable)
-                        .SetItem(Hardfork.HF_Gorgon, GorgonEnable)
-                        .Remove(Hardfork.HF_Huyao)
-                };
+                    using var engine = Execute(script, settings, index);
+                    Assert.AreEqual(VMState.HALT, engine.State, $"Expected HALT at index={index}.");
+                    Assert.AreEqual(0, engine.ResultStack.Count);
+                }
 
-                Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 5u));
-                Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 15u));
-                Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 30u));
-                Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 15u));
-                Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 30u));
+                ExecuteAndAssertFault<ArgumentOutOfRangeException>(script, settings, index: 20u);
+            }
 
-                // Case A: pre-Echidna => no exception.
-                var engine = Execute(script, settings, index: 5u);
+            // Other ROLL depths retain the VM behavior on either side of the fork.
+            var validScript = new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.PUSH0, (byte)OpCode.ROLL };
+            foreach (uint index in new uint[] { 19, 20 })
+            {
+                using var engine = Execute(validScript, settings, index);
                 Assert.AreEqual(VMState.HALT, engine.State);
                 Assert.AreEqual(1, engine.ResultStack.Count);
+                Assert.AreEqual(1, (int)engine.ResultStack.Peek().GetInteger());
+            }
 
-                // Case B: Echidna enabled but pre-Gorgon => no exception.
-                engine = Execute(script, settings, index: 15u);
-                Assert.AreEqual(VMState.HALT, engine.State);
-                Assert.AreEqual(1, engine.ResultStack.Count);
+            var invalidScript = new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.ROLL };
+            ExecuteAndAssertFault<ArgumentOutOfRangeException>(invalidScript, settings, index: 19u);
+            ExecuteAndAssertFault<ArgumentOutOfRangeException>(invalidScript, settings, index: 20u);
+        }
 
-                // Case C: Gorgon enabled => InvalidCastException on attempt to convert Array to Integer.
-                ExecuteAndAssertFault<InvalidCastException>(script, settings, index: 30u);
+        [TestMethod]
+        [DataRow(5u, VMState.HALT)]
+        [DataRow(15u, VMState.HALT)]
+        [DataRow(30u, VMState.FAULT)]
+        public void TestSETITEM_SelfReferenceBeforeHuyao(uint index, VMState expectedState)
+        {
+            using var sb = new ScriptBuilder();
+            for (var i = 0; i < 3; i++)
+            {
+                sb.EmitPush(1000);
+                sb.Emit(OpCode.NEWARRAY);
+                sb.Emit(OpCode.PUSH0);
+                sb.Emit(OpCode.OVER);
+                sb.Emit(OpCode.SETITEM);
+            }
+
+            var settings = ProtocolSettings.Default with
+            {
+                Hardforks = ProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Gorgon, 10u)
+                    .SetItem(Hardfork.HF_Huyao, 20u)
+            };
+
+            using var engine = Execute(sb.ToArray(), settings, index);
+            Assert.AreEqual(expectedState, engine.State);
+            if (expectedState == VMState.FAULT)
+            {
+                Assert.IsNotNull(engine.FaultException);
+                Assert.Contains("MaxStackSize exceed", engine.FaultException.Message);
             }
         }
 
         [TestMethod]
-        public void TestHasKeyWithDifferentHF()
-        {
-            var script = BuildHasKeyLargeIndexScript();
-            const uint EchidnaEnable = 10u;
-            const uint GorgonEnable = 20u;
-            // Hardfork heights:
-            // Echidna at 10, Gorgon at 20
-            //  - index=5 => pre-Echidna (NotEchidnaJumpTable)
-            //  - index=15 => Echidna enabled, Gorgon NOT enabled (NotGorgonJumpTable)
-            //  - index=30 => Gorgon enabled (DefaultJumpTable)
-            var settings = ProtocolSettings.Default with
-            {
-                Hardforks = ProtocolSettings.Default.Hardforks
-                    .SetItem(Hardfork.HF_Echidna, EchidnaEnable)
-                    .SetItem(Hardfork.HF_Gorgon, GorgonEnable)
-                    .Remove(Hardfork.HF_Huyao)
-            };
-
-            Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 5u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 15u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Echidna, 30u));
-            Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 15u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 30u));
-
-            // Case A: pre-Echidna => Overflow
-            ExecuteAndAssertFault<OverflowException>(script, settings, index: 5u);
-
-            // Case B: Echidna enabled but pre-Gorgon => Overflow
-            ExecuteAndAssertFault<OverflowException>(script, settings, index: 15u);
-
-            // Case C: Gorgon enabled => InvalidOperationException
-            ExecuteAndAssertFault<InvalidOperationException>(script, settings, index: 30u);
-        }
-
-        [TestMethod]
-        public void TestSETITEM_WithDifferentHF()
+        [DataRow(15u, VMState.FAULT)]
+        [DataRow(30u, VMState.HALT)]
+        public void TestSETITEM_MapSelfReferenceBeforeHuyao(uint index, VMState expectedState)
         {
             using var sb = new ScriptBuilder();
+            for (var i = 0; i < 683; i++)
+            {
+                sb.Emit(OpCode.NEWMAP);
+                sb.Emit(OpCode.DUP);
+                sb.Emit(OpCode.PUSH0);
+                sb.Emit(OpCode.OVER);
+                sb.Emit(OpCode.SETITEM);
+                sb.Emit(OpCode.PUSH0);
+                sb.Emit(OpCode.OVER);
+                sb.Emit(OpCode.SETITEM);
+            }
 
-            sb.Emit(OpCode.PUSH1);
-            sb.Emit(OpCode.NEWBUFFER);
-            sb.Emit(OpCode.DUP);
-            sb.Emit(OpCode.PUSH0);
-            sb.Emit(OpCode.PUSHM1);
-            sb.Emit(OpCode.SETITEM);
-
-            var script = sb.ToArray();
-
-            const uint GorgonEnable = 10u;
-            const uint HuyaoEnable = 20u;
-            // Hardfork heights:
-            // Gorgon at 10, Huyao at 20
-            //  - index=5 => pre-Gorgon (NotGorgonJumpTable)
-            //  - index=15 => Gorgon enabled, Huyao not enabled (NotHuyaoJumpTable)
-            //  - index=30 => Huyao enabled (DefaultJumpTable)
             var settings = ProtocolSettings.Default with
             {
                 Hardforks = ProtocolSettings.Default.Hardforks
-                    .SetItem(Hardfork.HF_Gorgon, GorgonEnable)
-                    .SetItem(Hardfork.HF_Huyao, HuyaoEnable)
+                    .SetItem(Hardfork.HF_Gorgon, 10u)
+                    .SetItem(Hardfork.HF_Huyao, 20u)
             };
 
-            Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 5u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 15u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Gorgon, 30u));
-            Assert.IsFalse(settings.IsHardforkEnabled(Hardfork.HF_Huyao, 15u));
-            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Huyao, 30u));
-
-            // Case A: pre-Gorgon => no exception.
-            var engine = Execute(script, settings, index: 5u);
-            Assert.AreEqual(VMState.HALT, engine.State);
-            Assert.AreEqual(1, engine.ResultStack.Count);
-
-            // Case B: Gorgon enabled but pre-Huyao => exception.
-            ExecuteAndAssertFault<OverflowException>(script, settings, index: 15u);
-
-            // Case C: Huyao enabled: no exception.
-            engine = Execute(script, settings, index: 30u);
-            Assert.AreEqual(VMState.HALT, engine.State);
-            Assert.AreEqual(1, engine.ResultStack.Count);
+            using var engine = Execute(sb.ToArray(), settings, index);
+            Assert.AreEqual(expectedState, engine.State);
+            if (expectedState == VMState.FAULT)
+            {
+                Assert.IsNotNull(engine.FaultException);
+                Assert.Contains("MaxStackSize exceed", engine.FaultException.Message);
+            }
         }
 
         [TestMethod]
@@ -243,8 +219,8 @@ namespace Neo.UnitTests.SmartContract
         // (2205 + 6799.366) * 30 = 270130.98 datoshi, rounded up to 270131.
         [DataRow(true, "contract", 270131L)]
         [DataRow(true, "missing", 270131L)]
-        // Invalid caller flags are rejected before charging the call.
-        [DataRow(true, "invalidFlags", 0L)]
+        // The CALLT opcode base fee is charged even when caller flags are invalid.
+        [DataRow(true, "invalidFlags", 66150L)]
         public void CallT_Price(bool huyao, string scenario, long expectedFee)
         {
             var snapshot = _snapshotCache.CloneCache();
@@ -295,28 +271,11 @@ namespace Neo.UnitTests.SmartContract
             else if (scenario == "invalidFlags")
                 Assert.Contains("Cannot call this SYSCALL", engine.FaultException.GetBaseException().Message);
             else
+            {
                 Assert.AreEqual(token.Hash, engine.CurrentScriptHash);
-        }
-
-        private static byte[] BuildHasKeyLargeIndexScript()
-        {
-            // HASKEY pops: key (PrimitiveType), then x (Array/Map/Buffer/ByteString)
-            // So push x first, then key.
-            var largeIndex = new BigInteger((long)int.MaxValue + 1);
-
-            using var sb = new ScriptBuilder();
-
-            // Build array: [1]
-            sb.EmitPush(1);
-            sb.EmitPush(1);
-            sb.Emit(OpCode.PACK);
-
-            // Push key and call HASKEY
-            sb.EmitPush(largeIndex);
-            sb.Emit(OpCode.HASKEY);
-
-            sb.Emit(OpCode.RET);
-            return sb.ToArray();
+                Assert.AreEqual(scenario == "native" ? ExecutionContextCallType.NativeContract : ExecutionContextCallType.None,
+                    engine.CurrentContext!.GetState<ExecutionContextState>().CallType);
+            }
         }
 
         private static void ExecuteAndAssertFault<TException>(byte[] script, ProtocolSettings settings, uint index) where TException : Exception

@@ -20,6 +20,7 @@ using Neo.VM;
 using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text;
 using Array = Neo.VM.Types.Array;
 using Boolean = Neo.VM.Types.Boolean;
 
@@ -29,6 +30,95 @@ namespace Neo.UnitTests.SmartContract
     public partial class UT_ApplicationEngine
     {
         private string eventName = null;
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestInvocationStackLimitFromIara(bool iaraEnabled)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(iaraEnabled ? ExceptionMessageFormat.Release : ExceptionMessageFormat.Debug,
+                engine.Limits.ExceptionMessageFormat);
+            uint limit = iaraEnabled ? 128u : 1024u;
+            Assert.AreEqual(limit, engine.Limits.MaxInvocationStackSize);
+            var context = engine.LoadScript(new byte[] { (byte)OpCode.RET });
+            for (int i = 1; i < limit; i++)
+                engine.LoadContext(context.Clone());
+
+            Assert.AreEqual((int)limit, engine.InvocationStack.Count);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.LoadContext(context.Clone()));
+            Assert.AreEqual((int)limit, engine.InvocationStack.Count);
+        }
+
+        [TestMethod]
+        public void TestInvocationStackLimitWithoutSnapshot()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null!, settings: TestProtocolSettings.Default);
+            Assert.AreSame(ExecutionEngineLimits.Default, engine.Limits);
+        }
+
+        [TestMethod]
+        public void TestExecFeePicoFactorAroundFaun()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf,
+                    hf => hf < Hardfork.HF_Faun ? 0u : hf == Hardfork.HF_Faun ? 10u : 20u)
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            var expected = PolicyContract.DefaultExecFeeFactor * ApplicationEngine.FeeFactor;
+
+            Block CreateBlock(uint height) => new()
+            {
+                Header = new Header
+                {
+                    PrevHash = NativeContract.Ledger.CurrentHash(snapshot),
+                    MerkleRoot = UInt256.Zero,
+                    Timestamp = system.GenesisBlock.Timestamp + height * settings.MillisecondsPerBlock,
+                    Index = height,
+                    NextConsensus = system.GenesisBlock.NextConsensus,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            using var feeScript = new ScriptBuilder();
+            feeScript.Emit(OpCode.PUSH1);
+            var oneOpcodeScript = feeScript.ToArray();
+            var expectedFemtoGas = expected * ApplicationEngine.OpCodePriceTable[(byte)OpCode.PUSH1] * ApplicationEngine.OpcodePriceMultiplier;
+            var expectedFee = (long)expectedFemtoGas.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+
+            void AssertOneOpcodeFee(TriggerType trigger, Block block)
+            {
+                using var engine = ApplicationEngine.Create(trigger, null, snapshot, block, settings);
+                Assert.AreEqual(expected, engine.ExecFeePicoFactor);
+                engine.LoadScript(oneOpcodeScript);
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                Assert.AreEqual(expectedFee, engine.FeeConsumed);
+            }
+
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(9));
+
+            var activationBlock = CreateBlock(10);
+            AssertOneOpcodeFee(TriggerType.OnPersist, activationBlock);
+            using (var activation = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, activationBlock, settings, 0))
+            {
+                Assert.AreEqual(expected, activation.ExecFeePicoFactor);
+                using var persistScript = new ScriptBuilder();
+                persistScript.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                activation.LoadScript(persistScript.ToArray());
+                Assert.AreEqual(VMState.HALT, activation.Execute(), activation.FaultException?.ToString());
+            }
+
+            AssertOneOpcodeFee(TriggerType.Application, activationBlock);
+            AssertOneOpcodeFee(TriggerType.OnPersist, CreateBlock(11));
+        }
 
         [TestMethod]
         [DataRow(Hardfork.HF_Echidna, true)]

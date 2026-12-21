@@ -10,15 +10,20 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
+using Neo.Cryptography.ECC;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
+using Neo.Wallets;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -35,6 +40,128 @@ namespace Neo.UnitTests.SmartContract
         public void Setup()
         {
             _snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemoryArray_ReusesByteStringAndBufferStorage()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, Nop);
+            byte[] bytes = [1, 2, 3];
+            var byteString = new ByteString(bytes);
+            var buffer = new Neo.VM.Types.Buffer(new byte[] { 4, 5, 6 });
+            var items = new Neo.VM.Types.Array { byteString, buffer };
+
+            var descriptor = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>[]));
+            var converted = (ReadOnlyMemory<byte>[])engine.Convert(items, descriptor)!;
+
+            Assert.AreEqual(2, converted.Length);
+            Assert.IsTrue(MemoryMarshal.TryGetArray(converted[0], out var byteStringStorage));
+            Assert.AreSame(bytes, byteStringStorage.Array);
+            Assert.IsTrue(MemoryMarshal.TryGetArray(converted[1], out var bufferStorage));
+            Assert.IsTrue(MemoryMarshal.TryGetArray((ReadOnlyMemory<byte>)buffer.InnerBuffer, out var originalBufferStorage));
+            Assert.AreSame(originalBufferStorage.Array, bufferStorage.Array);
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_RejectsNullAndOtherStackItemTypes()
+        {
+            var descriptor = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>));
+            Assert.ThrowsExactly<InvalidCastException>(() => descriptor.Converter(new Neo.VM.Types.Array()));
+            Assert.ThrowsExactly<NullReferenceException>(() => descriptor.Converter(StackItem.Null));
+            Assert.ThrowsExactly<NullReferenceException>(() => descriptor.Converter(null!));
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_EmptyPrimitiveMemoryRemainsEmpty()
+        {
+            var memory = new InteropParameterDescriptor(typeof(ReadOnlyMemory<byte>));
+            var bytes = new InteropParameterDescriptor(typeof(byte[]));
+
+            foreach (PrimitiveType primitive in new PrimitiveType[]
+            {
+                new ByteString(System.Array.Empty<byte>()),
+                (Integer)0
+            })
+            {
+                Assert.IsTrue(((ReadOnlyMemory<byte>)memory.Converter(primitive)!).IsEmpty);
+                Assert.HasCount(0, (byte[])bytes.Converter(primitive)!);
+            }
+        }
+
+        [TestMethod]
+        public void Convert_ReadOnlyMemory_RejectsNullForAffectedSyscalls()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, Nop);
+            (InteropDescriptor Service, int MemoryParameters)[] services =
+            [
+                (ApplicationEngine.System_Crypto_CheckSig, 2),
+                (ApplicationEngine.System_Crypto_CheckMultisig, 2),
+                (ApplicationEngine.System_Contract_CreateStandardAccount, 1),
+                (ApplicationEngine.System_Contract_CreateMultisigAccount, 1)
+            ];
+
+            foreach (var (service, expectedMemoryParameters) in services)
+            {
+                int memoryParameters = 0;
+                foreach (var parameter in service.Parameters)
+                {
+                    if (parameter.Type != typeof(ReadOnlyMemory<byte>) &&
+                        parameter.Type != typeof(ReadOnlyMemory<byte>[]))
+                        continue;
+
+                    memoryParameters++;
+                    Assert.IsFalse(parameter.IsNullable, $"{service.Name}: {parameter.Name}");
+                    Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(StackItem.Null, parameter));
+
+                    if (parameter.IsArray)
+                    {
+                        Assert.IsFalse(parameter.IsElementNullable, $"{service.Name}: {parameter.Name}");
+                        var items = new Neo.VM.Types.Array { StackItem.Null };
+                        Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(items, parameter));
+                    }
+                }
+
+                Assert.AreEqual(expectedMemoryParameters, memoryParameters, service.Name);
+            }
+
+            // These converters returned null before the syscall nullability check.
+            foreach (var type in new[] { typeof(byte[]), typeof(ECPoint) })
+            {
+                var legacy = new InteropParameterDescriptor(type);
+                Assert.IsNull(legacy.Converter(StackItem.Null));
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(StackItem.Null, legacy));
+            }
+        }
+
+        [TestMethod]
+        public void CheckSignatures_BeforeGorgon_UsesReadOnlyMemoryParameters()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Gorgon, uint.MaxValue)
+                    .SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+            var transaction = TestEngineRunner.EmptyTx(UInt160.Zero);
+            using var engine = TestEngineRunner.Create(_snapshot, transaction, settings: settings);
+            engine.LoadScript(Nop);
+
+            byte[] privateKey1 = new byte[32];
+            privateKey1[0] = 1;
+            byte[] privateKey2 = new byte[32];
+            privateKey2[0] = 2;
+            var key1 = new KeyPair(privateKey1);
+            var key2 = new KeyPair(privateKey2);
+            var message = transaction.GetSignData(settings.Network);
+            ReadOnlyMemory<byte> signature1 = Crypto.Sign(message, key1);
+            ReadOnlyMemory<byte> signature2 = Crypto.Sign(message, key2);
+            ReadOnlyMemory<byte> publicKey1 = key1.PublicKey.EncodePoint(true);
+            ReadOnlyMemory<byte> publicKey2 = key2.PublicKey.EncodePoint(true);
+
+            Assert.IsTrue(engine.CheckSig(publicKey1, signature1));
+            Assert.IsFalse(engine.CheckSig(publicKey2, signature1));
+            Assert.IsTrue(engine.CheckMultisig([publicKey1, publicKey2], [signature1, signature2]));
+            Assert.IsFalse(engine.CheckMultisig([publicKey2, publicKey1], [signature1, signature2]));
         }
 
         [TestMethod]
@@ -131,13 +258,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void ComposeJumpTables_AreNonNull()
-        {
-            Assert.IsNotNull(ApplicationEngine.ComposeNotEchidnaJumpTable());
-            Assert.IsNotNull(ApplicationEngine.ComposeNotGorgonJumpTable());
-        }
-
-        [TestMethod]
         public void Run_ExecutesSimpleScript()
         {
             using var engine = ApplicationEngine.Run(Push1Ret, _snapshot,
@@ -155,7 +275,8 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsNotNull(contract);
             var method = contract.Manifest.Abi.GetMethod("symbol", 0);
             Assert.IsNotNull(method);
-            engine.LoadContract(contract, method, CallFlags.ReadOnly);
+            var context = engine.LoadContract(contract, method, CallFlags.ReadOnly);
+            Assert.AreEqual(ExecutionContextCallType.NativeContract, context.GetState<ExecutionContextState>().CallType);
             Assert.AreEqual(VMState.HALT, engine.Execute());
             Assert.AreEqual("NEO", engine.ResultStack.Pop().GetString());
         }

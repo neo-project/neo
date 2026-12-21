@@ -110,6 +110,12 @@ namespace Neo.UnitTests.IO.Caching
             set.Add(b);
             IEnumerable ie = set;
             Assert.IsNotNull(ie.GetEnumerator());
+
+            // The non-generic enumerator must yield the stored items, not internal entries
+            var enumerator = ie.GetEnumerator();
+            Assert.IsTrue(enumerator.MoveNext());
+            Assert.AreEqual(b, enumerator.Current);
+            Assert.IsFalse(enumerator.MoveNext());
         }
 
         [TestMethod]

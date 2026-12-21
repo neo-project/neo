@@ -371,11 +371,8 @@ namespace Neo.UnitTests.SmartContract.Native
                 script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "123");
                 script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "null");
 
-                var beforeIara = TestProtocolSettings.Default with
-                {
-                    Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Iara, uint.MaxValue)
-                };
-                using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: beforeIara);
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+                Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
                 engine.LoadScript(script.ToArray());
 
                 Assert.AreEqual(VMState.HALT, engine.Execute());
@@ -440,6 +437,7 @@ namespace Neo.UnitTests.SmartContract.Native
         public void Json_Deserialize_RejectsNonzeroUnderflow(string json)
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
 
@@ -454,6 +452,7 @@ namespace Neo.UnitTests.SmartContract.Native
         public void Json_Deserialize_AcceptsZeroExponent()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "0e-400");
 
@@ -477,15 +476,12 @@ namespace Neo.UnitTests.SmartContract.Native
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
 
-            var beforeIara = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Iara, uint.MaxValue)
-            };
-            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: beforeIara);
+            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
             Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
             oldEngine.LoadScript(script.ToArray());
             Assert.AreEqual(VMState.HALT, oldEngine.Execute());
 
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
             engine.LoadScript(script.ToArray());

@@ -48,10 +48,10 @@ namespace Neo.IO.Caching
             return def;
         }
 
-        public static ISerializable? CreateSerializable(T key, ReadOnlyMemory<byte> data)
+        public static ISerializable? CreateSerializable(T key, ReadOnlyMemory<byte> data, bool checkTrailingBytes = false)
         {
             if (s_dictionary.TryGetValue(key, out var t))
-                return data.AsSerializable(t);
+                return data.AsSerializable(t, checkTrailingBytes);
 
             return null;
         }

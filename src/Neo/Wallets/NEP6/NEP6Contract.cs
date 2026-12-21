@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Extensions;
 using Neo.Json;
 using Neo.SmartContract;
 using System;
@@ -24,12 +25,13 @@ namespace Neo.Wallets.NEP6
         public static NEP6Contract? FromJson(JObject? json)
         {
             if (json == null) return null;
+            var parameters = (JArray)json.GetRequiredField("parameters", nameof(NEP6Contract));
             return new NEP6Contract
             {
-                Script = Convert.FromBase64String(json["script"]!.AsString()),
-                ParameterList = ((JArray)json["parameters"]!).Select(p => p!["type"]!.GetEnum<ContractParameterType>()).ToArray(),
-                ParameterNames = ((JArray)json["parameters"]!).Select(p => p!["name"]!.AsString()).ToArray(),
-                Deployed = json["deployed"]!.AsBoolean()
+                Script = Convert.FromBase64String(json.GetRequiredField("script", nameof(NEP6Contract)).AsString()),
+                ParameterList = parameters.Select(p => ((JObject)p!).GetRequiredField("type", "NEP6Contract parameter").GetEnum<ContractParameterType>()).ToArray(),
+                ParameterNames = parameters.Select(p => ((JObject)p!).GetRequiredField("name", "NEP6Contract parameter").AsString()).ToArray(),
+                Deployed = json.GetRequiredField("deployed", nameof(NEP6Contract)).AsBoolean()
             };
         }
 

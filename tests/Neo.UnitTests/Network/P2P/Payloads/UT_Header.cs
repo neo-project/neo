@@ -145,15 +145,18 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_HeaderCacheUsesSameThreeGasLimit()
+        [DataRow(0u, 0u)]
+        [DataRow(0u, 1u)]
+        [DataRow(1u, 1u)]
+        public void Verify_HeaderCacheUsesSameThreeGasLimit(uint parentVersion, uint version)
         {
+            Assert.AreEqual(3_00000000L, Header.MaxVerificationGas);
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
             var previous = TestUtils.MakeHeader(null, UInt256.Zero);
             previous.Index = 1;
-
-            var verificationScript = new byte[] { (byte)OpCode.PUSH1 };
-            previous.NextConsensus = new Witness { VerificationScript = verificationScript }.ScriptHash;
+            previous.Version = parentVersion;
+            previous.NextConsensus = previous.Witness.ScriptHash;
             TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
 
             using var cache = new HeaderCache();
@@ -166,11 +169,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 invocation.EmitSysCall(ApplicationEngine.System_Runtime_BurnGas);
 
                 var header = TestUtils.MakeHeader(snapshot, previous.Hash);
+                header.Version = version;
                 header.Timestamp = previous.Timestamp + 1;
                 header.Witness = new Witness
                 {
                     InvocationScript = invocation.ToArray(),
-                    VerificationScript = verificationScript
+                    VerificationScript = parentVersion == 1 ? ReadOnlyMemory<byte>.Empty : previous.Witness.VerificationScript
                 };
                 return header;
             }
@@ -180,12 +184,13 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(withinLimit.Verify(settings, snapshot, cache));
 
             var aboveGenericLimit = CreateHeader(global::Neo.SmartContract.Helper.MaxVerificationGas + 50000000L);
-            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 3_00000000L));
-            Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false));
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas));
+            Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas, capGas: false));
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 1, capGas: false));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot, cache));
 
-            var overLimit = CreateHeader(3_00000000L + 50000000L);
+            var overLimit = CreateHeader(Header.MaxVerificationGas + 50000000L);
             Assert.IsFalse(overLimit.Verify(settings, snapshot));
             Assert.IsFalse(overLimit.Verify(settings, snapshot, cache));
         }

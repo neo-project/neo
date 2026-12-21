@@ -111,6 +111,15 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void ContractState_ReusesGeneratedScript()
+        {
+            var state = NativeContract.NEO.GetContractState(TestProtocolSettings.Default, _snapshotCache, 0);
+            Assert.AreSame(state.Nef.Script, state.Script);
+            using var engine = new ExecutionEngine();
+            Assert.AreSame(state.Script, engine.LoadScript(state.Script).Script);
+        }
+
+        [TestMethod]
         public void TestIsInitializeBlock()
         {
             string json = UT_ProtocolSettings.CreateHFSettings("\"HF_Cockatrice\": 20,\n\"HF_Domovoi\": 30,\n\"HF_Echidna\": 40");
@@ -168,8 +177,10 @@ namespace Neo.UnitTests.SmartContract.Native
             snapshot.Add(
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(77u));
-            Assert.IsFalse(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 77, out var iaraHfs));
-            Assert.IsFalse(iaraHfs!.Contains(Hardfork.HF_Iara));
+            // Policy has Iara-gated events, so the committee-activated Iara height is an initialization block.
+            Assert.IsTrue(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 77, out var iaraHfs));
+            Assert.IsTrue(iaraHfs!.Contains(Hardfork.HF_Iara));
+            Assert.IsFalse(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 78, out _));
             Assert.IsTrue(PolicyContract.TryGetActivationHeight(settings, snapshot, Hardfork.HF_Iara, 77, out var height));
             Assert.AreEqual(77u, height);
         }

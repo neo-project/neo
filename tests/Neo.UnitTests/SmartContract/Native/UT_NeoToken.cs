@@ -59,6 +59,90 @@ namespace Neo.UnitTests.SmartContract.Native
         public void Check_Decimals() => Assert.AreEqual(0, NativeContract.NEO.Decimals(_snapshotCache));
 
         [TestMethod]
+        public void Test_OnPersist_OnlyWritesChangedCommittee()
+        {
+            var committeeKey = new KeyBuilder(NativeContract.NEO.Id, 14);
+            var persistingBlock = new Block
+            {
+                Header = new Header
+                {
+                    Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
+                    Witness = Witness.Empty,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    PrevHash = UInt256.Zero
+                },
+                Transactions = []
+            };
+
+            var unchangedCache = _snapshotCache.CloneCache();
+            Assert.IsEmpty(PersistCommittee(unchangedCache, persistingBlock));
+            Assert.IsFalse(unchangedCache.GetChangeSet().Any(p => p.Key.Equals(committeeKey)));
+
+            var voteInput = _snapshotCache.CloneCache();
+            var member = TestProtocolSettings.Default.StandbyCommittee[0];
+            voteInput.Add(NativeContract.NEO.CreateStorageKey(33, member),
+                new StorageItem(new CandidateState { Registered = true, Votes = 5 }));
+            var voteCache = voteInput.CloneCache();
+            Assert.IsEmpty(PersistCommittee(voteCache, persistingBlock));
+            Assert.IsTrue(voteCache.GetChangeSet().Any(p => p.Key.Equals(committeeKey)));
+            Assert.AreEqual(5, voteCache[committeeKey].GetInteroperable<CachedCommittee>()[0].Votes);
+
+            var memberInput = _snapshotCache.CloneCache();
+            var oldCommittee = memberInput.GetAndChange(committeeKey)!.GetInteroperable<CachedCommittee>();
+            oldCommittee[0] = (ECCurve.Secp256r1.G, BigInteger.Zero);
+            var memberCache = memberInput.CloneCache();
+            var notifications = PersistCommittee(memberCache, persistingBlock);
+            Assert.HasCount(1, notifications);
+            Assert.AreEqual("CommitteeChanged", notifications[0].EventName);
+            Assert.IsTrue(memberCache.GetChangeSet().Any(p => p.Key.Equals(committeeKey)));
+            Assert.AreEqual(member, memberCache[committeeKey].GetInteroperable<CachedCommittee>()[0].PublicKey);
+        }
+
+        [TestMethod]
+        public void Test_OnPersist_CommitteeChangeSurvivesCommit()
+        {
+            var committeeKey = new KeyBuilder(NativeContract.NEO.Id, 14);
+            var member = TestProtocolSettings.Default.StandbyCommittee[0];
+            var parentCache = _snapshotCache.CloneCache();
+            parentCache.Add(NativeContract.NEO.CreateStorageKey(33, member),
+                new StorageItem(new CandidateState { Registered = true, Votes = 5 }));
+            var blockCache = parentCache.CloneCache();
+            var persistingBlock = new Block
+            {
+                Header = new Header
+                {
+                    Index = (uint)TestProtocolSettings.Default.CommitteeMembersCount,
+                    Witness = Witness.Empty,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    PrevHash = UInt256.Zero
+                },
+                Transactions = []
+            };
+
+            Assert.AreEqual(0, new StorageItem(parentCache[committeeKey].Value.ToArray())
+                .GetInteroperable<CachedCommittee>()[0].Votes);
+            Assert.IsEmpty(PersistCommittee(blockCache, persistingBlock));
+            blockCache.Commit();
+
+            var persistedValue = parentCache.CloneCache()[committeeKey].Value.ToArray();
+            var persistedCommittee = new StorageItem(persistedValue).GetInteroperable<CachedCommittee>();
+            Assert.AreEqual(member, persistedCommittee[0].PublicKey);
+            Assert.AreEqual(5, persistedCommittee[0].Votes);
+        }
+
+        private static NotifyEventArgs[] PersistCommittee(DataCache cache, Block block)
+        {
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+            using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, cache, block, settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            return engine.Notifications.Where(n => n.ScriptHash == NativeContract.NEO.Hash).ToArray();
+        }
+
+        [TestMethod]
         public void Test_HF_EchidnaStates()
         {
             string json = UT_ProtocolSettings.CreateHFSettings("\"HF_Echidna\": 10");

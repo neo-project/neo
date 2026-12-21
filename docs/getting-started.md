@@ -66,7 +66,7 @@ Useful folders:
 | `src/Neo.Extensions/` | Shared helpers |
 | `tests/` | Unit tests |
 
-N3 work happens on **`master-n3`**. The **`master`** branch is the next-generation (NEO-4) line. See [Contribute](how-to/contribute.md).
+N3 work happens on **`master-n3`**. The **`master-n4`** branch is the next-generation (NEO-4) line. See [Contribute](how-to/contribute.md).
 
 ## A 10-minute tour of the *node*
 

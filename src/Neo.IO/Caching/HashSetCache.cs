@@ -109,7 +109,7 @@ namespace Neo.IO.Caching
         /// Returns an enumerator that iterates through the cache.
         /// </summary>
         /// <returns>An enumerator that can be used to iterate through the cache.</returns>
-        IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
         public void Add(T item)
         {

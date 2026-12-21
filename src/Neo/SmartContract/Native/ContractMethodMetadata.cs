@@ -36,6 +36,7 @@ namespace Neo.SmartContract.Native
         public long CpuFee { get; }
         public long StorageFee { get; }
         public CallFlags RequiredCallFlags { get; }
+        public bool CommitteeOnly { get; }
         public ContractMethodDescriptor Descriptor { get; }
         public Hardfork? ActiveIn { get; init; } = null;
         public Hardfork? DeprecatedIn { get; init; } = null;
@@ -64,6 +65,7 @@ namespace Neo.SmartContract.Native
             CpuFee = attribute.CpuFee;
             StorageFee = attribute.StorageFee;
             RequiredCallFlags = attribute.RequiredCallFlags;
+            CommitteeOnly = attribute.CommitteeOnly;
             ActiveIn = attribute.ActiveIn;
             DeprecatedIn = attribute.DeprecatedIn;
             Descriptor = new ContractMethodDescriptor
@@ -91,7 +93,7 @@ namespace Neo.SmartContract.Native
             if (type == typeof(ulong)) return ContractParameterType.Integer;
             if (type == typeof(BigInteger)) return ContractParameterType.Integer;
             if (type == typeof(BigInteger?)) return ContractParameterType.Integer;
-            if (type == typeof(byte[])) return ContractParameterType.ByteArray;
+            if (type == typeof(byte[]) || type == typeof(ReadOnlyMemory<byte>)) return ContractParameterType.ByteArray;
             if (type == typeof(string)) return ContractParameterType.String;
             if (type == typeof(UInt160)) return ContractParameterType.Hash160;
             if (type == typeof(UInt256)) return ContractParameterType.Hash256;

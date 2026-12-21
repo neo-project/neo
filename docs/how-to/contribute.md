@@ -17,7 +17,7 @@ A feature that needs all three should be described in one issue and implemented 
 On **neo** and **neo-node**:
 
 - `master-n3` — N3 (current public networks)
-- `master` — NEO-4 (neo only; neo-node also uses `master-n3` for N3)
+- `master-n4` — NEO-4 (neo only; neo-node also uses `master-n3` for N3)
 
 On **neo-vm**:
 

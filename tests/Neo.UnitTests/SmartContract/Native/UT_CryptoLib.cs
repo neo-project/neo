@@ -18,6 +18,7 @@ using Neo.Json;
 using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
@@ -101,6 +102,29 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(VMState.HALT, engine.Execute());
             var result = engine.ResultStack.Pop();
             Assert.AreEqual(s_g2Hex, result.GetInterface<G2Affine>().ToCompressed().ToHexString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestG2Identity(bool iara)
+        {
+            byte[] identity = new byte[96];
+            identity[0] = 0xc0;
+
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
+                    new StorageItem(0u));
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", identity);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(iara ? VMState.HALT : VMState.FAULT, engine.Execute());
+            if (iara)
+                Assert.AreSequenceEqual(identity, engine.ResultStack.Pop().GetInterface<G2Affine>().ToCompressed());
         }
 
         [TestMethod]
@@ -1074,6 +1098,33 @@ namespace Neo.UnitTests.SmartContract.Native
             {
                 Hardforks = hardforks.ToImmutableDictionary()
             };
+        }
+
+        [TestMethod]
+        [DataRow("verifyWithUovIsPkc")]
+        [DataRow("verifyWithSQIsignI")]
+        [DataRow("verifyWithFalconPadded1024")]
+        public void PostQuantumArgumentsReuseVmMemory(string methodName)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            var method = NativeContract.CryptoLib.GetContractMethods(engine).Values.Single(m => m.Name == methodName);
+            string[] names = ["message", "pubkey", "signature"];
+            Assert.HasCount(names.Length, method.Parameters);
+
+            var bytes = new VM.Types.ByteString(new byte[66578].AsMemory(1, 66576));
+            var buffer = new VM.Types.Buffer(bytes.GetSpan());
+            for (int i = 0; i < names.Length; i++)
+            {
+                var parameter = method.Parameters[i];
+                Assert.AreEqual(names[i], parameter.Name);
+                Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
+                Assert.AreEqual(bytes.Memory, (ReadOnlyMemory<byte>)engine.Convert(bytes, parameter));
+                Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(VM.Types.StackItem.Null, parameter));
+            }
         }
 
         [TestMethod]

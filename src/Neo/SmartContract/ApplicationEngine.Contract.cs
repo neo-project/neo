@@ -30,7 +30,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The price of System.Contract.Call and CALLT since Huyao hardfork, in the unit of 1e-11 GAS.
         /// </summary>
-        private const long ContractCallPrice = 2205000;
+        internal const long ContractCallPrice = 2205000;
 
         /// <summary>
         /// The price of a single read from disk since Huyao hardfork, in the unit of 1e-11 GAS.
@@ -92,7 +92,7 @@ namespace Neo.SmartContract
         /// <param name="method">The method of the contract to be called.</param>
         /// <param name="callFlags">The <see cref="CallFlags"/> to be used to call the contract.</param>
         /// <param name="args">The arguments to be used.</param>
-        [InteropPrice(Hardfork.HF_Huyao, 0)]
+        [InteropPrice(Hardfork.HF_Huyao, ContractCallPrice)]
         protected internal void CallContract(UInt160 contractHash, string method, CallFlags callFlags, Array args)
         {
             if ((callFlags & ~CallFlags.All) != 0)
@@ -108,19 +108,16 @@ namespace Neo.SmartContract
             if (md is null) throw new InvalidOperationException($"Method \"{method}\" with {args.Count} parameter(s) doesn't exist in the contract {contractHash}.");
             bool hasReturnValue = md.ReturnType != ContractParameterType.Void;
 
-            ExecutionContext context = CallContractInternal(contract, md, callFlags, hasReturnValue, args);
-            context.GetState<ExecutionContextState>().IsDynamicCall = true;
+            CallContractInternal(contract, md, callFlags, hasReturnValue, args, ExecutionContextCallType.Dynamic);
         }
 
         private void AddContractCallFee(ContractState? contract)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao)) return;
 
-            var price = ContractCallPrice;
             // A missing contract lookup or a non-native contract may require a disk read.
             if (contract is null || contract.Id >= 0)
-                price += ReadFromDiskPrice;
-            AddFemtoGas(price * _execFeeFactor, false);
+                AddFemtoGas(ReadFromDiskPrice * _execFeeFactor, false);
         }
 
         /// <summary>
@@ -158,7 +155,7 @@ namespace Neo.SmartContract
         /// <param name="pubKey">The public key of the account.</param>
         /// <returns>The hash of the account.</returns>
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
-        internal protected UInt160 CreateStandardAccount(ECPoint pubKey)
+        internal protected UInt160 CreateStandardAccount(ReadOnlyMemory<byte> pubKey)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
@@ -168,7 +165,7 @@ namespace Neo.SmartContract
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
             }
-            return Contract.CreateSignatureRedeemScript(pubKey).ToScriptHash();
+            return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1)).ToScriptHash();
         }
 
         /// <summary>
@@ -178,31 +175,34 @@ namespace Neo.SmartContract
         /// <param name="m">The number of correct signatures that need to be provided in order for the verification to pass.</param>
         /// <param name="pubKeys">The public keys of the account.</param>
         /// <returns>The hash of the account.</returns>
-        internal protected UInt160 CreateMultisigAccount(int m, byte[][] pubKeys)
+        [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
+        internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] ReadOnlyMemory<byte>[] pubKeys)
         {
+            if (!(1 <= m && m <= pubKeys.Length))
+                throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
+
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
-                ECPoint[] points = DecodePublicKeys(pubKeys);
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
                 BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
                     ? CheckSigPrice * pubKeys.Length
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
-                return Contract.CreateMultiSigRedeemScript(m, points).ToScriptHash();
+            }
+            else
+            {
+                AddFemtoGas(CreateMultisigAccountPricePerKey * pubKeys.Length * _execFeeFactor, false);
             }
 
-            if (m < 1)
-                throw new ArgumentOutOfRangeException(nameof(m));
-            var price = CreateMultisigAccountPricePerKey * pubKeys.Length + CreateMultisigAccountBasePrice;
-            AddFemtoGas(price * _execFeeFactor, false);
-            return Contract.CreateMultiSigRedeemScript(m, DecodePublicKeys(pubKeys)).ToScriptHash();
+            ECPoint[] points = DecodePublicKeys(pubKeys);
+            return Contract.CreateMultiSigRedeemScript(m, points).ToScriptHash();
         }
 
-        private static ECPoint[] DecodePublicKeys(byte[][] pubKeys)
+        private static ECPoint[] DecodePublicKeys(ReadOnlyMemory<byte>[] pubKeys)
         {
             ECPoint[] points = new ECPoint[pubKeys.Length];
             for (int i = 0; i < points.Length; i++)
-                points[i] = ECPoint.DecodePoint(pubKeys[i], ECCurve.Secp256r1);
+                points[i] = ECPoint.DecodePoint(pubKeys[i].Span, ECCurve.Secp256r1);
             return points;
         }
 
