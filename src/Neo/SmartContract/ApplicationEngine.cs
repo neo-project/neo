@@ -368,7 +368,10 @@ namespace Neo.SmartContract
                         var index = key.GetInteger();
                         if (index < 0 || index >= array.Count)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
+                            // ExecuteThrow moves an already-counted reference.
+                            var message = FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).");
+                            engine.ReferenceCounter.AddStackReference(message);
+                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
                             return;
                         }
                         var i = (int)index;
@@ -401,7 +404,10 @@ namespace Neo.SmartContract
                         var index = key.GetInteger();
                         if (index < 0 || index >= buffer.Size)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
+                            // ExecuteThrow moves an already-counted reference.
+                            var message = FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size}).");
+                            engine.ReferenceCounter.AddStackReference(message);
+                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
                             return;
                         }
                         if (value is not PrimitiveType p)
