@@ -41,6 +41,8 @@ namespace Neo.UnitTests.Network.P2P
 
             internal override DateTimeOffset GetUtcNow() => _utcNow;
 
+            internal override IEnumerable<IPEndPoint> ShuffleSeeds(IEnumerable<IPEndPoint> seeds) => seeds;
+
             internal override void SendTcpConnect(IPEndPoint endPoint) => DialedEndpoints.Add(endPoint);
 
             internal override ICancelable ScheduleTimer() => new Cancelable(Context.System.Scheduler);
@@ -139,20 +141,21 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void NeedMorePeers_SkipsConnectedAndConnectingSeeds()
         {
-            var connected = new IPEndPoint(IPAddress.Parse("192.0.2.1"), 20333);
-            var connecting = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 20333);
-            var available = new IPEndPoint(IPAddress.Parse("192.0.2.3"), 20333);
+            var seeds = Enumerable.Range(1, 7)
+                .Select(i => new IPEndPoint(IPAddress.Parse($"192.0.2.{i}"), 20333))
+                .ToArray();
             using var system = new NeoSystem(TestProtocolSettings.Default with
             {
-                SeedList = [connected.ToString(), connecting.ToString(), available.ToString()]
+                SeedList = seeds.Select(p => p.ToString()).ToArray()
             });
             var local = ActorOfAsTestActorRef(() => new TestLocalNode(system)).UnderlyingActor;
             WaitForResolvedSeeds(local);
-            local.TrackConnectedPeer(CreateTestProbe().Ref, connected);
-            local.TrackConnectingPeer(connecting);
+            local.TrackConnectedPeer(CreateTestProbe().Ref, seeds[0]);
+            local.TrackConnectingPeer(seeds[1]);
 
+            // Neither of the first two seeds should consume a slot in the five-seed batch.
             local.DiscoverPeers(1);
-            Assert.AreSequenceEqual(new[] { available }, local.GetUnconnectedPeers().ToArray());
+            Assert.IsTrue(local.GetUnconnectedPeers().ToHashSet().SetEquals(seeds.Skip(2)));
         }
 
         [TestMethod]

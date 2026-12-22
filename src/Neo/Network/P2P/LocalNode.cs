@@ -229,13 +229,15 @@ namespace Neo.Network.P2P
 
             _nextSeedDiscovery = now + SeedDiscoveryInterval;
 
-            AddPeers(SeedList
+            var candidates = SeedList
                 .Where(p => p != null)
                 .Select(p => p!.UnMap())
-                .Where(p => !ConnectingPeers.Contains(p) && !ConnectedPeers.Values.Contains(p))
-                .OrderBy(p => RandomNumberFactory.NextInt32())
-                .Take(count));
+                .Where(p => !ConnectingPeers.Contains(p) && !ConnectedPeers.Values.Contains(p));
+            AddPeers(ShuffleSeeds(candidates).Take(count));
         }
+
+        internal virtual IEnumerable<IPEndPoint> ShuffleSeeds(IEnumerable<IPEndPoint> seeds) =>
+            seeds.OrderBy(p => RandomNumberFactory.NextInt32());
 
         protected override void OnReceive(object message)
         {
