@@ -20,9 +20,9 @@ jobs:
     continue-on-error: true
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Setup .NET
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Restore
@@ -43,9 +43,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Setup .NET
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
@@ -82,17 +82,58 @@ jobs:
         folded: true
         show: "all"
 
+  CheckNuGetPublish:
+    if: startsWith(github.repository, 'neo-project/') && github.base_ref == 'master-n3' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7.0.1
+    - name: Setup .NET Core
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Require NUGET_USER
+      env:
+        NUGET_USER: ${{ secrets.NUGET_USER }}
+      run: |
+        if [ -z "${NUGET_USER}" ]; then
+          echo "NUGET_USER secret is missing"
+          exit 1
+        fi
+    - name: NuGet login (OIDC)
+      id: login
+      uses: NuGet/login@v1.2.0
+      with:
+        user: ${{ secrets.NUGET_USER }}
+    - name: Confirm temporary API key
+      env:
+        NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+      run: |
+        if [ -z "${NUGET_API_KEY}" ]; then
+          echo "NuGet login did not return an API key"
+          exit 1
+        fi
+        echo "NuGet OIDC login succeeded."
+    - name: Pack without publishing
+      run: |
+        dotnet pack -o out -c Release
+        ls out/*.nupkg
+        echo "Packed packages are ready; skip nuget.org push."
+
   PublishMyGet:
     if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: [Test]
     runs-on: ubuntu-latest
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
     - name: Setup .NET Core
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Set Version
@@ -113,7 +154,7 @@ jobs:
       id-token: write
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Get version
       id: get_version
       run: |
@@ -135,7 +176,7 @@ jobs:
         prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
     - name: Setup .NET Core
       if: steps.check_tag.outputs.statusCode == '404'
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: NuGet login (OIDC)
