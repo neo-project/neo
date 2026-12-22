@@ -55,6 +55,8 @@ namespace Neo.Network.P2P
 
         private const int MaxCountFromSeedList = 5;
         internal static readonly TimeSpan SeedCooldownDuration = TimeSpan.FromMinutes(2);
+        private static readonly TimeSpan SeedDiscoveryInterval = TimeSpan.FromSeconds(30);
+        private DateTimeOffset _nextSeedDiscovery;
         private readonly IPEndPoint?[] SeedList;
 
         private readonly NeoSystem system;
@@ -208,28 +210,31 @@ namespace Neo.Network.P2P
         /// <summary>
         /// Performs a broadcast with the command <see cref="MessageCommand.GetAddr"/>,
         /// which, eventually, tells all known connections.
-        /// If there are no connected peers it will try with the default,
-        /// respecting <see cref="MaxCountFromSeedList"/> limit.
+        /// Falls back to the configured seeds immediately without connections,
+        /// or periodically while peer discovery needs more endpoints.
         /// </summary>
         /// <param name="count">Number of peers that are being requested.</param>
         protected override void NeedMorePeers(int count)
         {
             count = Math.Max(count, MaxCountFromSeedList);
-            if (!ConnectedPeers.IsEmpty)
-            {
+            var hasConnectedPeers = !ConnectedPeers.IsEmpty;
+            if (hasConnectedPeers)
                 BroadcastMessage(MessageCommand.GetAddr);
-            }
-            else
-            {
-                // Will call AddPeers with default SeedList set cached on <see cref="ProtocolSettings"/>.
-                // It will try to add those, sequentially, to the list of currently unconnected ones.
 
-                AddPeers(SeedList
-                    .Where(p => p != null)
-                    .Select(p => p!)
-                    .OrderBy(p => RandomNumberFactory.NextInt32())
-                    .Take(count));
-            }
+            // Connected peers may have no addresses to share. Do not let them
+            // suppress the configured seeds, but limit the discovery frequency.
+            var now = GetUtcNow();
+            if (hasConnectedPeers && now < _nextSeedDiscovery)
+                return;
+
+            _nextSeedDiscovery = now + SeedDiscoveryInterval;
+
+            AddPeers(SeedList
+                .Where(p => p != null)
+                .Select(p => p!.UnMap())
+                .Where(p => !ConnectingPeers.Contains(p) && !ConnectedPeers.Values.Contains(p))
+                .OrderBy(p => RandomNumberFactory.NextInt32())
+                .Take(count));
         }
 
         protected override void OnReceive(object message)
