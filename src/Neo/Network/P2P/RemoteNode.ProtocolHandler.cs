@@ -314,10 +314,15 @@ namespace Neo.Network.P2P
             for (uint i = 0; i < count; i++)
             {
                 uint index = payload.IndexStart + i;
-                Header? header = _system.HeaderCache[index];
-                if (header != null)
+                Header? header;
+                if (index <= currentHeight)
                 {
-                    if (index > currentHeight && header.Witness.ExceedsLegacyScriptLimits())
+                    header = NativeContract.Ledger.GetHeader(snapshot, index);
+                }
+                else
+                {
+                    header = _system.HeaderCache[index];
+                    if (header != null && header.Witness.ExceedsLegacyScriptLimits())
                     {
                         // Until HF_Iara is active at the next persisted height, an unpersisted block
                         // can still postpone or reschedule it, so cached headers above the legacy
@@ -326,11 +331,7 @@ namespace Neo.Network.P2P
                         if (!iaraKnownActive.Value) break;
                     }
                 }
-                else
-                {
-                    header = NativeContract.Ledger.GetHeader(snapshot, index);
-                    if (header == null) break;
-                }
+                if (header == null) break;
                 headers.Add(header);
             }
             if (headers.Count == 0) return;
