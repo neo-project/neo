@@ -62,35 +62,31 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void ConcurrentUpdatesPreserveOtherSlots()
+        public void ConcurrentClonesIsolatePerThreadWrites()
         {
-            var table = new DynamicPriceTable();
-            var snapshot = table.Clone();
-            Parallel.For(0, 256, i =>
+            var shared = new DynamicPriceTable();
+            DynamicPriceTable.PriceFunc initial = _ => 7;
+            shared[OpCode.PUSH1] = initial;
+            var clones = new DynamicPriceTable[1000];
+            Parallel.For(0, clones.Length, i =>
             {
-                table[(OpCode)i] = _ => i;
+                var clone = shared.Clone();
+                Assert.AreSame(initial, clone[OpCode.PUSH1]);
+                clone[OpCode.PUSH1] = _ => i;
+                clone[OpCode.PUSH2] = _ => i + 1;
+                Assert.AreEqual((long)i, clone[OpCode.PUSH1](new RunStats()));
+                Assert.AreEqual((long)(i + 1), clone[OpCode.PUSH2](new RunStats()));
+                Assert.AreSame(initial, shared[OpCode.PUSH1]);
+                Assert.IsNull(shared[OpCode.PUSH2]);
+                clones[i] = clone;
             });
-            for (int i = 0; i < 256; i++)
-            {
-                Assert.AreEqual((long)i, table[(OpCode)i](new RunStats()));
-                Assert.IsNull(snapshot[(OpCode)i]);
-            }
-        }
 
-        [TestMethod]
-        public void ConcurrentClonesRetainTheirCapturedPrice()
-        {
-            var table = new DynamicPriceTable();
-            table[OpCode.PUSH1] = _ => 0;
-            Parallel.For(0, 1000, i =>
+            shared[OpCode.PUSH1] = _ => 9999;
+            for (int i = 0; i < clones.Length; i++)
             {
-                var clone = table.Clone();
-                var captured = clone[OpCode.PUSH1];
-                table[OpCode.PUSH1] = _ => i;
-                Assert.AreSame(captured, clone[OpCode.PUSH1]);
-                clone[OpCode.PUSH2] = _ => i;
-                Assert.IsNull(table[OpCode.PUSH2]);
-            });
+                Assert.AreEqual((long)i, clones[i][OpCode.PUSH1](new RunStats()));
+                Assert.AreEqual((long)(i + 1), clones[i][OpCode.PUSH2](new RunStats()));
+            }
         }
 
         [TestMethod]
@@ -102,8 +98,8 @@ namespace Neo.UnitTests.SmartContract
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < iterations; i++) GC.KeepAlive(original.Clone());
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.IsTrue(allocated < iterations * 256L,
-                $"Clone allocated {allocated / iterations} bytes per operation; expected a wrapper, not a 256-slot array.");
+            Assert.IsLessThan(iterations * 64L, allocated,
+                $"Clone allocated {allocated / iterations} bytes per operation; expected < 64 bytes.");
         }
     }
 }

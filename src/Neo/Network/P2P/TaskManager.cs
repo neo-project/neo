@@ -40,7 +40,23 @@ namespace Neo.Network.P2P
         /// <param name="Payload">The inventories that need to restart.</param>
         public record RestartTasks(InvPayload Payload);
 
+        /// <summary>
+        /// Sent when a block that was accepted as a task completion could not be kept, so the receipt
+        /// must be forgotten and the block requested again once there is room for it.
+        /// </summary>
+        /// <param name="Hash">The hash of the block that was not kept.</param>
+        /// <param name="Index">The height of the block that was not kept.</param>
+        /// <param name="Source">The node that sent the block, when there is one.</param>
+        internal record BlockNotCached(UInt256 Hash, uint Index, IActorRef? Source);
+
         private record Timer;
+
+        private sealed record WitnessInvalidBlock(UInt256 Hash, HashSet<IActorRef> Sources, HashSet<IActorRef> AwaitingRepeat);
+
+        private sealed class WitnessInvalidCache(int maxCapacity) : FIFOCache<UInt256, WitnessInvalidBlock>(maxCapacity)
+        {
+            protected override UInt256 GetKeyForItem(WitnessInvalidBlock item) => item.Hash;
+        }
 
         private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan TaskTimeout = TimeSpan.FromMinutes(1);
@@ -49,6 +65,8 @@ namespace Neo.Network.P2P
         private const int MaxConcurrentTasks = 3;
         // Retain at most one full inventory announcement beyond the active task budget per peer.
         private const int MaxDeferredTasks = InvPayload.MaxHashesCount;
+        // The number of heights whose retry can be deferred while the unverified-block cache is full.
+        private const int MaxDeferredUnverifiedHeights = InvPayload.MaxHashesCount;
 
         private readonly NeoSystem system;
         /// <summary>
@@ -58,6 +76,23 @@ namespace Neo.Network.P2P
         private readonly Dictionary<UInt256, int> globalInvTasks = new();
         private readonly Dictionary<uint, int> globalIndexTasks = new();
         private readonly Dictionary<IActorRef, TaskSession> sessions = new();
+        /// <summary>
+        /// The blocks a copy of which failed by its witness alone, mapped to the nodes that supplied those
+        /// copies. The hash of a block leaves its witness out, so a node whose receipt of the same block gets
+        /// here after the verdict is asked for the block again, instead of having the height recorded as
+        /// received. The receipts of the offending nodes must not consume this: they are being closed, and a
+        /// healthy node's later receipt still has to trigger the repeat request. More than one copy of the
+        /// same hash can fail, so every offending node is kept. Each healthy node can request its own repeat.
+        /// </summary>
+        private readonly WitnessInvalidCache _witnessInvalidBlocks = new(InvPayload.MaxHashesCount);
+        /// <summary>
+        /// One rejected or evicted block hash per height, and the corresponding heights. Keeping only
+        /// one hash per height prevents many proposals at the same height from exhausting the limit.
+        /// An eviction admits a closer block and does not necessarily leave room for the displaced
+        /// block or any previously rejected block. Their retries wait until the chain advances.
+        /// </summary>
+        private readonly Dictionary<UInt256, uint> _deferredUnverifiedBlocks = [];
+        private readonly HashSet<uint> _deferredUnverifiedIndices = [];
         private readonly ICancelable timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(
             TimerInterval, TimerInterval, Context.Self, new Timer(), ActorRefs.NoSender);
         private uint lastSeenPersistedIndex = 0;
@@ -85,8 +120,50 @@ namespace Neo.Network.P2P
             RequestTasks(Sender, session);
         }
 
-        private void OnInvalidBlock(Block invalidBlock)
+        /// <summary>
+        /// Disconnects the nodes that sent an invalid block. The hash of a block leaves its witness out, so
+        /// a block that is invalid by its witness only is told from the others with the same hash by the
+        /// node that sent it: that node alone is disconnected then. The other nodes that sent a block with
+        /// the same hash are not at fault, but the copy kept for the hash may be the one that failed, so
+        /// they are asked for the block again.
+        /// </summary>
+        private void OnInvalidBlock(Block invalidBlock, IActorRef? source)
         {
+            if (source is not null)
+            {
+                // A receipt of the same block from another node may get here after this verdict: it is
+                // answered with a request for the block again, not with the height recorded as received.
+                // Every offending node is kept, so that none of their own queued receipts can consume that
+                // retry: another copy of the same hash can fail as well, by a node of its own.
+                if (!_witnessInvalidBlocks.TryGet(invalidBlock.Hash, out var invalid))
+                {
+                    invalid = new WitnessInvalidBlock(invalidBlock.Hash, [], []);
+                    _witnessInvalidBlocks.Add(invalid);
+                }
+                if (sessions.ContainsKey(source))
+                    invalid.Sources.Add(source);
+                foreach (var (actor, session) in sessions)
+                {
+                    if (actor.Equals(source))
+                    {
+                        // Disconnected whether the block is recorded for the session or not: the result of the
+                        // verification can get here before the block itself does.
+                        session.ReceivedBlockHashes.Remove(invalidBlock.Index);
+                        actor.Tell(new Connection.Close { Abort = true });
+                        continue;
+                    }
+                    if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash) && blockHash == invalidBlock.Hash)
+                    {
+                        session.ReceivedBlockHashes.Remove(invalidBlock.Index);
+                        invalid.AwaitingRepeat.Add(actor);
+                        // The copy kept for the hash is the one that failed, so this node is asked for
+                        // the block again: it is told to accept one more copy of the same hash.
+                        actor.Tell(new RemoteNode.ExpectRepeat(invalidBlock.Hash));
+                        RequestTasks(actor, session);
+                    }
+                }
+                return;
+            }
             foreach (var (actor, session) in sessions)
             {
                 if (session.ReceivedBlockHashes.TryGetValue(invalidBlock.Index, out var blockHash))
@@ -112,7 +189,7 @@ namespace Neo.Network.P2P
 
             foreach (UInt256 hash in payload.Hashes)
             {
-                if (_knownHashes.Contains(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                if (_knownHashes.Contains(hash) || _deferredUnverifiedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
                     continue;
                 if (session.DeferredTasks.Count < MaxDeferredTasks)
                     session.DeferredTasks.TryAdd(hash, payload.Type);
@@ -123,6 +200,10 @@ namespace Neo.Network.P2P
         private void OnPersistCompleted(Block block)
         {
             lastSeenPersistedIndex = block.Index;
+            // A copy of the hash is persisted: the receipts of it that follow are not asked for again.
+            _witnessInvalidBlocks.Remove(block.Hash);
+            // The chain advanced, so deferred blocks can be requested again.
+            ReleaseDeferredUnverifiedBlocks();
 
             foreach (var (actor, session) in sessions)
             {
@@ -160,6 +241,9 @@ namespace Neo.Network.P2P
                 case RestartTasks restart:
                     OnRestartTasks(restart.Payload);
                     break;
+                case BlockNotCached notCached:
+                    OnBlockNotCached(notCached.Hash, notCached.Index, notCached.Source);
+                    break;
                 case Header[] headers:
                     OnHeaders(headers);
                     break;
@@ -171,7 +255,7 @@ namespace Neo.Network.P2P
                     break;
                 case Blockchain.RelayResult rr:
                     if (rr.Inventory is Block invalidBlock && rr.Result == VerifyResult.Invalid)
-                        OnInvalidBlock(invalidBlock);
+                        OnInvalidBlock(invalidBlock, rr.Source);
                     break;
                 case Timer _:
                     OnTimer();
@@ -216,6 +300,68 @@ namespace Neo.Network.P2P
             }
         }
 
+        /// <summary>
+        /// Forgets that a block was received when the blockchain could not keep it. The receipt is
+        /// cleared so the height can be requested again, and the sender is allowed to send the same
+        /// hash again (the block hash leaves the witness out, so a repeated copy is otherwise dropped
+        /// as already known).
+        /// </summary>
+        /// <remarks>
+        /// A block the cache had no room for is deferred: the task timer would otherwise ask for it on
+        /// every tick. An evicted block is deferred too, since its replacement may leave the cache full.
+        /// </remarks>
+        private void OnBlockNotCached(UInt256 hash, uint index, IActorRef? source)
+        {
+            _knownHashes.Remove(hash);
+            DeferUnverifiedBlock(hash, index);
+
+            var sourceNotified = false;
+            foreach (var (actor, session) in sessions)
+            {
+                if (!session.ReceivedBlockHashes.TryGetValue(index, out var receivedHash) || receivedHash != hash)
+                    continue;
+                session.ReceivedBlockHashes.Remove(index);
+                actor.Tell(new RemoteNode.ExpectRepeat(hash));
+                if (actor.Equals(source)) sourceNotified = true;
+            }
+            if (!sourceNotified && source is not null && source != ActorRefs.NoSender)
+                source.Tell(new RemoteNode.ExpectRepeat(hash));
+        }
+
+        /// <summary>
+        /// Defers the retry of a block the unverified-block cache could not keep. Only the heights
+        /// this actor tracks are deferred, and the number of deferred blocks is capped, so a peer
+        /// cannot grow the set without bound by sending blocks at many heights.
+        /// </summary>
+        private void DeferUnverifiedBlock(UInt256 hash, uint index)
+        {
+            if (_deferredUnverifiedIndices.Contains(index) || _deferredUnverifiedBlocks.Count >= MaxDeferredUnverifiedHeights)
+                return;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            if (index <= currentHeight || index - currentHeight > InvPayload.MaxHashesCount) return;
+            _deferredUnverifiedBlocks.Add(hash, index);
+            _deferredUnverifiedIndices.Add(index);
+        }
+
+        /// <summary>
+        /// Releases deferred blocks after the chain advances, so regular task requests can ask for
+        /// them once more.
+        /// </summary>
+        private void ReleaseDeferredUnverifiedBlocks()
+        {
+            _deferredUnverifiedBlocks.Clear();
+            _deferredUnverifiedIndices.Clear();
+        }
+
+        /// <summary>
+        /// Stops deferring a block that has been received again.
+        /// </summary>
+        private void ForgetDeferredUnverifiedBlock(UInt256 hash)
+        {
+            if (!_deferredUnverifiedBlocks.Remove(hash, out var index)) return;
+            _deferredUnverifiedIndices.Remove(index);
+        }
+
         private void OnTaskCompleted(IInventory inventory)
         {
             _knownHashes.TryAdd(inventory.Hash);
@@ -224,6 +370,8 @@ namespace Neo.Network.P2P
             if (inventory is Block block)
             {
                 globalIndexTasks.Remove(block.Index);
+                // The block is here again, so its retry no longer waits for the chain to advance.
+                ForgetDeferredUnverifiedBlock(block.Hash);
             }
 
             // Clear the entry from every session, not only the sender's: with
@@ -245,7 +393,32 @@ namespace Neo.Network.P2P
 
             if (inventory is Block requestedBlock)
             {
-                TrackReceivedBlockHash(session, requestedBlock);
+                var currentHeight = NativeContract.Ledger.CurrentIndex(system.StoreView);
+                if (_witnessInvalidBlocks.TryGet(requestedBlock.Hash, out var invalid)
+                    && requestedBlock.Index > currentHeight
+                    && requestedBlock.Index - currentHeight <= InvPayload.MaxHashesCount)
+                {
+                    // The copy kept for the hash failed by its witness. Ignore receipts from offending nodes.
+                    // Each healthy node's first late receipt triggers its own repeat request. Its next receipt
+                    // completes that request; otherwise the same node could be asked for the block forever.
+                    if (!invalid.Sources.Contains(Sender))
+                    {
+                        if (invalid.AwaitingRepeat.Remove(Sender))
+                        {
+                            TrackReceivedBlockHash(session, requestedBlock);
+                        }
+                        else
+                        {
+                            invalid.AwaitingRepeat.Add(Sender);
+                            Sender.Tell(new RemoteNode.ExpectRepeat(requestedBlock.Hash));
+                            RequestTasks(Sender, session);
+                        }
+                    }
+                }
+                else
+                {
+                    TrackReceivedBlockHash(session, requestedBlock);
+                }
             }
             else
             {
@@ -335,6 +508,11 @@ namespace Neo.Network.P2P
 
         private void OnTerminated(IActorRef actor)
         {
+            foreach (var invalid in _witnessInvalidBlocks)
+            {
+                invalid.Sources.Remove(actor);
+                invalid.AwaitingRepeat.Remove(actor);
+            }
             if (!sessions.TryGetValue(actor, out var session)) return;
             foreach (var hash in session.InvTasks.Keys)
             {
@@ -394,7 +572,7 @@ namespace Neo.Network.P2P
             {
                 if (session.HasTooManyTasks) break;
                 processed.Add(hash);
-                if (_knownHashes.Contains(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
+                if (_knownHashes.Contains(hash) || _deferredUnverifiedBlocks.ContainsKey(hash) || session.InvTasks.ContainsKey(hash) || session.AvailableTasks.Contains(hash))
                     continue;
                 if (globalInvTasks.ContainsKey(hash))
                 {
@@ -428,6 +606,8 @@ namespace Neo.Network.P2P
             {
                 session.AvailableTasks.Remove(_knownHashes);
                 session.AvailableTasks.Remove(session.InvTasks);
+                // A block whose retry is deferred until the chain advances is not asked for here.
+                session.AvailableTasks.RemoveWhere(p => _deferredUnverifiedBlocks.ContainsKey(p));
                 // Search any similar hash that is on Singleton's knowledge, which means, on the way or already processed
                 session.AvailableTasks.RemoveWhere(p => NativeContract.Ledger.ContainsBlock(snapshot, p));
                 HashSet<UInt256> hashes = new();
@@ -471,20 +651,21 @@ namespace Neo.Network.P2P
                 uint startHeight = currentHeight + 1;
                 // Bound the scan by uint.MaxValue so it cannot wrap to 0 if every height up to
                 // uint.MaxValue is already tracked (mirrors the endHeight scan guard below).
-                while (startHeight < uint.MaxValue && (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight))) { startHeight++; }
+                while (startHeight < uint.MaxValue && (globalIndexTasks.ContainsKey(startHeight) || session.ReceivedBlockHashes.ContainsKey(startHeight) || _deferredUnverifiedIndices.Contains(startHeight))) { startHeight++; }
                 // Avoid uint overflow: compare via subtraction (startHeight >= currentHeight here) instead of currentHeight + MaxHashesCount
                 // which can wrap when currentHeight is near uint.MaxValue.
                 // The loop above may leave startHeight == uint.MaxValue still tracked (it stopped there instead of wrapping) so re-check it explicitly rather than assuming it is free.
                 if (startHeight > session.LastBlockIndex ||
                     startHeight - currentHeight >= InvPayload.MaxHashesCount ||
                     globalIndexTasks.ContainsKey(startHeight) ||
-                    session.ReceivedBlockHashes.ContainsKey(startHeight)) return;
+                    session.ReceivedBlockHashes.ContainsKey(startHeight) ||
+                    _deferredUnverifiedIndices.Contains(startHeight)) return;
 
                 uint endHeight = startHeight;
                 while (endHeight < uint.MaxValue)
                 {
                     var next = endHeight + 1;
-                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
+                    if (globalIndexTasks.ContainsKey(next) || session.ReceivedBlockHashes.ContainsKey(next) || _deferredUnverifiedIndices.Contains(next) || next > session.LastBlockIndex || next - currentHeight > InvPayload.MaxHashesCount)
                         break;
                     endHeight = next;
                 }

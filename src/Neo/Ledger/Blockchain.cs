@@ -81,12 +81,18 @@ namespace Neo.Ledger
         /// </summary>
         /// <param name="Inventory">The <see cref="IInventory"/> that is relayed.</param>
         /// <param name="Result">The result.</param>
-        public record RelayResult(IInventory Inventory, VerifyResult Result);
+        public record RelayResult(IInventory Inventory, VerifyResult Result)
+        {
+            /// <summary>
+            /// The sending node when a witness failure applies only to its copy of a block.
+            /// </summary>
+            public IActorRef? Source { get; init; }
+        }
 
         internal record Initialize;
         private class UnverifiedBlocksList
         {
-            public List<Block> Blocks { get; } = [];
+            public List<(Block Block, IActorRef? Source)> Blocks { get; } = [];
             public HashSet<IActorRef> Nodes { get; } = [];
         }
 
@@ -95,9 +101,24 @@ namespace Neo.Ledger
 
         private static readonly Script s_onPersistScript, s_postPersistScript;
         private const int MaxTxToReverifyPerIdle = 10;
+        /// <summary>
+        /// The maximum number of blocks, and the maximum total serialized size, kept in
+        /// <see cref="_blockCacheUnverified"/>. The cache exists to speed up the sync of blocks that
+        /// arrived before the headers they follow; keeping it bounded stops a peer from pinning an
+        /// unbounded amount of memory with blocks that cannot be applied yet.
+        /// </summary>
+        private const int MaxUnverifiedBlockCount = InvPayload.MaxHashesCount;
+        private const long MaxUnverifiedBlockCacheSize = 64L * 1024 * 1024;
+        /// <summary>
+        /// The number of copies kept for a block hash while the node waits for the block before it. The
+        /// hash of a block leaves its witness out, so nodes can send the same block with different witnesses.
+        /// </summary>
+        private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
         private readonly Dictionary<UInt256, Block> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
+        private int _unverifiedBlockCount;
+        private long _unverifiedBlockCacheSize;
         private ImmutableHashSet<UInt160>? _extensibleWitnessWhiteList;
 
         static Blockchain()
@@ -139,25 +160,27 @@ namespace Neo.Ledger
             Sender.Tell(new ImportCompleted());
         }
 
-        private void AddUnverifiedBlockToCache(Block block)
+        private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
         {
             // Check if any block proposal for height `block.Index` exists
-            if (!_blockCacheUnverified.TryGetValue(block.Index, out var list))
-            {
-                // There are no blocks, a new UnverifiedBlocksList is created and, consequently, the current block is added to the list
-                list = new UnverifiedBlocksList();
-                _blockCacheUnverified.Add(block.Index, list);
-            }
-            else
+            _blockCacheUnverified.TryGetValue(block.Index, out var list);
+            var knownHash = false;
+            if (list is not null)
             {
                 // Check if any block with the hash being added already exists on possible candidates to be processed
+                var copies = 0;
                 foreach (var unverifiedBlock in list.Blocks)
                 {
-                    if (block.Hash == unverifiedBlock.Hash)
+                    if (block.Hash != unverifiedBlock.Block.Hash) continue;
+                    knownHash = true;
+                    // The hash of a block leaves its witness out, so the nodes can send the same block with
+                    // different witnesses: a copy of each witness is kept, up to a bound, so that the copy
+                    // the chain requires is not dropped for the one that came first.
+                    if (unverifiedBlock.Block.Witness.Equals(block.Witness) || ++copies >= MaxParkedCopiesPerHash)
                         return;
                 }
 
-                if (!list.Nodes.Add(Sender))
+                if (!knownHash && list.Nodes.Contains(Sender))
                 {
                     // Same index with different hash
                     Sender.Tell(new Connection.Close { Abort = true });
@@ -165,7 +188,85 @@ namespace Neo.Ledger
                 }
             }
 
-            list.Blocks.Add(block);
+            if (!TryMakeRoomForUnverifiedBlock(block))
+            {
+                // The block was not cached. The task manager recorded it as received when it came in, so
+                // tell it to forget that receipt; otherwise the height would be treated as received and
+                // the block would never be requested again. The retry waits for the chain to advance,
+                // so a full cache is not turned into a request loop.
+                _system.TaskManager.Tell(new TaskManager.BlockNotCached(block.Hash, block.Index, source));
+                return;
+            }
+
+            if (list is null)
+            {
+                // There are no blocks, a new UnverifiedBlocksList is created and, consequently, the current block is added to the list
+                list = new UnverifiedBlocksList();
+                _blockCacheUnverified.Add(block.Index, list);
+            }
+            else if (!knownHash)
+            {
+                // Register the sender only after the block is admitted, so a rejected proposal does not
+                // leave the sender recorded for a block that was never cached.
+                list.Nodes.Add(Sender);
+            }
+
+            list.Blocks.Add((block, source));
+            _unverifiedBlockCount++;
+            _unverifiedBlockCacheSize += block.Size;
+        }
+
+        /// <summary>
+        /// Makes room for <paramref name="block"/> by evicting the farthest cached heights when the
+        /// incoming block is closer, keeping the blocks that are more likely to be needed first.
+        /// </summary>
+        /// <remarks>
+        /// The heights to evict are chosen before anything is removed. Evicting them one by one can
+        /// free less than the incoming block needs, and the block would then be rejected after the
+        /// cache was already cut down: a block that cannot be admitted must cost no cached block.
+        /// </remarks>
+        private bool TryMakeRoomForUnverifiedBlock(Block block)
+        {
+            long blockSize = block.Size;
+            if (blockSize > MaxUnverifiedBlockCacheSize) return false;
+            if (_unverifiedBlockCount < MaxUnverifiedBlockCount &&
+                _unverifiedBlockCacheSize + blockSize <= MaxUnverifiedBlockCacheSize) return true;
+
+            // Only the heights above the incoming one can be evicted, the farthest first. Accounting
+            // is kept in sync with the cache, so the totals below never go below zero.
+            List<uint> evictions = [];
+            var remainingCount = _unverifiedBlockCount;
+            long remainingSize = _unverifiedBlockCacheSize;
+            foreach (var index in _blockCacheUnverified.Keys.Where(p => p > block.Index).OrderByDescending(p => p))
+            {
+                if (remainingCount < MaxUnverifiedBlockCount &&
+                    remainingSize + blockSize <= MaxUnverifiedBlockCacheSize) break;
+                var cached = _blockCacheUnverified[index];
+                remainingCount -= cached.Blocks.Count;
+                foreach (var (unverifiedBlock, _) in cached.Blocks) remainingSize -= unverifiedBlock.Size;
+                evictions.Add(index);
+            }
+
+            // Even with every eligible height evicted there is no room: nothing is removed.
+            if (remainingCount >= MaxUnverifiedBlockCount ||
+                remainingSize + blockSize > MaxUnverifiedBlockCacheSize) return false;
+
+            foreach (var index in evictions)
+                RemoveUnverifiedBlocksFromCache(index, notifyTaskManager: true);
+            return true;
+        }
+
+        private UnverifiedBlocksList? RemoveUnverifiedBlocksFromCache(uint index, bool notifyTaskManager)
+        {
+            if (!_blockCacheUnverified.Remove(index, out var list)) return null;
+            _unverifiedBlockCount -= list.Blocks.Count;
+            foreach (var (unverifiedBlock, source) in list.Blocks)
+            {
+                _unverifiedBlockCacheSize -= unverifiedBlock.Size;
+                if (notifyTaskManager)
+                    _system.TaskManager.Tell(new TaskManager.BlockNotCached(unverifiedBlock.Hash, index, source));
+            }
+            return list;
         }
 
         private void OnFillMemoryPool(IEnumerable<Transaction> transactions)
@@ -202,44 +303,53 @@ namespace Neo.Ledger
 
         private void OnInventory(IInventory inventory, bool relay = true)
         {
-            var result = inventory switch
+            var (result, witnessSource) = inventory switch
             {
                 Block block => OnNewBlock(block),
-                Transaction transaction => OnNewTransaction(transaction),
-                ExtensiblePayload payload => OnNewExtensiblePayload(payload),
+                Transaction transaction => (OnNewTransaction(transaction), (IActorRef?)null),
+                ExtensiblePayload payload => (OnNewExtensiblePayload(payload), (IActorRef?)null),
                 _ => throw new NotSupportedException()
             };
             if (result == VerifyResult.Succeed && relay)
             {
                 _system.LocalNode.Tell(new LocalNode.RelayDirectly(inventory));
             }
-            SendRelayResult(inventory, result);
+            SendRelayResult(inventory, result, witnessSource);
         }
 
-        private VerifyResult OnNewBlock(Block block)
+        /// <returns>The result, and when the witness of the block is what makes it invalid, the node the block came from.</returns>
+        private (VerifyResult Result, IActorRef? WitnessSource) OnNewBlock(Block block)
         {
-            if (!block.TryGetHash(out var blockHash)) return VerifyResult.Invalid;
+            if (!block.TryGetHash(out var blockHash)) return (VerifyResult.Invalid, null);
 
             var snapshot = _system.StoreView;
             var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             var headerHeight = _system.HeaderCache.Last?.Index ?? currentHeight;
+            IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
-                return VerifyResult.AlreadyExists;
+                return (VerifyResult.AlreadyExists, null);
             if (block.Index - 1 > headerHeight)
             {
-                AddUnverifiedBlockToCache(block);
-                return VerifyResult.UnableToVerify;
+                AddUnverifiedBlockToCache(block, source);
+                return (VerifyResult.UnableToVerify, null);
             }
             if (block.Index == headerHeight + 1)
             {
                 if (!block.Verify(_system.Settings, snapshot, _system.HeaderCache))
-                    return VerifyResult.Invalid;
+                    // The hash of a block leaves its witness out, so a failure of the witness is the one
+                    // of this copy alone: it is reported against the node that sent it.
+                    return (VerifyResult.Invalid, block.Header.IsWitnessInvalid(_system.Settings, snapshot, _system.HeaderCache) ? source : null);
             }
             else
             {
                 var header = _system.HeaderCache[block.Index];
                 if (header == null || !blockHash.Equals(header.Hash))
-                    return VerifyResult.Invalid;
+                    return (VerifyResult.Invalid, null);
+                // The hash of a block leaves its witness out. The header was verified with the witness it
+                // came with, so the block is taken as it is with that very witness; with another one, the
+                // witness of the block is verified here, and a failure is the one of this copy alone.
+                if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
+                    return (VerifyResult.Invalid, source);
             }
             _blockCache.TryAdd(blockHash, block);
             if (block.Index == currentHeight + 1)
@@ -262,7 +372,7 @@ namespace Neo.Ledger
                     : 0;
                 foreach (var blockToPersist in blocksToPersistList)
                 {
-                    _blockCacheUnverified.Remove(blockToPersist.Index);
+                    RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
                     Persist(blockToPersist);
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
@@ -273,10 +383,12 @@ namespace Neo.Ledger
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
                 var nextIndex = blocksToPersistList[^1].Index + 1;
-                if (_blockCacheUnverified.Remove(nextIndex, out var unverifiedBlocks))
+                if (RemoveUnverifiedBlocksFromCache(nextIndex, notifyTaskManager: false) is { } unverifiedBlocks)
                 {
-                    foreach (var unverifiedBlock in unverifiedBlocks.Blocks)
-                        Self.Tell(unverifiedBlock, ActorRefs.NoSender);
+                    // The block is replayed as the node that sent it, so that a failure of its witness
+                    // alone is still reported against it.
+                    foreach (var (unverifiedBlock, blockSource) in unverifiedBlocks.Blocks)
+                        Self.Tell(unverifiedBlock, blockSource ?? ActorRefs.NoSender);
                 }
             }
             else
@@ -286,7 +398,7 @@ namespace Neo.Ledger
                 if (block.Index == headerHeight + 1)
                     _system.HeaderCache.Add(block.Header);
             }
-            return VerifyResult.Succeed;
+            return (VerifyResult.Succeed, null);
         }
 
         private void OnNewHeaders(Header[] headers)
@@ -546,9 +658,9 @@ namespace Neo.Ledger
             return Akka.Actor.Props.Create(() => new Blockchain(system)).WithMailbox("blockchain-mailbox");
         }
 
-        private void SendRelayResult(IInventory inventory, VerifyResult result)
+        private void SendRelayResult(IInventory inventory, VerifyResult result, IActorRef? source = null)
         {
-            RelayResult rr = new(inventory, result);
+            RelayResult rr = new(inventory, result) { Source = source };
             Sender.Tell(rr);
 
             if (rr.Inventory is ExtensiblePayload && result != VerifyResult.Succeed)

@@ -417,9 +417,6 @@ namespace Neo.SmartContract.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private protected StorageKey CreateStorageKey(byte prefix, UInt256 hash, UInt160 signer) => StorageKey.Create(Id, prefix, hash, signer);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private protected StorageKey CreateStorageKey(byte prefix, UInt160 hash, int bigEndian) => StorageKey.Create(Id, prefix, hash, bigEndian);
-
         #endregion
 
         /// <summary>
@@ -458,15 +455,10 @@ namespace Neo.SmartContract.Native
                 var state = context.GetState<ExecutionContextState>();
                 if (!state.CallFlags.HasFlag(method.RequiredCallFlags))
                     throw new InvalidOperationException($"Cannot call this method with the flag {state.CallFlags}.");
-                // Check native-whitelist
-                if (!engine.IsHardforkEnabled(Hardfork.HF_Faun) ||
-                    !Policy.IsWhitelistFeeContract(engine.SnapshotCache, Hash, method.Descriptor, out var fixedFee))
-                {
-                    // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
-                    engine.AddFee(
-                        (method.CpuFee * engine.ExecFeePicoFactor) +
-                        (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
-                }
+                // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
+                engine.AddFee(
+                    (method.CpuFee * engine.ExecFeePicoFactor) +
+                    (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
                 if (method.CommitteeOnly) AssertCommittee(engine);
                 List<object?> parameters = new();
                 if (method.NeedApplicationEngine) parameters.Add(engine);

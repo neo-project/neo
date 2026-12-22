@@ -75,7 +75,9 @@ namespace Neo.Cryptography
             hash1.Serialize(buffer);
             hash2.Serialize(buffer[32..]);
 
-            return new UInt256(Crypto.Hash256(buffer));
+            Span<byte> hash = stackalloc byte[UInt256.Length];
+            Crypto.Hash256(buffer, hash);
+            return new UInt256(hash);
         }
 
         /// <summary>

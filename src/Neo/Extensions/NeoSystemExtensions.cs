@@ -12,7 +12,6 @@
 using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System;
-using System.Collections.Generic;
 
 namespace Neo
 {
@@ -39,25 +38,9 @@ namespace Neo
         /// <returns>The block generation time as a TimeSpan.</returns>
         public static TimeSpan GetTimePerBlock(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                // Get the persisted block height from the blockchain.
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Use protocol settings configuration if HF_Echidna is not yet enabled.
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
-
-                // Retrieve MillisecondsPerBlock value from native Policy if HFEchidna is enabled.
-                var milliseconds = NativeContract.Policy.GetMillisecondsPerBlock(snapshot);
-                return TimeSpan.FromMilliseconds(milliseconds);
-            }
-            catch (KeyNotFoundException)
-            {
-                // A special case if HF_Echidna is active starting from 0 height and
-                // if genesis block is not yet persisted.
-                return TimeSpan.FromMilliseconds(settings.MillisecondsPerBlock);
-            }
+            // #4815 shows that checking HF_Echidna is unnecessary, so read the
+            // Policy value directly and avoid the Ledger height lookup.
+            return TimeSpan.FromMilliseconds(NativeContract.Policy.GetMillisecondsPerBlockOrDefault(snapshot, settings));
         }
 
         /// <summary>
@@ -80,23 +63,7 @@ namespace Neo
         /// <returns>MaxValidUntilBlockIncrement value.</returns>
         public static uint GetMaxValidUntilBlockIncrement(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                // Get the current block height from the blockchain.
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Before the Echidna hardfork, use the protocol settings.
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return settings.MaxValidUntilBlockIncrement;
-
-                // After the Echidna hardfork, get the current block time from the Policy contract.
-                return NativeContract.Policy.GetMaxValidUntilBlockIncrement(snapshot);
-            }
-            catch (KeyNotFoundException)
-            {
-                // At the height of 0, the key not yet exists in the storage.
-                return settings.MaxValidUntilBlockIncrement;
-            }
+            return NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, settings);
         }
 
         /// <summary>
@@ -107,7 +74,7 @@ namespace Neo
         /// <returns>MaxTraceableBlocks value (in blocks).</returns>
         public static uint GetMaxTraceableBlocks(this NeoSystem system)
         {
-            return system.StoreView.GetMaxTraceableBlocks(system.Settings);
+            return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(system.StoreView, system.Settings);
         }
 
         /// <summary>
@@ -117,26 +84,10 @@ namespace Neo
         /// <param name="snapshot">The snapshot of the store.</param>
         /// <param name="settings">The protocol settings.</param>
         /// <returns>MaxTraceableBlocks value (in blocks).</returns>
+        [Obsolete("Use GetMaxTraceableBlocks(NeoSystem) instead.")]
         public static uint GetMaxTraceableBlocks(this IReadOnlyStore snapshot, ProtocolSettings settings)
         {
-            try
-            {
-                // Get the persisted block height from the blockchain.
-                var index = NativeContract.Ledger.CurrentIndex(snapshot);
-
-                // Use protocol settings configuration if HF_Echidna is not yet enabled.
-                if (!settings.IsHardforkEnabled(Hardfork.HF_Echidna, index))
-                    return settings.MaxTraceableBlocks;
-
-                // Retrieve MillisecondsPerBlock value from native Policy if HF_Echidna is enabled.
-                return NativeContract.Policy.GetMaxTraceableBlocks(snapshot);
-            }
-            catch (KeyNotFoundException)
-            {
-                // A special case if HF_Echidna is active starting from 0 height and
-                // if genesis block is not yet persisted.
-                return settings.MaxTraceableBlocks;
-            }
+            return NativeContract.Policy.GetMaxTraceableBlocksOrDefault(snapshot, settings);
         }
     }
 }

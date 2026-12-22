@@ -10,7 +10,10 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Network.P2P.Payloads;
+using Neo.SmartContract;
 using Neo.VM;
+using System.Threading.Tasks;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -35,6 +38,53 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(66L, first.FeeConsumed);
             Assert.AreEqual(66L, second.FeeConsumed);
             Assert.AreEqual(66L, third.FeeConsumed);
+        }
+
+        [TestMethod]
+        public void ConcurrentEngineCreationIsolatesPriceTables()
+        {
+            byte[] script = [(byte)OpCode.PUSH1];
+            var persistingBlock = new Block
+            {
+                Header = new Header
+                {
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = UInt256.Zero,
+                    Index = 10,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 0u)
+            };
+            using var system = TestBlockchain.GetSystem();
+
+            Parallel.For(0, 64, i =>
+            {
+                using var snapshot = system.GetSnapshotCache();
+                using var customized = ApplicationEngine.Create(
+                    TriggerType.Application, null, snapshot, persistingBlock, settings: settings);
+                Assert.IsNull(customized.DynamicPriceTable[OpCode.PUSH1]);
+                Assert.IsNotNull(customized.DynamicPriceTable[OpCode.APPEND]);
+
+                long customPrice = 5000 + i;
+                customized.DynamicPriceTable[OpCode.PUSH1] = _ => customPrice;
+
+                using var baseline = ApplicationEngine.Create(
+                    TriggerType.Application, null, snapshot, persistingBlock, settings: settings);
+                Assert.IsNull(baseline.DynamicPriceTable[OpCode.PUSH1]);
+                Assert.AreEqual(300000L * customPrice, customized.OpcodeV1(300000, OpCode.PUSH1, new RunStats()));
+                Assert.AreEqual(656100000L, baseline.OpcodeV1(300000, OpCode.PUSH1, new RunStats()));
+
+                customized.LoadScript(script);
+                baseline.LoadScript(script);
+                Assert.AreEqual(VMState.HALT, customized.Execute());
+                Assert.AreEqual(VMState.HALT, baseline.Execute());
+                Assert.AreEqual(66L, baseline.FeeConsumed);
+            });
         }
     }
 }

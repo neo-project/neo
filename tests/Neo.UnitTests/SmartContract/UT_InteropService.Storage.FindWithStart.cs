@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.SmartContract;
 using Neo.SmartContract.Iterators;
+using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.VM.Types;
@@ -180,6 +181,27 @@ namespace Neo.UnitTests.SmartContract
                 Assert.AreEqual(backwards ? "23" : "28", Encoding.UTF8.GetString(iterator.Value(out _).GetSpan()));
                 Assert.IsFalse(iterator.Next());
             }
+        }
+
+        [TestMethod]
+        [DataRow(false, VMState.HALT)]
+        [DataRow(true, VMState.FAULT)]
+        public void TestStorage_LocalFindWithStartKeyLengthFromIara(bool iaraEnabled, VMState expectedState)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Storage_Local_FindWithStart);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray(), configureState: state => state.CallFlags = CallFlags.ReadStates);
+            snapshot.AddContract(engine.CurrentScriptHash, TestUtils.GetContract());
+            engine.Push((int)FindOptions.None);
+            engine.Push(new byte[] { 1 });
+            engine.Push(new byte[ApplicationEngine.MaxStorageKeySize]);
+
+            Assert.AreEqual(expectedState, engine.Execute());
         }
 
         [TestMethod]

@@ -45,9 +45,6 @@ namespace Neo.SmartContract
         /// </summary>
         public CallFlags CallFlags { get; set; } = CallFlags.All;
 
-        [Obsolete("Use SnapshotCache instead")]
-        public DataCache? Snapshot => SnapshotCache;
-
         public DataCache? SnapshotCache { get; set; }
 
         public int NotificationCount { get; set; }
@@ -56,10 +53,5 @@ namespace Neo.SmartContract
         /// The kind of call that created this context.
         /// </summary>
         public ExecutionContextCallType CallType { get; set; }
-
-        /// <summary>
-        /// True if the execution is whitelisted by committee
-        /// </summary>
-        public bool WhiteListed { get; set; } = false;
     }
 }
