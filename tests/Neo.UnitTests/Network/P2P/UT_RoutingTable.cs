@@ -55,6 +55,49 @@ public class UT_RoutingTable
         Assert.AreEqual(closest, result[0].NodeId);
     }
 
+    [TestMethod]
+    public void FindClosest_ReplacesFartherCandidatesFromEarlierBuckets()
+    {
+        var table = new RoutingTable(UInt256.Zero, bucketSize: 4, replacementSize: 0, badThreshold: 1);
+        UInt256 target = WithBits(200);
+        UInt256 first = WithBits(200);
+        UInt256 second = WithBits(200, 0);
+        UInt256 third = WithBits(200, 1);
+        UInt256 fartherLaterBucket = WithBits(240);
+
+        for (int bit = 0; bit < 16; bit++)
+            Add(table, WithBits(bit), 10000 + bit);
+        Add(table, third, 10202);
+        Add(table, first, 10200);
+        Add(table, second, 10201);
+        Add(table, fartherLaterBucket, 10240);
+
+        IReadOnlyList<NodeContact> result = table.FindClosest(target, 3);
+
+        Assert.HasCount(3, result);
+        Assert.AreEqual(first, result[0].NodeId);
+        Assert.AreEqual(second, result[1].NodeId);
+        Assert.AreEqual(third, result[2].NodeId);
+    }
+
+    [TestMethod]
+    public void FindClosest_HandlesZeroNegativeAndExcessCount()
+    {
+        var table = new RoutingTable(UInt256.Zero, bucketSize: 2, replacementSize: 0, badThreshold: 1);
+
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => table.FindClosest(UInt256.Zero, -1));
+        Assert.HasCount(0, table.FindClosest(UInt256.Zero, 0));
+        Assert.HasCount(0, table.FindClosest(UInt256.Zero, 5));
+
+        Add(table, WithBit(4), 10004);
+        Add(table, WithBit(1), 10001);
+
+        IReadOnlyList<NodeContact> all = table.FindClosest(UInt256.Zero, 10);
+        Assert.HasCount(2, all);
+        Assert.AreEqual(WithBit(1), all[0].NodeId);
+        Assert.AreEqual(WithBit(4), all[1].NodeId);
+    }
+
     private static void Add(RoutingTable table, UInt256 nodeId, int port)
     {
         table.Update(nodeId, new OverlayEndpoint(
@@ -63,10 +106,13 @@ public class UT_RoutingTable
             EndpointKind.Observed));
     }
 
-    private static UInt256 WithBit(int bit)
+    private static UInt256 WithBit(int bit) => WithBits(bit);
+
+    private static UInt256 WithBits(params int[] bits)
     {
         var bytes = new byte[UInt256.Length];
-        bytes[bit / 8] = (byte)(1 << (bit % 8));
+        foreach (int bit in bits)
+            bytes[bit / 8] |= (byte)(1 << (bit % 8));
         return new UInt256(bytes);
     }
 }
