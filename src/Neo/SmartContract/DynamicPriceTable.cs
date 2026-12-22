@@ -20,7 +20,7 @@ namespace Neo.SmartContract
     /// <remarks>
     /// Concurrent reads and <see cref="Clone"/> calls on an unmodified shared instance
     /// (such as <c>ApplicationEngine.DefaultDynamicPriceTable</c>) are thread-safe.
-    /// Mutations on an individual table instance are not synchronized for concurrent writers.
+    /// Mutations on an individual table instance are not synchronized for concurrent access.
     /// </remarks>
     public class DynamicPriceTable
     {
@@ -32,7 +32,7 @@ namespace Neo.SmartContract
         public delegate long PriceFunc(RunStats stats);
 
         private PriceFunc?[] _table;
-        private bool _shared;
+        private volatile bool _shared;
 
         /// <summary>
         /// Gets or sets the price calculator for the specified opcode.
@@ -65,7 +65,7 @@ namespace Neo.SmartContract
         /// <remarks>
         /// The clone shares the backing array until either table is modified. Concurrent
         /// <see cref="Clone"/> and read operations on an unmodified shared instance are thread-safe,
-        /// while mutations on an individual table instance are not synchronized for concurrent writers.
+        /// while mutations on an individual table instance are not synchronized for concurrent access.
         /// </remarks>
         public DynamicPriceTable Clone()
         {

@@ -72,10 +72,13 @@ namespace Neo.UnitTests.SmartContract
             {
                 var clone = shared.Clone();
                 Assert.AreSame(initial, clone[OpCode.PUSH1]);
-                clone[OpCode.PUSH1] = _ => i;
-                clone[OpCode.PUSH2] = _ => i + 1;
-                Assert.AreEqual((long)i, clone[OpCode.PUSH1](new RunStats()));
-                Assert.AreEqual((long)(i + 1), clone[OpCode.PUSH2](new RunStats()));
+                if (i % 2 == 0)
+                {
+                    clone[OpCode.PUSH1] = _ => i;
+                    clone[OpCode.PUSH2] = _ => i + 1;
+                    Assert.AreEqual((long)i, clone[OpCode.PUSH1](new RunStats()));
+                    Assert.AreEqual((long)(i + 1), clone[OpCode.PUSH2](new RunStats()));
+                }
                 Assert.AreSame(initial, shared[OpCode.PUSH1]);
                 Assert.IsNull(shared[OpCode.PUSH2]);
                 clones[i] = clone;
@@ -84,8 +87,16 @@ namespace Neo.UnitTests.SmartContract
             shared[OpCode.PUSH1] = _ => 9999;
             for (int i = 0; i < clones.Length; i++)
             {
-                Assert.AreEqual((long)i, clones[i][OpCode.PUSH1](new RunStats()));
-                Assert.AreEqual((long)(i + 1), clones[i][OpCode.PUSH2](new RunStats()));
+                if (i % 2 == 0)
+                {
+                    Assert.AreEqual((long)i, clones[i][OpCode.PUSH1](new RunStats()));
+                    Assert.AreEqual((long)(i + 1), clones[i][OpCode.PUSH2](new RunStats()));
+                }
+                else
+                {
+                    Assert.AreSame(initial, clones[i][OpCode.PUSH1]);
+                    Assert.IsNull(clones[i][OpCode.PUSH2]);
+                }
             }
         }
 
