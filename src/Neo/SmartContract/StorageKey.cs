@@ -57,7 +57,8 @@ namespace Neo.SmartContract
             get => EnsureCache().Length;
         }
 
-        private ReadOnlyMemory<byte> _cache;
+        // Concurrent readers may build equivalent buffers. Publish only fully initialized arrays.
+        private volatile byte[]? _cache;
         private readonly ReadOnlyMemory<byte> _key;
 
         // NOTE: StorageKey is readonly, so we can cache the hash code.
@@ -314,11 +315,11 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="id">Contract Id</param>
         /// <param name="cache">The cached byte array.</param>
-        private StorageKey(int id, ReadOnlyMemory<byte> cache)
+        private StorageKey(int id, byte[] cache)
         {
             Id = id;
             _cache = cache;
-            _key = _cache[sizeof(int)..]; // "Key" makes a copy, avoid it.
+            _key = _cache.AsMemory(sizeof(int)); // "Key" makes a copy, avoid it.
         }
 
         /// <summary>
@@ -330,7 +331,7 @@ namespace Neo.SmartContract
             // DO NOT CHANGE OR ELSE "Create" WILL HAVE PROBLEMS
             _cache = cache.ToArray(); // Make a copy
             Id = BinaryPrimitives.ReadInt32LittleEndian(cache);
-            Key = _cache[sizeof(int)..]; // "Key" init makes a copy already.
+            Key = _cache.AsMemory(sizeof(int)); // "Key" init makes a copy already.
         }
 
         public bool Equals(StorageKey? other)
@@ -359,7 +360,7 @@ namespace Neo.SmartContract
         /// <returns>A signed integer as returned by <paramref name="comparer"/>.</returns>
         internal int Compare(IComparer<ReadOnlySpan<byte>> comparer, StorageKey otherKey)
         {
-            return comparer.Compare(EnsureCache().Span, otherKey.EnsureCache().Span);
+            return comparer.Compare(EnsureCache(), otherKey.EnsureCache());
         }
 
         /// <summary>
@@ -372,7 +373,7 @@ namespace Neo.SmartContract
         /// <returns>A signed integer as returned by <paramref name="comparer"/>.</returns>
         internal int Compare(IComparer<ReadOnlySpan<byte>> comparer, ReadOnlySpan<byte> otherKey)
         {
-            return comparer.Compare(EnsureCache().Span, otherKey);
+            return comparer.Compare(EnsureCache(), otherKey);
         }
 
         /// <summary>
@@ -385,7 +386,7 @@ namespace Neo.SmartContract
         /// <param name="prefix">The serialized prefix (id + key prefix) to test against.</param>
         internal bool StartsWith(ReadOnlySpan<byte> prefix)
         {
-            return EnsureCache().Span.StartsWith(prefix);
+            return EnsureCache().StartsWith(prefix);
         }
 
         /// <summary>
@@ -397,7 +398,7 @@ namespace Neo.SmartContract
         /// <param name="other">The serialized buffer (id + key) to compare against.</param>
         internal bool SequenceEqual(ReadOnlySpan<byte> other)
         {
-            return EnsureCache().Span.SequenceEqual(other);
+            return EnsureCache().SequenceEqual(other);
         }
 
         public byte[] ToArray()
@@ -411,14 +412,7 @@ namespace Neo.SmartContract
         /// and returns it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ReadOnlyMemory<byte> EnsureCache()
-        {
-            if (_cache is { IsEmpty: true })
-            {
-                _cache = Build();
-            }
-            return _cache;
-        }
+        private ReadOnlySpan<byte> EnsureCache() => _cache ??= Build();
 
         private byte[] Build()
         {
@@ -436,7 +430,7 @@ namespace Neo.SmartContract
         public static implicit operator UInt160(StorageKey value)
         {
             var keyBytes = value.EnsureCache();
-            return new UInt160(keyBytes.Span.Slice(keyBytes.Length - UInt160.Length, UInt160.Length));
+            return new UInt160(keyBytes[^UInt160.Length..]);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

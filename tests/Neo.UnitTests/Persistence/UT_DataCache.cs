@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace Neo.UnitTests.Persistence
 {
@@ -341,6 +342,21 @@ namespace Neo.UnitTests.Persistence
                     }
                 }
             }
+        }
+
+        [TestMethod]
+        public void ConcurrentSeeksWithoutPrefixOrderUncachedKeys()
+        {
+            var keys = Enumerable.Range(0, 256)
+                .Select(i => new StorageKey { Id = 1, Key = new byte[] { (byte)i } })
+                .ToArray();
+            foreach (var key in keys.Reverse())
+                _myDataCache.Add(key, new StorageItem());
+
+            Parallel.For(0, 8, _ =>
+            {
+                Assert.AreSequenceEqual(keys, _myDataCache.Seek().Select(p => p.Key));
+            });
         }
 
         [TestMethod]
