@@ -40,11 +40,11 @@ namespace Neo.SmartContract.Native
         /// <param name="signature">The 65-byte signature in format: r[32] + s[32] + v[1]. 64-bytes for eip-2098, where v must be 27 or 28.</param>
         /// <returns>The recovered public key in compressed format, or null if recovery fails.</returns>
         [ContractMethod(Hardfork.HF_Huyao, CpuFee = 1 << 15, Name = "recoverSecp256K1")]
-        public static byte[]? RecoverSecp256K1V1(ReadOnlyMemory<byte> messageHash, ReadOnlyMemory<byte> signature)
+        public static byte[]? RecoverSecp256K1V1(ReadOnlySpan<byte> messageHash, ReadOnlySpan<byte> signature)
         {
             try
             {
-                var point = Crypto.ECRecoverInternal(signature.Span, messageHash.Span, checkRS: true);
+                var point = Crypto.ECRecoverInternal(signature, messageHash, checkRS: true);
                 return point.EncodePoint(true);
             }
             catch
@@ -55,11 +55,11 @@ namespace Neo.SmartContract.Native
 
         // Compatibility only, doesn't check for R and S validity.
         [ContractMethod(Hardfork.HF_Echidna, Hardfork.HF_Huyao, CpuFee = 1 << 15, Name = "recoverSecp256K1")]
-        public static byte[]? RecoverSecp256K1V0(ReadOnlyMemory<byte> messageHash, ReadOnlyMemory<byte> signature)
+        public static byte[]? RecoverSecp256K1V0(ReadOnlySpan<byte> messageHash, ReadOnlySpan<byte> signature)
         {
             try
             {
-                var point = Crypto.ECRecoverInternal(signature.Span, messageHash.Span, checkRS: false);
+                var point = Crypto.ECRecoverInternal(signature, messageHash, checkRS: false);
                 return point.EncodePoint(true);
             }
             catch
@@ -74,9 +74,9 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The input to compute the hash code for.</param>
         /// <returns>The computed hash code.</returns>
         [ContractMethod(CpuFee = 1 << 15, Name = "ripemd160")]
-        public static byte[] RIPEMD160(ReadOnlyMemory<byte> data)
+        public static byte[] RIPEMD160(ReadOnlySpan<byte> data)
         {
-            return data.Span.RIPEMD160();
+            return data.RIPEMD160();
         }
 
         /// <summary>
@@ -85,9 +85,9 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The input to compute the hash code for.</param>
         /// <returns>The computed hash code.</returns>
         [ContractMethod(CpuFee = 1 << 15)]
-        public static byte[] Sha256(ReadOnlyMemory<byte> data)
+        public static byte[] Sha256(ReadOnlySpan<byte> data)
         {
-            return data.Span.Sha256();
+            return data.Sha256();
         }
 
         /// <summary>
@@ -97,10 +97,10 @@ namespace Neo.SmartContract.Native
         /// <param name="seed">The seed of the murmur32 hash function</param>
         /// <returns>The computed hash code.</returns>
         [ContractMethod(CpuFee = 1 << 13)]
-        public static byte[] Murmur32(ReadOnlyMemory<byte> data, uint seed)
+        public static byte[] Murmur32(ReadOnlySpan<byte> data, uint seed)
         {
             Murmur32 murmur = new(seed);
-            return murmur.ComputeHash(data.Span);
+            return murmur.ComputeHash(data);
         }
 
         /// <summary>
@@ -109,17 +109,17 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The input to compute the hash code for.</param>
         /// <returns>Computed hash</returns>
         [ContractMethod(Hardfork.HF_Cockatrice, CpuFee = 1 << 15)]
-        public static byte[] Keccak256(ReadOnlyMemory<byte> data)
+        public static byte[] Keccak256(ReadOnlySpan<byte> data)
         {
-            return data.Span.Keccak256();
+            return data.Keccak256();
         }
 
         [ContractMethod(Hardfork.HF_Gorgon, CpuFee = 1 << 15, Name = "verifyWithECDsa")]
-        public static bool VerifyWithECDsaV2(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature, NamedCurveHash curveHash)
+        public static bool VerifyWithECDsaV2(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature, NamedCurveHash curveHash)
         {
             if (!s_curves.TryGetValue(curveHash, out var ch))
                 throw new NotSupportedException($"Unsupported curve or hash algorithm: {curveHash}");
-            return Crypto.VerifySignature(message.Span, signature.Span, pubkey.Span, ch.Curve, ch.HashAlgorithm);
+            return Crypto.VerifySignature(message, signature, pubkey, ch.Curve, ch.HashAlgorithm);
         }
 
         /// <summary>
@@ -131,12 +131,12 @@ namespace Neo.SmartContract.Native
         /// <param name="curveHash">A pair of the curve to be used by the ECDSA algorithm and the hasher function to be used to hash message.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
         [ContractMethod(Hardfork.HF_Cockatrice, Hardfork.HF_Gorgon, CpuFee = 1 << 15, Name = "verifyWithECDsa")]
-        public static bool VerifyWithECDsaV1(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature, NamedCurveHash curveHash)
+        public static bool VerifyWithECDsaV1(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature, NamedCurveHash curveHash)
         {
             try
             {
                 var ch = s_curves[curveHash];
-                return Crypto.VerifySignatureV0(message.Span, signature.Span, pubkey.Span, ch.Curve, ch.HashAlgorithm);
+                return Crypto.VerifySignatureV0(message, signature, pubkey, ch.Curve, ch.HashAlgorithm);
             }
             catch
             {
@@ -146,14 +146,14 @@ namespace Neo.SmartContract.Native
 
         // This is for solving the hardfork issue in https://github.com/neo-project/neo/pull/3209
         [ContractMethod(true, Hardfork.HF_Cockatrice, CpuFee = 1 << 15, Name = "verifyWithECDsa")]
-        public static bool VerifyWithECDsaV0(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature, NamedCurveHash curve)
+        public static bool VerifyWithECDsaV0(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature, NamedCurveHash curve)
         {
             if (curve != NamedCurveHash.secp256k1SHA256 && curve != NamedCurveHash.secp256r1SHA256)
                 throw new ArgumentOutOfRangeException(nameof(curve));
 
             try
             {
-                return Crypto.VerifySignatureV0(message.Span, signature.Span, pubkey.Span, s_curves[curve].Curve);
+                return Crypto.VerifySignatureV0(message, signature, pubkey, s_curves[curve].Curve);
             }
             catch
             {
@@ -162,7 +162,7 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(Hardfork.HF_Gorgon, CpuFee = 1 << 15, Name = "verifyWithEd25519")]
-        public static bool VerifyWithEd25519V1(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
+        public static bool VerifyWithEd25519V1(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature)
         {
             if (signature.Length != Ed25519.SignatureSize)
                 throw new FormatException($"Signature size should be {Ed25519.SignatureSize}");
@@ -170,8 +170,8 @@ namespace Neo.SmartContract.Native
             if (pubkey.Length != Ed25519.PublicKeySize)
                 throw new FormatException($"Public key size should be {Ed25519.PublicKeySize}");
 
-            var key = new Ed25519PublicKeyParameters(pubkey.Span);
-            return key.Verify(Ed25519Algorithm.Ed25519, null, message.Span, signature.Span);
+            var key = new Ed25519PublicKeyParameters(pubkey);
+            return key.Verify(Ed25519Algorithm.Ed25519, null, message, signature);
         }
 
         /// <summary>
@@ -182,15 +182,15 @@ namespace Neo.SmartContract.Native
         /// <param name="signature">The signature to be verified.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
         [ContractMethod(Hardfork.HF_Echidna, Hardfork.HF_Gorgon, CpuFee = 1 << 15, Name = "verifyWithEd25519")]
-        public static bool VerifyWithEd25519V0(ReadOnlyMemory<byte> message, ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
+        public static bool VerifyWithEd25519V0(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature)
         {
             if (signature.Length != Ed25519.SignatureSize || pubkey.Length != Ed25519.PublicKeySize)
                 return false;
 
             try
             {
-                var key = new Ed25519PublicKeyParameters(pubkey.Span);
-                return key.Verify(Ed25519Algorithm.Ed25519, null, message.Span, signature.Span);
+                var key = new Ed25519PublicKeyParameters(pubkey);
+                return key.Verify(Ed25519Algorithm.Ed25519, null, message, signature);
             }
             catch
             {

@@ -828,7 +828,7 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(result);
             result = CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), signatureK1, NamedCurveHash.secp256k1SHA256);
             Assert.IsTrue(result);
-            Assert.ThrowsExactly<FormatException>(() => CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), ReadOnlyMemory<byte>.Empty, NamedCurveHash.secp256k1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), [], NamedCurveHash.secp256k1SHA256));
         }
 
         [TestMethod]
