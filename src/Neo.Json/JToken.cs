@@ -237,20 +237,15 @@ namespace Neo.Json
         /// <returns>The encoded JSON token.</returns>
         public byte[] ToByteArray(bool indented)
         {
-            return Encode(indented).WrittenSpan.ToArray();
-        }
-
-        private ArrayBufferWriter<byte> Encode(bool indented)
-        {
-            ArrayBufferWriter<byte> buffer = new();
-            using Utf8JsonWriter writer = new(buffer, new JsonWriterOptions
+            using MemoryStream ms = new();
+            using Utf8JsonWriter writer = new(ms, new JsonWriterOptions
             {
                 Indented = indented,
                 SkipValidation = true
             });
             Write(writer);
             writer.Flush();
-            return buffer;
+            return ms.ToArray();
         }
 
         /// <summary>
@@ -269,7 +264,15 @@ namespace Neo.Json
         /// <returns>The encoded JSON token.</returns>
         public string ToString(bool indented)
         {
-            return StrictUTF8.GetString(Encode(indented).WrittenSpan);
+            ArrayBufferWriter<byte> buffer = new();
+            using Utf8JsonWriter writer = new(buffer, new JsonWriterOptions
+            {
+                Indented = indented,
+                SkipValidation = true
+            });
+            Write(writer);
+            writer.Flush();
+            return StrictUTF8.GetString(buffer.WrittenSpan);
         }
 
         internal abstract void Write(Utf8JsonWriter writer);

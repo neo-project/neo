@@ -27,8 +27,5 @@ namespace Neo.Benchmarks
 
         [Benchmark]
         public string JsonText() => _json.ToString(false);
-
-        [Benchmark]
-        public byte[] JsonBytes() => _json.ToByteArray(false);
     }
 }
