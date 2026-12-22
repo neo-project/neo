@@ -49,17 +49,18 @@ namespace Neo.SmartContract.Iterators
                 key = key[prefixLength..];
 
             bytesDeserialized = 0;
-            StackItem item = value;
-            if (options.HasFlag(FindOptions.DeserializeValues))
-                item = BinarySerializer.Deserialize(value, ExecutionEngineLimits.Default, out bytesDeserialized);
+            if (options.HasFlag(FindOptions.KeysOnly))
+                return key;
+
+            var item = options.HasFlag(FindOptions.DeserializeValues)
+                ? BinarySerializer.Deserialize(value, ExecutionEngineLimits.Default, out bytesDeserialized)
+                : value;
 
             if (options.HasFlag(FindOptions.PickField0))
                 item = ((Array)item)[0];
             else if (options.HasFlag(FindOptions.PickField1))
                 item = ((Array)item)[1];
 
-            if (options.HasFlag(FindOptions.KeysOnly))
-                return key;
             if (options.HasFlag(FindOptions.ValuesOnly))
                 return item;
             return new Struct() { key, item };
