@@ -227,19 +227,6 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void WhitelistedContextSkipsTheHuyaoPrice()
-        {
-            const long gas = 1_000_000;
-            var charged = Run(Syscall(ApplicationEngine.System_Runtime_GasLeft), Settings(HuyaoHeight), gas, BlockAt(HuyaoHeight));
-            var skipped = Run(Syscall(ApplicationEngine.System_Runtime_GasLeft), Settings(HuyaoHeight), gas, BlockAt(HuyaoHeight), whitelist: true);
-
-            Assert.AreEqual(VMState.HALT, skipped.State, skipped.Fault);
-            Assert.AreEqual(0, skipped.Fee);
-            Assert.AreEqual(gas, skipped.Top);
-            Assert.IsGreaterThan(0, charged.Fee);
-        }
-
-        [TestMethod]
         public void DirectNativeCallsDoNotChargeOrFault()
         {
             var settings = Settings(HuyaoHeight);
@@ -368,12 +355,10 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(0, shortByOne.GasLeft);
         }
 
-        private RunResult Run(byte[] script, ProtocolSettings settings, long gas, Block? block, IVerifiable? container = null, TriggerType trigger = TriggerType.Application, bool whitelist = false)
+        private RunResult Run(byte[] script, ProtocolSettings settings, long gas, Block? block, IVerifiable? container = null, TriggerType trigger = TriggerType.Application)
         {
             using var engine = ApplicationEngine.Create(trigger, container, _snapshot.CloneCache(), block, settings, gas);
-            if (whitelist)
-                engine.LoadScript(script, configureState: p => p.WhiteListed = true);
-            else if (trigger == TriggerType.Verification)
+            if (trigger == TriggerType.Verification)
                 engine.LoadScript(script, configureState: p => p.CallFlags = CallFlags.ReadOnly);
             else
                 engine.LoadScript(script);

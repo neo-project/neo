@@ -1410,154 +1410,53 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void TestWhiteListFee()
-        {
-            // Create script
-
-            var snapshotCache = _snapshotCache.CloneCache();
-
-            byte[] script;
-            using (var sb = new ScriptBuilder())
-            {
-                sb.EmitDynamicCall(NativeContract.NEO.Hash, "balanceOf", NativeContract.NEO.GetCommitteeAddress(_snapshotCache.CloneCache()));
-                script = sb.ToArray();
-            }
-
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache, script);
-
-            // Not whitelisted
-
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
-            Assert.AreEqual(2028330, engine.FeeConsumed);
-            Assert.AreEqual(0, NativeContract.Policy.CleanWhitelist(engine, NativeContract.NEO.GetContractState(engine.ProtocolSettings, engine.SnapshotCache, 0)));
-            Assert.IsEmpty(engine.Notifications);
-
-            // Whitelist
-
-            engine = CreateEngineWithCommitteeSigner(snapshotCache, script);
-
-            NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "balanceOf", 1, 0);
-            engine.SnapshotCache.Commit();
-
-            // Whitelisted
-
-            Assert.HasCount(1, engine.Notifications); // Whitelist changed
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
-            Assert.AreEqual(1045260, engine.FeeConsumed);
-
-            // Clean white list
-
-            engine.SnapshotCache.Commit();
-            engine = CreateEngineWithCommitteeSigner(snapshotCache, script);
-
-            Assert.AreEqual(1, NativeContract.Policy.CleanWhitelist(engine, NativeContract.NEO.GetContractState(engine.ProtocolSettings, engine.SnapshotCache, 0)));
-            Assert.HasCount(1, engine.Notifications); // Whitelist deleted
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractNegativeFixedFee()
-        {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache);
-
-            // Register a dummy contract
-            UInt160 contractHash;
-            using (var sb = new ScriptBuilder())
-            {
-                sb.Emit(OpCode.RET);
-                var script = sb.ToArray();
-                contractHash = script.ToScriptHash();
-                snapshotCache.DeleteContract(contractHash);
-                var manifest = TestUtils.CreateManifest("dummy", ContractParameterType.Any);
-                manifest.Abi.Methods = [
-                    new ContractMethodDescriptor
-                    {
-                        Name = "foo",
-                        Parameters = [],
-                        ReturnType = ContractParameterType.Any,
-                        Offset = 0,
-                        Safe = false
-                    }
-                ];
-
-                var contract = TestUtils.GetContract(script, manifest);
-                snapshotCache.AddContract(contractHash, contract);
-            }
-
-            // Invoke SetWhiteListFeeContract with fixedFee negative
-
-            Assert.Throws<ArgumentOutOfRangeException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, contractHash, "foo", 1, -1L));
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractWhenContractNotFound()
-        {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache);
-            var randomHash = new UInt160(Crypto.Hash160([1, 2, 3]).ToArray());
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, randomHash, "transfer", 3, 10));
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractWhenContractNotInAbi()
-        {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache);
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "noexists", 0, 10));
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractWhenArgCountMismatch()
-        {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache);
-            // transfer exists with 4 args
-            Assert.ThrowsExactly<InvalidOperationException>(() => NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, "transfer", 0, 10));
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractWhenNotCommittee()
+        public void LegacyWhitelistAbiRemainsCallableWithoutEnablingTheFeature()
         {
             var snapshot = _snapshotCache.CloneCache();
-            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
-                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
+            var committee = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            var witness = new Nep17NativeContractExtensions.ManualWitness(committee);
+            var block = CreateBlock(1000);
+
+            var setError = Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, witness, block, "setWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 100 }));
+            Assert.Contains("Contract fee whitelist has been removed.", setError.Message);
+
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), block,
                     "setWhitelistFeeContract",
                     new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
-                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
-                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
-                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 100 }));
 
-            Assert.Contains("Invalid committee signature", error.Message);
-        }
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.Policy.Hash, "getWhitelistFeeContracts");
+            using var getter = ApplicationEngine.Run(script.ToArray(), snapshot, null, block, TestBlockchain.GetSystem().Settings);
+            Assert.AreEqual(VMState.HALT, getter.State);
+            Assert.IsInstanceOfType<InteropInterface>(getter.ResultStack.Peek());
+            var iterator = getter.ResultStack.Peek().GetInterface<object>() as StorageIterator;
+            Assert.IsNotNull(iterator);
+            Assert.IsFalse(iterator.Next());
 
-        [TestMethod]
-        public void TestSetWhiteListFeeContractChecksCommitteeBeforeArgumentConversion()
-        {
-            var snapshot = _snapshotCache.CloneCache();
             var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
-                NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(), CreateBlock(1000),
-                    "setWhitelistFeeContract",
-                    new ContractParameter(ContractParameterType.ByteArray) { Value = new byte[1] },
-                    new ContractParameter(ContractParameterType.String) { Value = "transfer" },
-                    new ContractParameter(ContractParameterType.Integer) { Value = 4 },
-                    new ContractParameter(ContractParameterType.Integer) { Value = 10 }));
+                NativeContract.Policy.Call(snapshot, witness, block, "removeWhitelistFeeContract",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash },
+                    new ContractParameter(ContractParameterType.String) { Value = "balanceOf" },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 }));
+            Assert.Contains("Contract fee whitelist has been removed.", error.Message);
 
-            Assert.Contains("Invalid committee signature", error.Message);
-        }
-
-        [TestMethod]
-        public void TestSetWhiteListFeeContractSetContract()
-        {
-            var snapshotCache = _snapshotCache.CloneCache();
-            var engine = CreateEngineWithCommitteeSigner(snapshotCache);
-            var method = NativeContract.NEO.GetContractState(engine.ProtocolSettings, engine.SnapshotCache, 0)
-                .Manifest.Abi.Methods.Where(u => u.Name == "balanceOf").Single();
-
-            NativeContract.Policy.SetWhitelistFeeContract(engine, NativeContract.NEO.Hash, method.Name, method.Parameters.Length, 123_456);
-            Assert.IsTrue(NativeContract.Policy.IsWhitelistFeeContract(engine.SnapshotCache, NativeContract.NEO.Hash, method, out var fixedFee));
-            Assert.AreEqual(123_456, fixedFee);
+            snapshot.GetAndChange(IaraStorageKey(), () => new StorageItem(1000u)).Set(1000u);
+            var beforeIara = NativeContract.Policy.GetContractState(TestProtocolSettings.Default, snapshot, 999);
+            var atIara = NativeContract.Policy.GetContractState(TestProtocolSettings.Default, snapshot, 1000);
+            foreach (var name in new[] { "setWhitelistFeeContract", "removeWhitelistFeeContract", "getWhitelistFeeContracts" })
+            {
+                Assert.IsNotNull(beforeIara.Manifest.Abi.GetMethod(name, -1), name);
+                Assert.IsNull(atIara.Manifest.Abi.GetMethod(name, -1), name);
+            }
         }
 
         [TestMethod]
@@ -1605,179 +1504,6 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getTemporaryStorageMaxTTL");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(30_000, ret.GetInteger());
-        }
-
-        [TestMethod]
-        public void TestWhiteListFee_CallTChargesCaller()
-        {
-            // CALLT must charge its caller even when the callee has a whitelisted context.
-            var snapshotCache = _snapshotCache.CloneCache();
-
-            // Create and whitelist contract A - the callee contract.
-            var calleeScript = new byte[] { (byte)OpCode.RET };
-            var calleeContract = TestUtils.GetContract(calleeScript, TestUtils.CreateManifest("foo", ContractParameterType.Void));
-            snapshotCache.DeleteContract(calleeContract.Hash);
-            snapshotCache.AddContract(calleeContract.Hash, calleeContract);
-
-            using (var setupEngine = CreateEngineWithCommitteeSigner(snapshotCache))
-            {
-                NativeContract.Policy.SetWhitelistFeeContract(setupEngine, calleeContract.Hash, "foo", 0, 0);
-                setupEngine.SnapshotCache.Commit();
-            }
-
-            // Create contract B - the caller contract that calls whitelisted contract A via CALLT.
-            var callerScript = new byte[] { (byte)OpCode.CALLT, 0x00, 0x00 };
-            var callerNef = new NefFile
-            {
-                Compiler = string.Empty,
-                Source = string.Empty,
-                Tokens =
-                [
-                    new MethodToken
-                    {
-                        Hash = calleeContract.Hash,
-                        Method = "foo",
-                        ParametersCount = 0,
-                        HasReturnValue = false,
-                        CallFlags = CallFlags.All
-                    }
-                ],
-                Script = callerScript
-            };
-            callerNef.CheckSum = NefFile.ComputeChecksum(callerNef);
-
-            var callerContract = new ContractState
-            {
-                Id = 123,
-                Hash = callerScript.ToScriptHash(),
-                Nef = callerNef,
-                Manifest = TestUtils.CreateManifest("main", ContractParameterType.Void)
-            };
-
-            // Execute contract B.
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 0).SetItem(Hardfork.HF_Huyao, 0)
-            });
-            engine.LoadContract(callerContract, callerContract.Manifest.Abi.GetMethod("main", 0)!, CallFlags.All);
-
-            // Check that CALLT price is properly charged.
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.AreEqual(0, engine.ResultStack.Count);
-            // (2205 + 6799.366) * 30 = 270130.98 datoshi, rounded up.
-            Assert.AreEqual(270131L, engine.FeeConsumed);
-        }
-
-        [TestMethod]
-        [DataRow(false, false, 1)]
-        [DataRow(false, false, 2)]
-        [DataRow(false, true, 1)]
-        [DataRow(false, true, 2)]
-        [DataRow(true, false, 1)]
-        [DataRow(true, false, 2)]
-        [DataRow(true, true, 1)]
-        [DataRow(true, true, 2)]
-        public void TestWhitelistFee_NestedCalls(bool huyao, bool callToken, int calls)
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            var callee = TestUtils.GetContract(new byte[] { (byte)OpCode.RET }, TestUtils.CreateManifest("foo", ContractParameterType.Void));
-            snapshot.DeleteContract(callee.Hash);
-            snapshot.AddContract(callee.Hash, callee);
-
-            using var script = new ScriptBuilder();
-            for (var i = 0; i < calls; i++)
-            {
-                if (callToken)
-                    script.Emit(OpCode.CALLT, new byte[] { 0, 0 });
-                else
-                {
-                    script.EmitDynamicCall(callee.Hash, "foo");
-                    script.Emit(OpCode.DROP); // System.Contract.Call returns null for void methods.
-                }
-            }
-            script.Emit(OpCode.RET);
-            var caller = TestUtils.GetContract(script.ToArray(), TestUtils.CreateManifest("main", ContractParameterType.Void));
-            caller.Nef.Tokens = callToken ? [new MethodToken
-            {
-                Hash = callee.Hash, Method = "foo", ParametersCount = 0,
-                HasReturnValue = false, CallFlags = CallFlags.All
-            }] : [];
-            caller.Nef.CheckSum = NefFile.ComputeChecksum(caller.Nef);
-            snapshot.DeleteContract(caller.Hash);
-            snapshot.AddContract(caller.Hash, caller);
-
-            void SetFees(long calleeFee)
-            {
-                using var setup = CreateEngineWithCommitteeSigner(snapshot);
-                NativeContract.Policy.SetWhitelistFeeContract(setup, caller.Hash, "main", 0, 100_000_000);
-                NativeContract.Policy.SetWhitelistFeeContract(setup, callee.Hash, "foo", 0, calleeFee);
-                setup.SnapshotCache.Commit();
-            }
-
-            using var entry = new ScriptBuilder();
-            entry.EmitDynamicCall(caller.Hash, "main");
-            ApplicationEngine Run(long budget)
-            {
-                var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), gas: budget,
-                    settings: TestProtocolSettings.Default with
-                    {
-                        Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0u : uint.MaxValue)
-                    });
-                engine.LoadScript(entry.ToArray());
-                engine.Execute();
-                return engine;
-            }
-
-            // Only the fixed fee changes: opcode exemptions must remain identical.
-            SetFees(0);
-            using var freeCallee = Run(1_000_000_000);
-            Assert.AreEqual(VMState.HALT, freeCallee.State);
-            SetFees(200_000_000);
-            using var paidCallee = Run(1_000_000_000);
-            Assert.AreEqual(VMState.HALT, paidCallee.State);
-            Assert.AreEqual(calls * 200_000_000L, paidCallee.FeeConsumed - freeCallee.FeeConsumed);
-
-            using var insufficient = Run(200_000_000);
-            Assert.AreEqual(VMState.FAULT, insufficient.State);
-            Assert.IsInstanceOfType<InvalidOperationException>(insufficient.FaultException.GetBaseException());
-            Assert.AreEqual("Insufficient GAS.", insufficient.FaultException.GetBaseException().Message);
-
-            // Conversion to femtoGAS must not overflow a long before charging the fee.
-            SetFees(long.MaxValue);
-            using var excessiveFee = Run(1_000_000_000);
-            Assert.AreEqual(VMState.FAULT, excessiveFee.State);
-            Assert.AreEqual("Insufficient GAS.", excessiveFee.FaultException.GetBaseException().Message);
-        }
-
-        private static ApplicationEngine CreateEngineWithCommitteeSigner(DataCache snapshotCache, byte[] script = null)
-        {
-            // Get committe public keys and calculate m
-            var committee = NativeContract.NEO.GetCommittee(snapshotCache);
-            var m = (committee.Length / 2) + 1;
-            var committeeContract = Contract.CreateMultiSigContract(m, committee);
-
-            // Create Tx needed for CheckWitness / CheckCommittee
-            var tx = new Transaction
-            {
-                Version = 0,
-                Nonce = 1,
-                Signers = [new() { Account = committeeContract.ScriptHash, Scopes = WitnessScope.Global }],
-                Attributes = [],
-                Witnesses = [new Witness { InvocationScript = new byte[1], VerificationScript = committeeContract.Script }],
-                Script = script ?? [(byte)OpCode.NOP],
-                NetworkFee = 0,
-                SystemFee = 0,
-                ValidUntilBlock = 0
-            };
-
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshotCache, settings: settings);
-            engine.LoadScript(tx.Script);
-
-            return engine;
         }
 
         private static ImmutableDictionary<Hardfork, uint> ConfigThroughHuyao(uint height = 0) =>

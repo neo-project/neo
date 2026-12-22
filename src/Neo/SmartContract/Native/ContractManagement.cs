@@ -370,8 +370,6 @@ namespace Neo.SmartContract.Native
                 // Update nef
                 contract.Nef = nefFile.AsSerializable<NefFile>();
             }
-            // Clean whitelist (emit event if exists with the old manifest information)
-            Policy.CleanWhitelist(engine, contract);
             if (manifest != null)
             {
                 if (manifest.Length == 0)
@@ -441,8 +439,6 @@ namespace Neo.SmartContract.Native
                 // From Huyao, mint accrued rewards to Treasury when blocking the contract.
                 // Earlier hardforks still claim GAS before removing the contract.
                 await Policy.BlockAccountInternal(engine, hash);
-                // Clean whitelist (emit event if exists with the old manifest information).
-                Policy.CleanWhitelist(engine, contract);
             }
 
             engine.SnapshotCache.Delete(ckey);
@@ -455,8 +451,6 @@ namespace Neo.SmartContract.Native
                 // Lock contract (and skip any side calls like onNEP17Payment on votes revoke
                 // because the contract is already removed from the snapshot).
                 await Policy.BlockAccountInternal(engine, hash);
-                // Clean whitelist (emit event if exists with the old manifest information).
-                Policy.CleanWhitelist(engine, contract);
             }
 
             // Emit event.
