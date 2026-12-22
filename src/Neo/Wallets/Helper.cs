@@ -233,11 +233,9 @@ namespace Neo.Wallets
                         p.ScriptHash = hash;
                     });
                     engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
-                    var state = engine.Execute();
+                    engine.Execute();
                     var feeConsumed = engine.FeeConsumed;
                     if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
-                    if (state == VMState.FAULT)
-                        throw new ArgumentException($"The verification script of {hash} faults with this invocation script.", engine.FaultException);
                     maxExecutionCost -= feeConsumed;
                     networkFee += feeConsumed;
                 }

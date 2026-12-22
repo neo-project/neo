@@ -133,19 +133,21 @@ namespace Neo.UnitTests.Wallets
         public void CalculateNetworkFee_NonstandardWitness_UsesActualInvocation(bool result)
         {
             var settings = TestProtocolSettings.Default;
-            // DROP needs an invocation argument. A missing argument must not produce a partial fee.
+            // DROP needs an invocation argument. Fee estimation still accounts for the consumed GAS on FAULT.
             byte[] verification = [(byte)OpCode.DROP, (byte)(result ? OpCode.PUSH1 : OpCode.PUSH0)];
             var account = verification.ToScriptHash();
             var tx = MakeTx(account);
             tx.Witnesses = [new Witness { VerificationScript = verification }];
 
-            var exception = Assert.ThrowsExactly<ArgumentException>(() =>
-                tx.CalculateNetworkFee(_snapshot, settings, (Func<UInt160, byte[]>)null));
-            Assert.IsNotNull(exception.InnerException);
-            Assert.Contains(account.ToString(), exception.Message);
-            Assert.ThrowsExactly<ArgumentException>(() => tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+            using var faultEngine = ApplicationEngine.Create(TriggerType.Verification, tx, _snapshot.CloneCache(), settings: settings);
+            faultEngine.LoadScript(verification, configureState: p => { p.CallFlags = CallFlags.ReadOnly; p.ScriptHash = account; });
+            faultEngine.LoadScript(ReadOnlyMemory<byte>.Empty, configureState: p => p.CallFlags = CallFlags.None);
+            Assert.AreEqual(VMState.FAULT, faultEngine.Execute());
+            var faultFee = faultEngine.FeeConsumed + tx.Size * NativeContract.Policy.GetFeePerByte(_snapshot);
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, (Func<UInt160, byte[]>)null));
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
             tx.Witnesses = [null];
-            Assert.ThrowsExactly<ArgumentException>(() => tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
 
             // Even a verification script that returns false must be priced if it executes successfully.
             tx.Witnesses = [new Witness { InvocationScript = new byte[] { (byte)OpCode.PUSH1 }, VerificationScript = verification }];
