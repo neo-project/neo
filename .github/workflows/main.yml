@@ -83,7 +83,7 @@ jobs:
         show: "all"
 
   CheckNuGetPublish:
-    if: startsWith(github.repository, 'neo-project/') && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: startsWith(github.repository, 'neo-project/') && github.base_ref == 'master-n3' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: read
