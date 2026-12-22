@@ -1248,6 +1248,23 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void ToJsonPreservesOrderOfTransactionArrays()
+        {
+            _uut.Signers =
+            [
+                new Signer { Account = UInt160.Zero },
+                new Signer { Account = UInt160.Parse("0x0102030405060708090a0b0c0d0e0f1011121314") }
+            ];
+            _uut.Attributes = [new HighPriorityAttribute(), new Conflicts { Hash = UInt256.Zero }];
+            _uut.Witnesses = [Witness.Empty, new Witness { InvocationScript = new byte[] { 1 }, VerificationScript = new byte[] { 2 } }];
+
+            var json = _uut.ToJson(ProtocolSettings.Default);
+            Assert.AreSequenceEqual(_uut.Signers.Select(s => s.ToJson().ToString()), ((JArray)json["signers"]).Select(s => s.ToString()));
+            Assert.AreSequenceEqual(_uut.Attributes.Select(a => a.ToJson().ToString()), ((JArray)json["attributes"]).Select(a => a.ToString()));
+            Assert.AreSequenceEqual(_uut.Witnesses.Select(w => w.ToJson().ToString()), ((JArray)json["witnesses"]).Select(w => w.ToString()));
+        }
+
+        [TestMethod]
         public void Test_GetAttribute()
         {
             var tx = new Transaction
@@ -1270,6 +1287,21 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             Assert.IsNull(tx.GetAttribute<OracleResponse>());
             Assert.IsNotNull(tx.GetAttribute<HighPriorityAttribute>());
+            tx.Attributes = [];
+            Assert.IsEmpty(tx.GetAttributes<HighPriorityAttribute>());
+        }
+
+        [TestMethod]
+        public void ScriptHashesAreAnOrderedSnapshot()
+        {
+            var first = UInt160.Zero;
+            var second = UInt160.Parse("0x0102030405060708090a0b0c0d0e0f1011121314");
+            _uut.Signers = [new Signer { Account = first }, new Signer { Account = second }];
+            var hashes = _uut.GetScriptHashesForVerifying(null);
+            _uut.Signers[0].Account = second;
+            Assert.AreSequenceEqual(new[] { first, second }, hashes);
+            _uut.Signers = [];
+            Assert.IsEmpty(_uut.GetScriptHashesForVerifying(null));
         }
 
         [TestMethod]

@@ -254,7 +254,7 @@ namespace Neo.SmartContract
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
-            nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
+            nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
 
             if (snapshotCache is null || persistingIndex == 0)
             {
