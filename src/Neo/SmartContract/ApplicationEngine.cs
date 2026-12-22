@@ -37,7 +37,6 @@ namespace Neo.SmartContract
     public partial class ApplicationEngine : ExecutionEngine
     {
         protected static readonly JumpTable DefaultJumpTable = ComposeDefaultJumpTable();
-        protected static readonly JumpTable NotGorgonJumpTable = ComposeNotGorgonJumpTable();
         protected static readonly JumpTable NotHuyaoJumpTable = ComposeNotHuyaoJumpTable();
 
         /// <summary>
@@ -79,6 +78,11 @@ namespace Neo.SmartContract
         private const int PicoGasPerDatoshi = 10000;
         private const ulong FemtoGasPerDatoshi = PicoGasPerDatoshi * OpcodePriceMultiplier;
         public static readonly BigInteger FeeFactor = PicoGasPerDatoshi;
+        /// <summary>
+        /// The largest datoshi budget whose femtoGAS value fits in a <see cref="ulong"/>:
+        /// 1,844,674,407,370 datoshi (18,446.74407370 GAS).
+        /// </summary>
+        public const long MaxGas = (long)(ulong.MaxValue / FemtoGasPerDatoshi);
         private Dictionary<Type, object>? states;
         private readonly DataCache originalSnapshotCache;
         private List<NotifyEventArgs>? notifications;
@@ -256,6 +260,9 @@ namespace Neo.SmartContract
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
+            var persistingIndex = GetPersistingIndex();
+            if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
+                gas = Math.Min(gas, MaxGas);
             _gas = gas;
             // Only the fast path is capped. The original budget still applies after promotion.
             _feeLimit = ulong.CreateSaturating((BigInteger)gas * FemtoGasPerDatoshi);
@@ -263,7 +270,6 @@ namespace Neo.SmartContract
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
 
-            var persistingIndex = GetPersistingIndex();
             if (snapshotCache is null || persistingIndex == 0)
             {
                 // Policy storage isn't available yet (genesis or no snapshot): fall back to the defaults.
@@ -272,19 +278,10 @@ namespace Neo.SmartContract
             }
             else
             {
-                if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex))
-                {
-                    // The values doesn't have the decimals stored
-                    _execFeeFactor = NativeContract.Policy.GetExecFeeFactor(this) * FeeFactor;
-                }
-                else
-                {
-                    // The values have the decimals stored starting from OnPersist of Faun's block.
-                    _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
-                        _execFeeFactor *= FeeFactor;
-                }
-
+                // OnPersist reads the Policy value stored by the previous block.
+                // Faun adds the decimals to that value during OnPersist of its activation block.
+                var feeFactorIndex = trigger == TriggerType.OnPersist ? persistingIndex - 1 : persistingIndex;
+                _execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshotCache, feeFactorIndex);
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
@@ -336,7 +333,11 @@ namespace Neo.SmartContract
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
             return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
                 ? ExecutionEngineLimits.Default
-                : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
+                : ExecutionEngineLimits.Default with
+                {
+                    MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara,
+                    ExceptionMessageFormat = ExceptionMessageFormat.Debug
+                };
         }
 
         #region JumpTable
@@ -347,23 +348,6 @@ namespace Neo.SmartContract
 
             table[OpCode.SYSCALL] = OnSysCall;
             table[OpCode.CALLT] = OnCallT;
-
-            return table;
-        }
-
-        public static JumpTable ComposeNotGorgonJumpTable()
-        {
-            var table = ComposeNotHuyaoJumpTable();
-
-            // Before https://github.com/neo-project/neo-vm/pull/543
-            table[OpCode.HASKEY] = HasKey_Before543;
-            table[OpCode.PICKITEM] = PickItem_Before543;
-            table[OpCode.SETITEM] = SetItem_Before543;
-            table[OpCode.REMOVE] = Remove_Before543;
-
-            // Before https://github.com/neo-project/neo-vm/pull/567.
-            table[OpCode.SHR] = VulnerableSHR;
-            table[OpCode.SHL] = VulnerableSHL;
 
             return table;
         }
@@ -394,97 +378,6 @@ namespace Neo.SmartContract
             }
 
             DefaultJumpTable.Roll(engine, instruction, ref runStats);
-        }
-
-        private static void Remove_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
-        {
-            var key = engine.Pop<PrimitiveType>();
-            var x = engine.Pop();
-            switch (x)
-            {
-                case VMArray array:
-                    var index = (int)key.GetInteger();
-                    if (index < 0 || index >= array.Count)
-                        throw new InvalidOperationException($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).");
-                    var i = (int)index;
-                    var item = array[i];
-                    array.RemoveAt(index);
-
-                    if (array.IsStackReferenced)
-                        engine.ReferenceCounter.RemoveStackReference(item);
-                    break;
-                case Map map:
-                    var old = map.Remove(key, out _);
-                    if (old is not null && map.IsStackReferenced)
-                    {
-                        engine.ReferenceCounter.RemoveStackReference(key);
-                        engine.ReferenceCounter.RemoveStackReference(old);
-                    }
-                    break;
-                default:
-                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
-            }
-        }
-
-        private static void SetItem_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var value = engine.Pop();
-            if (value is Struct s) value = s.Clone(engine.Limits, out var _);
-            var key = engine.Pop<PrimitiveType>();
-            var x = engine.Pop();
-            switch (x)
-            {
-                case VMArray array:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0 || index >= array.Count)
-                        {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
-                            return;
-                        }
-                        if (array.IsStackReferenced)
-                            engine.ReferenceCounter.RemoveStackReference(array[index]);
-                        array[index] = value;
-                        if (array.IsStackReferenced)
-                            engine.ReferenceCounter.AddStackReference(value);
-                        break;
-                    }
-                case Map map:
-                    {
-                        if (map.IsStackReferenced)
-                        {
-                            if (!map.TryGetValue(key, out var value1))
-                            {
-                                engine.ReferenceCounter.AddStackReference(key);
-                            }
-                            else
-                            {
-                                engine.ReferenceCounter.RemoveStackReference(value1);
-                            }
-                            engine.ReferenceCounter.AddStackReference(value);
-                        }
-                        map[key] = value;
-                        break;
-                    }
-                case VM.Types.Buffer buffer:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0 || index >= buffer.Size)
-                        {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
-                            return;
-                        }
-                        if (value is not PrimitiveType p)
-                            throw new InvalidOperationException($"Only primitive type values can be set in {nameof(Buffer)} in {instruction.OpCode}.");
-                        var b = (int)p.GetInteger();
-                        if (b < sbyte.MinValue || b > byte.MaxValue)
-                            throw new InvalidOperationException($"Overflow in {instruction.OpCode}, {b} is not a byte type.");
-                        buffer.InnerBuffer.Span[index] = (byte)b;
-                        break;
-                    }
-                default:
-                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
-            }
         }
 
         private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats _)
@@ -551,110 +444,6 @@ namespace Neo.SmartContract
                     throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
             }
         }
-
-        private static void PickItem_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var key = engine.Pop<PrimitiveType>();
-            var x = engine.Pop();
-            switch (x)
-            {
-                case VMArray array:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0 || index >= array.Count)
-                        {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
-                            return;
-                        }
-                        engine.Push(array[index]);
-                        break;
-                    }
-                case Map map:
-                    {
-                        if (!map.TryGetValue(key, out var value))
-                        {
-                            var keyText = key is Neo.VM.Types.Integer
-                                ? key.GetInteger().ToString(System.Globalization.CultureInfo.InvariantCulture)
-                                : key.ToString();
-                            engine.JumpTable.ExecuteThrow(engine, $"Key {keyText} not found in {nameof(Map)}.", out int _);
-                            return;
-                        }
-                        engine.Push(value);
-                        break;
-                    }
-                case PrimitiveType primitive:
-                    {
-                        var byteArray = primitive.GetSpan();
-                        var index = (int)key.GetInteger();
-                        if (index < 0 || index >= byteArray.Length)
-                        {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(PrimitiveType)} is out of range, {index}/[0, {byteArray.Length})."), out int _);
-                            return;
-                        }
-                        engine.Push((BigInteger)byteArray[index]);
-                        break;
-                    }
-                case Buffer buffer:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0 || index >= buffer.Size)
-                        {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
-                            return;
-                        }
-                        engine.Push((BigInteger)buffer.InnerBuffer.Span[index]);
-                        break;
-                    }
-                default:
-                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
-            }
-        }
-
-        private static void HasKey_Before543(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var key = engine.Pop<PrimitiveType>();
-            var x = engine.Pop();
-            // Check the type of the top item and perform the corresponding action.
-            switch (x)
-            {
-                // For arrays, check if the index is within bounds and push the result onto the stack.
-                case VMArray array:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0)
-                            throw new InvalidOperationException($"The negative index {index} is invalid for OpCode {instruction.OpCode}.");
-                        engine.Push(index < array.Count);
-                        break;
-                    }
-                // For maps, check if the key exists and push the result onto the stack.
-                case Map map:
-                    {
-                        engine.Push(map.ContainsKey(key));
-                        break;
-                    }
-                // For buffers, check if the index is within bounds and push the result onto the stack.
-                case VM.Types.Buffer buffer:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0)
-                            throw new InvalidOperationException($"The negative index {index} is invalid for OpCode {instruction.OpCode}.");
-                        engine.Push(index < buffer.Size);
-                        break;
-                    }
-                // For byte strings, check if the index is within bounds and push the result onto the stack.
-                case ByteString array:
-                    {
-                        var index = (int)key.GetInteger();
-                        if (index < 0)
-                            throw new InvalidOperationException($"The negative index {index} is invalid for OpCode {instruction.OpCode}.");
-                        engine.Push(index < array.Size);
-                        break;
-                    }
-                default:
-                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
-            }
-        }
-
 
         protected static void OnCallT(ExecutionEngine engine, Instruction instruction, ref RunStats _)
         {
@@ -936,13 +725,9 @@ namespace Neo.SmartContract
             {
                 jumpTable = DefaultJumpTable;
             }
-            else if (settings.IsHardforkEnabled(Hardfork.HF_Gorgon, index))
-            {
-                jumpTable = NotHuyaoJumpTable;
-            }
             else
             {
-                jumpTable = NotGorgonJumpTable;
+                jumpTable = NotHuyaoJumpTable;
             }
 
             var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable)
@@ -950,44 +735,6 @@ namespace Neo.SmartContract
 
             InstanceHandler?.Invoke(engine);
             return engine;
-        }
-
-        /// <summary>
-        /// Computes the left shift of an integer. Vulnerable implementation of
-        /// <see cref="OpCode.SHL"/> since it doesn't pop operand from stack in
-        /// case of zero shift.
-        /// </summary>
-        /// <param name="engine">The execution engine.</param>
-        /// <param name="instruction">The instruction being executed.</param>
-        /// <param name="_">The opcode parameters for dynamic pricing (unused).</param>
-        /// <remarks>Pop 2, Push 1</remarks>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void VulnerableSHL(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var shift = (int)engine.Pop().GetInteger();
-            engine.Limits.AssertShift(shift);
-            if (shift == 0) return;
-            var x = engine.Pop().GetInteger();
-            engine.Push(x << shift);
-        }
-
-        /// <summary>
-        /// Computes the right shift of an integer. Vulnerable implementation of
-        /// <see cref="OpCode.SHR"/> since it doesn't pop operand from stack in
-        /// case of zero shift.
-        /// </summary>
-        /// <param name="engine">The execution engine.</param>
-        /// <param name="instruction">The instruction being executed.</param>
-        /// <param name="_">The opcode parameters for dynamic pricing (unused).</param>
-        /// <remarks>Pop 2, Push 1</remarks>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void VulnerableSHR(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var shift = (int)engine.Pop().GetInteger();
-            engine.Limits.AssertShift(shift);
-            if (shift == 0) return;
-            var x = engine.Pop().GetInteger();
-            engine.Push(x >> shift);
         }
 
         public override void LoadContext(ExecutionContext context)

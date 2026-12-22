@@ -720,10 +720,42 @@ namespace Neo.UnitTests.SmartContract.Native
 
             // Since Faun the factor is stored with the decimals.
             Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 10));
-            Assert.AreEqual(30, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 10));
-            // Before Faun the factor is stored without the decimals.
+            // Before Faun the WithDecimals overload still converts legacy storage.
             Assert.AreEqual(305001 * ApplicationEngine.FeeFactor, NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, 9));
-            Assert.AreEqual(305001, NativeContract.Policy.GetExecFeeFactor(settings, snapshot, 9));
+        }
+
+        [TestMethod]
+        public void Check_GetExecFeeFactorBeforeAndAfterFaun()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf,
+                    hf => hf < Hardfork.HF_Faun ? 0u : hf == Hardfork.HF_Faun ? 10u : 20u)
+            };
+            var feeFactorKey = StorageKey.Create(NativeContract.Policy.Id, 18);
+            const uint expected = 305001;
+
+            Block CreateBlock(uint index) => new()
+            {
+                Header = new Header
+                {
+                    Index = index,
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = []
+            };
+
+            snapshot.GetAndChange(feeFactorKey)!.Set(expected);
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, CreateBlock(9), settings))
+                Assert.AreEqual(expected, NativeContract.Policy.GetExecFeeFactor(engine));
+
+            snapshot.GetAndChange(feeFactorKey)!.Set(expected * ApplicationEngine.FeeFactor);
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, CreateBlock(10), settings))
+                Assert.AreEqual(expected, NativeContract.Policy.GetExecFeeFactor(engine));
         }
 
         [TestMethod]
@@ -973,6 +1005,7 @@ namespace Neo.UnitTests.SmartContract.Native
             ret = NativeContract.Policy.Call(snapshot, "getMaxValidUntilBlockIncrement");
             Assert.IsInstanceOfType(ret, typeof(Integer));
             Assert.AreEqual(123, ret.GetInteger());
+            Assert.AreEqual(123u, NativeContract.Policy.GetMaxValidUntilBlockIncrementOrDefault(snapshot, TestProtocolSettings.Default));
 
             // Update MaxTraceableBlocks value for further test.
             ret = NativeContract.Policy.Call(snapshot, new Nep17NativeContractExtensions.ManualWitness(committeeMultiSigAddr), block,

@@ -120,9 +120,11 @@ namespace Neo.Extensions.Factories
             return BinaryPrimitives.ReadUInt32LittleEndian(longBytes);
         }
 
-        public static uint NextUInt32(uint maxValue)
+        public static uint NextUInt32(uint maxValue) => NextUInt32(maxValue, NextUInt32);
+
+        internal static uint NextUInt32(uint maxValue, Func<uint> nextUInt32)
         {
-            var randomProduct = (ulong)maxValue * NextUInt32();
+            var randomProduct = (ulong)maxValue * nextUInt32();
             var lowPart = (uint)randomProduct;
 
             if (lowPart < maxValue)
@@ -131,7 +133,7 @@ namespace Neo.Extensions.Factories
 
                 while (lowPart < remainder)
                 {
-                    randomProduct = (ulong)maxValue * NextUInt32();
+                    randomProduct = (ulong)maxValue * nextUInt32();
                     lowPart = (uint)randomProduct;
                 }
             }
@@ -174,9 +176,11 @@ namespace Neo.Extensions.Factories
             return BinaryPrimitives.ReadUInt64LittleEndian(longBytes);
         }
 
-        public static ulong NextUInt64(ulong maxValue)
+        public static ulong NextUInt64(ulong maxValue) => NextUInt64(maxValue, NextUInt64);
+
+        internal static ulong NextUInt64(ulong maxValue, Func<ulong> nextUInt64)
         {
-            var randomProduct = Math.BigMul(maxValue, NextUInt64(), out var lowPart);
+            var randomProduct = Math.BigMul(maxValue, nextUInt64(), out var lowPart);
 
             if (lowPart < maxValue)
             {
@@ -184,7 +188,7 @@ namespace Neo.Extensions.Factories
 
                 while (lowPart < remainder)
                 {
-                    randomProduct = Math.BigMul(maxValue, NextUInt64(), out lowPart);
+                    randomProduct = Math.BigMul(maxValue, nextUInt64(), out lowPart);
                 }
             }
 
@@ -211,7 +215,9 @@ namespace Neo.Extensions.Factories
             return NextBigInteger(maxValue - minValue) + minValue;
         }
 
-        public static BigInteger NextBigInteger(BigInteger maxValue)
+        public static BigInteger NextBigInteger(BigInteger maxValue) => NextBigInteger(maxValue, NextBigInteger);
+
+        internal static BigInteger NextBigInteger(BigInteger maxValue, Func<int, BigInteger> nextBigInteger)
         {
             if (maxValue.Sign < 0)
                 throw new ArgumentOutOfRangeException(nameof(maxValue));
@@ -222,7 +228,7 @@ namespace Neo.Extensions.Factories
             var maxValueBits = maxValue.GetByteCount() * 8;
             var maxMaxValue = BigInteger.One << maxValueBits;
 
-            var randomProduct = maxValue * NextBigInteger(maxValueBits);
+            var randomProduct = maxValue * nextBigInteger(maxValueBits);
             var lowPart = randomProduct % maxMaxValue;
 
             if (lowPart < maxValue)
@@ -231,7 +237,7 @@ namespace Neo.Extensions.Factories
 
                 while (lowPart < threshold)
                 {
-                    randomProduct = maxValue * NextBigInteger(maxValueBits);
+                    randomProduct = maxValue * nextBigInteger(maxValueBits);
                     lowPart = randomProduct % maxMaxValue;
                 }
             }

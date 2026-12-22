@@ -402,5 +402,25 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(0L, engine.FeeConsumed);
             Assert.AreEqual(100L, engine.GasLeft);
         }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Iara_CapsGasBudgetAndFaultsOnExcess(bool iara)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            if (iara)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot,
+                settings: TestProtocolSettings.Default, gas: ApplicationEngine.MaxGas + 1000);
+            Assert.AreEqual(iara ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
+
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit, false);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (iara) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
+        }
     }
 }

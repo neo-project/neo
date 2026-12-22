@@ -50,14 +50,17 @@ namespace Neo.Extensions
         /// </summary>
         /// <param name="value">The byte array to be converted.</param>
         /// <param name="type">The type to convert to.</param>
+        /// <param name="checkTrailingBytes">Whether to reject bytes remaining after deserialization.</param>
         /// <returns>The converted <see cref="ISerializable"/> object.</returns>
-        public static ISerializable AsSerializable(this ReadOnlyMemory<byte> value, Type type)
+        public static ISerializable AsSerializable(this ReadOnlyMemory<byte> value, Type type, bool checkTrailingBytes = false)
         {
             if (!typeof(ISerializable).GetTypeInfo().IsAssignableFrom(type))
                 throw new InvalidCastException($"`{type.Name}` is not assignable from `ISerializable`");
             var serializable = (ISerializable)Activator.CreateInstance(type)!;
             MemoryReader reader = new(value);
             serializable.Deserialize(ref reader);
+            if (checkTrailingBytes && reader.Position != value.Length)
+                throw new FormatException($"The {type.Name} payload contains trailing bytes.");
             return serializable;
         }
 

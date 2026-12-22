@@ -32,6 +32,10 @@ jobs:
 
   Test:
     timeout-minutes: 15
+    # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
+    env:
+      NuGetAudit: 'false'
+      TEST_FILTER_ARGS: ${{ github.event_name != 'workflow_dispatch' && '--filter TestCategory!=PostQuantumBenchmark' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,12 +60,12 @@ jobs:
     - name: Test (ALL OS)
       if: matrix.os != 'ubuntu-latest'
       run: |
-        dotnet test --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
+        dotnet test ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
     - name: Test (ubuntu)
       if: matrix.os == 'ubuntu-latest'
       run: |
         find tests -name *.csproj | xargs -I % dotnet add % package coverlet.msbuild
-        dotnet test /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
+        dotnet test ${{ env.TEST_FILTER_ARGS }} /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
     - name: Codecov
       if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@v6
@@ -104,6 +108,9 @@ jobs:
     if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
     - name: Checkout
       uses: actions/checkout@v6
@@ -131,10 +138,16 @@ jobs:
       uses: actions/setup-dotnet@v5
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: NuGet login (OIDC)
+      if: steps.check_tag.outputs.statusCode == '404'
+      id: login
+      uses: NuGet/login@v1.2.0
+      with:
+        user: ${{ secrets.NUGET_USER }}
     - name: Publish to NuGet
       if: steps.check_tag.outputs.statusCode == '404'
       run: |
         dotnet pack -o out -c Release
         dotnet nuget push out/*.nupkg -s https://api.nuget.org/v3/index.json -k ${NUGET_TOKEN}
       env:
-        NUGET_TOKEN: ${{ secrets.NUGET_TOKEN }}
+        NUGET_TOKEN: ${{ steps.login.outputs.NUGET_API_KEY }}

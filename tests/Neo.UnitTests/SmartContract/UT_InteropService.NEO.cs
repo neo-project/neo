@@ -60,8 +60,8 @@ namespace Neo.UnitTests.SmartContract
             var pubkey2 = key2.PublicKey;
             var signature2 = Crypto.Sign(message, key2);
 
-            var pubkeys = new[] { pubkey1.EncodePoint(false), pubkey2.EncodePoint(false) };
-            var signatures = new[] { signature1, signature2 };
+            ReadOnlyMemory<byte>[] pubkeys = [pubkey1.EncodePoint(false), pubkey2.EncodePoint(false)];
+            ReadOnlyMemory<byte>[] signatures = [signature1, signature2];
             Assert.IsTrue(engine.CheckMultisig(pubkeys, signatures));
 
             pubkeys = [];

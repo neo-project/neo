@@ -3,7 +3,7 @@ name: Auto-label PRs
 on:
   pull_request_target:
     types: [opened, reopened]
-    branches: [master, master-n3]
+    branches: [master-n4, master-n3]
 
 permissions:
   pull-requests: write
@@ -19,7 +19,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           case "$BASE_REF" in
-            master) label=N4 ;;
+            master-n4) label=N4 ;;
             master-n3) label=N3 ;;
             *) printf 'Unexpected PR base branch: %s\n' "$BASE_REF" >&2; exit 1 ;;
           esac
