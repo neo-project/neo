@@ -374,7 +374,7 @@ namespace Neo.Cryptography
             return ECRecoverInternal(signature, hash, false);
         }
 
-        internal static ECC.ECPoint ECRecoverInternal(byte[] signature, byte[] hash, bool checkRS)
+        internal static ECC.ECPoint ECRecoverInternal(ReadOnlySpan<byte> signature, ReadOnlySpan<byte> hash, bool checkRS)
         {
             if (signature.Length != 65 && signature.Length != 64)
                 throw new ArgumentException("Signature must be 65 or 64 bytes", nameof(signature));

@@ -1101,23 +1101,32 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        [DataRow("verifyWithUovIsPkc")]
-        [DataRow("verifyWithSQIsignI")]
-        [DataRow("verifyWithFalconPadded1024")]
-        public void PostQuantumArgumentsReuseVmMemory(string methodName)
+        [DataRow("sha256", new[] { "data" })]
+        [DataRow("ripemd160", new[] { "data" })]
+        [DataRow("keccak256", new[] { "data" })]
+        [DataRow("murmur32", new[] { "data", null })]
+        [DataRow("bls12381Deserialize", new[] { "data" })]
+        [DataRow("bls12381Mul", new[] { null, "mul", null })]
+        [DataRow("recoverSecp256K1", new[] { "messageHash", "signature" })]
+        [DataRow("verifyWithECDsa", new[] { "message", "pubkey", "signature", null })]
+        [DataRow("verifyWithEd25519", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithUovIsPkc", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithSQIsignI", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithFalconPadded1024", new[] { "message", "pubkey", "signature" })]
+        public void ByteArrayArgumentsReuseVmMemory(string methodName, string[] names)
         {
             using var system = TestBlockchain.GetSystem();
             using var snapshot = system.GetSnapshotCache();
             snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
             var method = NativeContract.CryptoLib.GetContractMethods(engine).Values.Single(m => m.Name == methodName);
-            string[] names = ["message", "pubkey", "signature"];
             Assert.HasCount(names.Length, method.Parameters);
 
             var bytes = new VM.Types.ByteString(new byte[66578].AsMemory(1, 66576));
             var buffer = new VM.Types.Buffer(bytes.GetSpan());
             for (int i = 0; i < names.Length; i++)
             {
+                if (names[i] is null) continue; // Non-byte argument.
                 var parameter = method.Parameters[i];
                 Assert.AreEqual(names[i], parameter.Name);
                 Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
@@ -1125,6 +1134,27 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
                 Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(VM.Types.StackItem.Null, parameter));
             }
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void Sha256DistinguishesNullFromEmpty(bool isNull)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "sha256", isNull ? null : Array.Empty<byte>());
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(isNull ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (isNull)
+                Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException);
+            else
+                Assert.AreSequenceEqual(Array.Empty<byte>().Sha256(), engine.ResultStack.Pop().GetSpan().ToArray());
+            Assert.IsEmpty(snapshot.GetChangeSet());
+            Assert.IsEmpty(engine.Notifications);
         }
 
         [TestMethod]

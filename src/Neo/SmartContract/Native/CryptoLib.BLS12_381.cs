@@ -36,20 +36,23 @@ namespace Neo.SmartContract.Native
             };
         }
 
+        [ContractMethod(CpuFee = 1 << 19)]
+        private static InteropInterface Bls12381Deserialize(ApplicationEngine engine, ReadOnlyMemory<byte> data)
+            => Bls12381Deserialize(engine, data.Span);
+
         /// <summary>
         /// Deserialize a bls12381 point.
         /// </summary>
         /// <param name="engine">The application engine.</param>
         /// <param name="data">The point as byte array.</param>
         /// <returns></returns>
-        [ContractMethod(CpuFee = 1 << 19)]
-        public static InteropInterface Bls12381Deserialize(ApplicationEngine engine, byte[] data)
+        public static InteropInterface Bls12381Deserialize(ApplicationEngine engine, ReadOnlySpan<byte> data)
         {
             return data.Length switch
             {
                 48 => new InteropInterface(G1Affine.FromCompressed(data)),
                 // Handle the canonical G2 identity from Iara onwards.
-                96 => engine.IsHardforkEnabled(Hardfork.HF_Iara) && data[0] == 0xc0 && data.AsSpan(1).IndexOfAnyExcept((byte)0) < 0
+                96 => engine.IsHardforkEnabled(Hardfork.HF_Iara) && data[0] == 0xc0 && data[1..].IndexOfAnyExcept((byte)0) < 0
                     ? new InteropInterface(G2Affine.Identity)
                     : new InteropInterface(G2Affine.FromCompressed(data)),
                 576 => new InteropInterface(Gt.FromBytes(data)),
@@ -101,6 +104,10 @@ namespace Neo.SmartContract.Native
             };
         }
 
+        [ContractMethod(CpuFee = 1 << 21)]
+        private static InteropInterface Bls12381Mul(InteropInterface x, ReadOnlyMemory<byte> mul, bool neg)
+            => Bls12381Mul(x, mul.Span, neg);
+
         /// <summary>
         /// Mul operation of gt point and multiplier
         /// </summary>
@@ -108,8 +115,7 @@ namespace Neo.SmartContract.Native
         /// <param name="mul">Multiplier,32 bytes,little-endian</param>
         /// <param name="neg">negative number</param>
         /// <returns></returns>
-        [ContractMethod(CpuFee = 1 << 21)]
-        public static InteropInterface Bls12381Mul(InteropInterface x, byte[] mul, bool neg)
+        public static InteropInterface Bls12381Mul(InteropInterface x, ReadOnlySpan<byte> mul, bool neg)
         {
             Scalar X = neg ? -Scalar.FromBytes(mul) : Scalar.FromBytes(mul);
             return x.GetInterface<object>() switch
