@@ -100,7 +100,7 @@ namespace Neo.Json.UnitTests
             Assert.IsFalse(jnum.Equals(null));
             var x = jnum;
             Assert.IsTrue(jnum.Equals(x));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _ = jnum.Equals(new BigInteger(1)));
+            Assert.IsTrue(jnum.Equals(BigInteger.One));
         }
 
         [TestMethod]
@@ -111,8 +111,23 @@ namespace Neo.Json.UnitTests
             JToken token = new BigInteger(42);
             Assert.AreEqual(42, token.GetNumber());
             Assert.IsTrue(((JNumber)new BigInteger(42)).Equals(new JNumber(42)));
-            Assert.ThrowsExactly<FormatException>(() => _ = new JNumber(new BigInteger(JNumber.MAX_SAFE_INTEGER) + 1));
-            Assert.ThrowsExactly<FormatException>(() => _ = (JToken)(new BigInteger(JNumber.MIN_SAFE_INTEGER) - 1));
+            Assert.AreEqual(((JNumber)long.MaxValue).Value, ((JNumber)(BigInteger)long.MaxValue).Value);
+            Assert.AreEqual(((JToken)long.MinValue).GetNumber(), ((JToken)(BigInteger)long.MinValue).GetNumber());
+            Assert.AreEqual((double)ulong.MaxValue, new JNumber((BigInteger)ulong.MaxValue).Value);
+            Assert.AreEqual(9.05e28, new JNumber(905 * BigInteger.Pow(10, 26)).Value);
+            Assert.ThrowsExactly<FormatException>(() => _ = (JNumber)(BigInteger.One << 1024));
+            Assert.IsFalse(zero.Equals(BigInteger.One << 1024));
+        }
+
+        [TestMethod]
+        public void TestDefaultNumberParsing()
+        {
+            const string json = "{\"id\":1234567890123456789,\"wei\":1e18,\"small\":1e-400}";
+            var token = JToken.Parse(json);
+            Assert.AreEqual(1234567890123456789d, token["id"].GetNumber());
+            Assert.AreEqual(1e18, token["wei"].GetNumber());
+            Assert.AreEqual(0, token["small"].GetNumber());
+            Assert.AreEqual(token.ToString(), JToken.Parse(System.Text.Encoding.UTF8.GetBytes(json)).ToString());
         }
 
         [TestMethod]
@@ -128,8 +143,9 @@ namespace Neo.Json.UnitTests
         [DataRow("[0,{\"value\":9007199254740991.1}]")]
         public void TestParseSafeIntegerRange(string json)
         {
-            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json));
-            Assert.IsNotNull(JToken.Parse(json, checkNumbers: false));
+            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange));
+            Assert.IsNotNull(JToken.Parse(json));
+            Assert.IsNotNull(JToken.Parse(json, 64, JsonNumberChecks.RejectUnderflow));
         }
 
         [TestMethod]
@@ -137,7 +153,7 @@ namespace Neo.Json.UnitTests
         [DataRow("-9007199254740991")]
         public void TestParseSafeIntegerBoundaries(string json)
         {
-            Assert.AreEqual(json, JToken.Parse(json)!.ToString());
+            Assert.AreEqual(json, JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange)!.ToString());
         }
 
         [TestMethod]
@@ -149,7 +165,7 @@ namespace Neo.Json.UnitTests
         [DataRow("9007199254740990.9")]
         public void TestParseSafeIntegerRangeEquivalentValues(string json)
         {
-            Assert.IsNotNull(JToken.Parse(json));
+            Assert.IsNotNull(JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange));
         }
 
         [TestMethod]
@@ -157,13 +173,22 @@ namespace Neo.Json.UnitTests
         [DataRow("-9007199254740990.9")]
         public void TestParseRoundedValueWithinSafeIntegerRange(string json)
         {
-            Assert.AreEqual(JNumber.MAX_SAFE_INTEGER, Math.Abs(JToken.Parse(json)!.GetNumber()));
+            Assert.AreEqual(JNumber.MAX_SAFE_INTEGER, Math.Abs(JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange)!.GetNumber()));
         }
 
         [TestMethod]
-        public void TestParseLegacyUnderflow()
+        [DataRow("[{\"n\":1e-400}]")]
+        [DataRow("[{\"n\":9007199254740991.1}]")]
+        public void TestCombinedNumberChecks(string json)
         {
-            Assert.AreEqual(0, JToken.Parse("1e-400", checkNumbers: false)!.GetNumber());
+            const JsonNumberChecks checks = JsonNumberChecks.RejectUnderflow | JsonNumberChecks.SafeIntegerRange;
+            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json, 64, checks));
+        }
+
+        [TestMethod]
+        public void TestRangeCheckAllowsUnderflow()
+        {
+            Assert.AreEqual(0, JToken.Parse("1e-400", 64, JsonNumberChecks.SafeIntegerRange)!.GetNumber());
         }
 
         [TestMethod]
@@ -174,16 +199,17 @@ namespace Neo.Json.UnitTests
         [DataRow("{\"value\":1e-400}")]
         public void TestParseRejectsNonzeroUnderflow(string json)
         {
-            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json));
+            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json, 64, JsonNumberChecks.RejectUnderflow));
         }
 
         [TestMethod]
         [DataRow("0e-400")]
         [DataRow("-0e-400")]
         [DataRow("0.000e-400")]
+        [DataRow("-0.00E+400")]
         public void TestParseAcceptsZeroLiterals(string json)
         {
-            Assert.AreEqual(0, JToken.Parse(json)!.GetNumber());
+            Assert.AreEqual(0, JToken.Parse(json, 64, JsonNumberChecks.RejectUnderflow)!.GetNumber());
         }
     }
 }

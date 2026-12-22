@@ -129,9 +129,20 @@ namespace Neo.Json
         /// </summary>
         /// <param name="value">The byte array that contains the JSON token.</param>
         /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
-        /// <param name="checkNumbers">Whether to reject numbers outside the safe integer range or underflowing to zero.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest = 64, bool checkNumbers = true)
+        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest = 64)
+        {
+            return Parse(value, max_nest, JsonNumberChecks.None);
+        }
+
+        /// <summary>
+        /// Parses a JSON token from a byte array.
+        /// </summary>
+        /// <param name="value">The byte array that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks)
         {
             var reader = new Utf8JsonReader(value, new JsonReaderOptions
             {
@@ -141,7 +152,7 @@ namespace Neo.Json
             });
             try
             {
-                var json = Read(ref reader, checkNumbers);
+                var json = Read(ref reader, checks);
                 if (reader.Read()) throw new FormatException("Read json token failed");
                 return json;
             }
@@ -156,88 +167,87 @@ namespace Neo.Json
         /// </summary>
         /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
         /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
-        /// <param name="checkNumbers">Whether to reject numbers outside the safe integer range or underflowing to zero.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(string value, int max_nest = 64, bool checkNumbers = true)
+        public static JToken? Parse(string value, int max_nest = 64)
         {
-            return Parse(StrictUTF8.GetBytes(value), max_nest, checkNumbers);
+            return Parse(value, max_nest, JsonNumberChecks.None);
         }
 
-        private static JToken? Read(ref Utf8JsonReader reader, bool checkNumbers, bool skipReading = false)
+        /// <summary>
+        /// Parses a JSON token from a <see cref="string"/>.
+        /// </summary>
+        /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks)
+        {
+            return Parse(StrictUTF8.GetBytes(value), max_nest, checks);
+        }
+
+        private static JToken? Read(ref Utf8JsonReader reader, JsonNumberChecks checks, bool skipReading = false)
         {
             if (!skipReading && !reader.Read()) throw new FormatException("Read json token failed");
             return reader.TokenType switch
             {
                 JsonTokenType.False => false,
                 JsonTokenType.Null => Null,
-                JsonTokenType.Number => ReadNumber(ref reader, checkNumbers),
-                JsonTokenType.StartArray => ReadArray(ref reader, checkNumbers),
-                JsonTokenType.StartObject => ReadObject(ref reader, checkNumbers),
+                JsonTokenType.Number => ReadNumber(ref reader, checks),
+                JsonTokenType.StartArray => ReadArray(ref reader, checks),
+                JsonTokenType.StartObject => ReadObject(ref reader, checks),
                 JsonTokenType.String => ReadString(ref reader),
                 JsonTokenType.True => true,
                 _ => throw new FormatException($"Unexpected token {reader.TokenType}"),
             };
         }
 
-        private static JNumber ReadNumber(ref Utf8JsonReader reader, bool checkNumbers)
+        private static JNumber ReadNumber(ref Utf8JsonReader reader, JsonNumberChecks checks)
         {
             double value = reader.GetDouble();
-            if (checkNumbers && Math.Abs(value) == JNumber.MAX_SAFE_INTEGER && IsOutsideSafeIntegerRange(reader.ValueSpan))
-                throw new FormatException("JSON number is outside the safe integer range");
+            if (checks.HasFlag(JsonNumberChecks.SafeIntegerRange))
+            {
+                double magnitude = Math.Abs(value);
+                if (magnitude > JNumber.MAX_SAFE_INTEGER ||
+                    (magnitude == JNumber.MAX_SAFE_INTEGER && ExceedsSafeIntegerBoundary(reader.ValueSpan)))
+                    throw new FormatException("JSON number is outside the safe integer range");
+            }
 
-            if (checkNumbers && value == 0)
+            if (value == 0 && checks.HasFlag(JsonNumberChecks.RejectUnderflow))
             {
                 foreach (byte digit in reader.ValueSpan)
                 {
-                    if (digit == (byte)'e' || digit == (byte)'E') break;
-                    if (digit >= (byte)'1' && digit <= (byte)'9')
+                    if (digit == 'e' || digit == 'E') break;
+                    if (digit >= '1' && digit <= '9')
                         throw new FormatException("JSON number underflows to zero");
                 }
             }
-            return new JNumber(value, checkNumbers);
+            return new JNumber(value);
         }
 
-        private static bool IsOutsideSafeIntegerRange(ReadOnlySpan<byte> number)
+        private static bool ExceedsSafeIntegerBoundary(ReadOnlySpan<byte> number)
         {
-            int exponentIndex = number.IndexOfAny((byte)'e', (byte)'E');
-            ReadOnlySpan<byte> mantissa = exponentIndex < 0 ? number : number[..exponentIndex];
-            ReadOnlySpan<byte> exponentDigits = exponentIndex < 0 ? [] : number[(exponentIndex + 1)..];
-            bool negativeExponent = !exponentDigits.IsEmpty && exponentDigits[0] == (byte)'-';
-            if (!exponentDigits.IsEmpty && (exponentDigits[0] == (byte)'-' || exponentDigits[0] == (byte)'+'))
-                exponentDigits = exponentDigits[1..];
-
-            long exponent = 0;
-            // A span cannot contain enough digits to offset a larger exponent.
-            foreach (byte digit in exponentDigits)
-                exponent = Math.Min(exponent * 10 + digit - (byte)'0', 10_000_000_000L);
-            if (negativeExponent) exponent = -exponent;
-
-            if (mantissa[0] == (byte)'-') mantissa = mantissa[1..];
-            int point = mantissa.IndexOf((byte)'.');
-            if (point < 0) point = mantissa.Length;
-            int first = 0;
-            while (first < mantissa.Length && (mantissa[first] == (byte)'0' || mantissa[first] == (byte)'.'))
-                first++;
-            if (first == mantissa.Length) return false;
-
+            // The magnitude rounded to MAX_SAFE_INTEGER, so only the significant digits matter.
             ReadOnlySpan<byte> limit = "9007199254740991"u8;
-            long integerDigits = point - first + (first > point ? 1 : 0) + exponent;
-            if (integerDigits != limit.Length) return integerDigits > limit.Length;
-
-            // Compare the significant digits exactly, including any fraction beyond double precision.
-            int index = first;
-            foreach (byte boundDigit in limit)
+            int index = 0;
+            foreach (byte digit in number)
             {
-                if (index < mantissa.Length && mantissa[index] == (byte)'.') index++;
-                byte digit = index < mantissa.Length ? mantissa[index++] : (byte)'0';
-                if (digit != boundDigit) return digit > boundDigit;
+                if (digit == 'e' || digit == 'E') break;
+                if (digit == '-' || digit == '.' || (index == 0 && digit == '0')) continue;
+
+                if (index < limit.Length)
+                {
+                    if (digit != limit[index]) return digit > limit[index];
+                    index++;
+                }
+                else if (digit != '0')
+                {
+                    return true;
+                }
             }
-            for (; index < mantissa.Length; index++)
-                if (mantissa[index] != (byte)'0' && mantissa[index] != (byte)'.') return true;
             return false;
         }
 
-        private static JArray ReadArray(ref Utf8JsonReader reader, bool checkNumbers)
+        private static JArray ReadArray(ref Utf8JsonReader reader, JsonNumberChecks checks)
         {
             var array = new JArray();
             while (reader.Read())
@@ -247,14 +257,14 @@ namespace Neo.Json
                     case JsonTokenType.EndArray:
                         return array;
                     default:
-                        array.Add(Read(ref reader, checkNumbers, skipReading: true));
+                        array.Add(Read(ref reader, checks, skipReading: true));
                         break;
                 }
             }
             throw new FormatException("Unterminated array");
         }
 
-        private static JObject ReadObject(ref Utf8JsonReader reader, bool checkNumbers)
+        private static JObject ReadObject(ref Utf8JsonReader reader, JsonNumberChecks checks)
         {
             JObject obj = new();
             while (reader.Read())
@@ -268,7 +278,7 @@ namespace Neo.Json
                         if (obj.Properties.ContainsKey(name))
                             throw new FormatException($"Duplicate property name: {name}");
 
-                        var value = Read(ref reader, checkNumbers);
+                        var value = Read(ref reader, checks);
                         obj.Properties.Add(name, value);
                         break;
                     default:

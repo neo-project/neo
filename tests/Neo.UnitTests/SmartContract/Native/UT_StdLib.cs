@@ -434,43 +434,8 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow("1e-400")]
         [DataRow("-1e-400")]
         [DataRow("1e-100000")]
-        public void Json_Deserialize_RejectsNonzeroUnderflow(string json)
-        {
-            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
-            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
-            using var script = new ScriptBuilder();
-            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
-
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
-            engine.LoadScript(script.ToArray());
-
-            Assert.AreEqual(VMState.FAULT, engine.Execute());
-            Assert.IsEmpty(engine.ResultStack);
-        }
-
-        [TestMethod]
-        public void Json_Deserialize_AcceptsZeroExponent()
-        {
-            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
-            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
-            using var script = new ScriptBuilder();
-            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "0e-400");
-
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
-            engine.LoadScript(script.ToArray());
-
-            Assert.AreEqual(VMState.HALT, engine.Execute());
-            Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
-        }
-
-        [TestMethod]
-        [DataRow("9007199254740992")]
-        [DataRow("-9007199254740992")]
-        [DataRow("9007199254740991.1")]
-        [DataRow("[0,{\"value\":9007199254740991.1}]")]
-        [DataRow("[0,{\"value\":9007199254740992}]")]
-        [DataRow("1e-400")]
-        public void Json_Deserialize_NumberChecksAtIara(string json)
+        [DataRow("[{\"value\":-1E-400}]")]
+        public void Json_Deserialize_RejectsNonzeroUnderflowAtIara(string json)
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             using var script = new ScriptBuilder();
@@ -486,6 +451,33 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
             engine.LoadScript(script.ToArray());
             Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsEmpty(engine.ResultStack);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Json_Deserialize_PreservesLargeNumbersAndZero(bool iara)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "0e-400");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "9.05E+28");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "1e16");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "-9007199254740992");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "{\"a\":1e20}");
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iara, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(BigInteger.Pow(10, 20), engine.ResultStack.Pop<Map>()["a"].GetInteger());
+            Assert.AreEqual(-9007199254740992L, engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(BigInteger.Pow(10, 16), engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(905 * BigInteger.Pow(10, 26), engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
         }
 
         [TestMethod]

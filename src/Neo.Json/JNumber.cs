@@ -11,6 +11,7 @@
 
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Neo.Json
@@ -39,25 +40,27 @@ namespace Neo.Json
         /// Initializes a new instance of the <see cref="JNumber"/> class with the specified value.
         /// </summary>
         /// <param name="value">The value of the JSON token.</param>
-        /// <param name="checkMinMax">Whether to enforce the safe integer range.</param>
-        public JNumber(double value = 0, bool checkMinMax = false)
+        public JNumber(double value = 0)
         {
             if (!double.IsFinite(value)) throw new FormatException($"value is not finite: {value}");
-            if (checkMinMax && (value < MIN_SAFE_INTEGER || value > MAX_SAFE_INTEGER))
-                throw new FormatException("JSON number is outside the safe integer range");
             Value = value;
         }
 
         /// <summary>
-        /// Initializes a JSON number from an integer in the safe range.
+        /// Converts an integer to a JSON number using double precision.
         /// </summary>
-        /// <param name="value">The integer value.</param>
-        public JNumber(BigInteger value)
+        /// <param name="value">The integer value, which may be rounded.</param>
+        [OverloadResolutionPriority(-1)]
+        public JNumber(BigInteger value) : this(ToDouble(value))
         {
-            if (value < MIN_SAFE_INTEGER || value > MAX_SAFE_INTEGER)
-                throw new FormatException("JSON number is outside the safe integer range");
-            Value = (double)value;
-            if (!double.IsFinite(Value)) throw new FormatException($"value is not finite: {Value}");
+        }
+
+        private static double ToDouble(BigInteger value)
+        {
+            // A direct BigInteger cast truncates where integer and JSON conversions round.
+            if (value >= long.MinValue && value <= long.MaxValue) return (long)value;
+            if (value.GetBitLength() > 1024) return (double)value;
+            return double.Parse(value.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -162,6 +165,8 @@ namespace Neo.Json
         {
             if (obj is null) return false;
             if (ReferenceEquals(this, obj)) return true;
+
+            if (obj is BigInteger integer) return Value.Equals(ToDouble(integer));
 
             var other = obj switch
             {
