@@ -37,13 +37,8 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(TestProtocolSettings.Default.AddressVersion, engine.GetAddressVersion());
         }
 
-        [TestMethod]
-        public void TestNotSupportedNotification()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, _system.GenesisBlock, settings: TestProtocolSettings.Default, gas: 1100_00000000);
-            engine.LoadScript(Array.Empty<byte>());
-            engine.CurrentContext.GetState<ExecutionContextState>().Contract = new()
+        private static ContractState CreateNotificationContract(ContractParameterType type) =>
+            new()
             {
                 Hash = UInt160.Zero,
                 Nef = null!,
@@ -65,7 +60,7 @@ namespace Neo.UnitTests.SmartContract
                                     new ContractParameterDefinition
                                     {
                                         Name = "p1",
-                                        Type = ContractParameterType.Array
+                                        Type = type
                                     }
                                 }
                             }
@@ -75,6 +70,33 @@ namespace Neo.UnitTests.SmartContract
                     Trusts = WildcardContainer<ContractPermissionDescriptor>.CreateWildcard()
                 }
             };
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void NotificationSizeIncludesTypeAndLengthPrefixes(bool legacy)
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
+                _system.GenesisBlock, TestProtocolSettings.Default);
+            engine.LoadScript(Array.Empty<byte>());
+            engine.CurrentContext.GetState<ExecutionContextState>().Contract = CreateNotificationContract(ContractParameterType.ByteArray);
+            var name = "e1"u8.ToArray();
+            Action<byte[], VM.Types.Array> notify = legacy ? engine.RuntimeNotifyV1 : engine.RuntimeNotify;
+
+            // Array type and count, ByteString type and a three-byte length prefix.
+            const int payloadSize = ApplicationEngine.MaxNotificationSize - 6;
+            notify(name, new VM.Types.Array { new byte[payloadSize] });
+            Assert.ThrowsExactly<InvalidOperationException>(() => notify(name, new VM.Types.Array { new byte[payloadSize + 1] }));
+            Assert.HasCount(1, engine.Notifications);
+        }
+
+        [TestMethod]
+        public void TestNotSupportedNotification()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, _system.GenesisBlock, settings: TestProtocolSettings.Default, gas: 1100_00000000);
+            engine.LoadScript(Array.Empty<byte>());
+            engine.CurrentContext.GetState<ExecutionContextState>().Contract = CreateNotificationContract(ContractParameterType.Array);
 
             // circular
 

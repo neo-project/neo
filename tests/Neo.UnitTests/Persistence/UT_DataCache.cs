@@ -304,6 +304,130 @@ namespace Neo.UnitTests.Persistence
         }
 
         [TestMethod]
+        [DataRow(SeekDirection.Forward, false)]
+        [DataRow(SeekDirection.Backward, false)]
+        [DataRow(SeekDirection.Forward, true)]
+        [DataRow(SeekDirection.Backward, true)]
+        public void SeekMergesVisibleEntriesBeforeSkipping(SeekDirection direction, bool cloned)
+        {
+            _store.Put(s_key1.ToArray(), s_value1.ToArray());
+            _store.Put(s_key2.ToArray(), s_value2.ToArray());
+            _store.Put(s_key3.ToArray(), s_value3.ToArray());
+            _store.Put(s_key5.ToArray(), s_value5.ToArray());
+            var cache = cloned ? _myDataCache.CloneCache() : _myDataCache;
+            cache.Delete(s_key2);
+            cache.GetAndChange(s_key3)!.Value = s_value1.Value;
+            cache.Add(s_key4, s_value4);
+
+            // The start key is inclusive, even when it exists in both sources.
+            (StorageKey Key, StorageItem Value)[] visible =
+                [(s_key1, s_value1), (s_key3, s_value1), (s_key4, s_value4), (s_key5, s_value5)];
+            if (direction == SeekDirection.Backward) Array.Reverse(visible);
+
+            foreach (var start in new[] { s_key1, s_key2, s_key3, s_key4, s_key5 })
+            {
+                var range = visible.Where(p => direction == SeekDirection.Forward
+                    ? p.Key.Key.Span.SequenceCompareTo(start.Key.Span) >= 0
+                    : p.Key.Key.Span.SequenceCompareTo(start.Key.Span) <= 0);
+                foreach (var skip in new[] { 0, 1, 2, 3, 4, int.MaxValue })
+                {
+                    var entries = cache.Seek(start.ToArray(), direction, skip).ToArray();
+                    var expected = range.Skip(skip).ToArray();
+                    Assert.HasCount(expected.Length, entries);
+                    for (int i = 0; i < entries.Length; i++)
+                    {
+                        Assert.AreEqual(expected[i].Key, entries[i].Key);
+                        Assert.IsTrue(expected[i].Value.EqualsTo(entries[i].Value));
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
+        public void SeekOrdersSerializedKeysAcrossContractsAndPrefixes()
+        {
+            // Contract ids are serialized little-endian. A shorter key sorts before its extensions.
+            StorageKey first = new() { Id = 256, Key = new byte[] { 1 } };
+            StorageKey second = new() { Id = 256, Key = new byte[] { 1, 0xff } };
+            StorageKey third = new() { Id = 1, Key = new byte[] { 0 } };
+            _store.Put(second.ToArray(), s_value2.ToArray());
+            _myDataCache.Add(third, s_value3);
+            _myDataCache.Add(first, s_value1);
+
+            StorageKey[] expected = [first, second, third];
+            Assert.AreSequenceEqual(expected, _myDataCache.Seek().Select(p => p.Key));
+            Assert.AreSequenceEqual(expected, _myDataCache.Seek([]).Select(p => p.Key));
+            Assert.AreSequenceEqual(expected.Reverse(), _myDataCache.Seek([0xff], SeekDirection.Backward).Select(p => p.Key));
+            Assert.AreSequenceEqual(expected.Skip(1), _myDataCache.Seek([0, 1, 0, 0, 1, 1]).Select(p => p.Key));
+            Assert.IsEmpty(_myDataCache.Seek([0xff]));
+            Assert.IsEmpty(_myDataCache.Seek([], SeekDirection.Backward));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _myDataCache.Seek(skip: -1).ToArray());
+        }
+
+        private sealed class ProbeCache(MemoryStore store, params (StorageKey, StorageItem)[] rows) : StoreCache(store)
+        {
+            public int? StoreSkip { get; private set; }
+            public bool DisposedIterator { get; private set; }
+
+            protected override IEnumerable<(StorageKey, StorageItem)> SeekInternal(byte[] keyOrPrefix, SeekDirection direction, int skip)
+            {
+                StoreSkip = skip;
+                try
+                {
+                    foreach (var row in rows.Skip(skip))
+                        yield return row;
+                }
+                finally
+                {
+                    DisposedIterator = true;
+                }
+            }
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void SeekRejectsInvalidStoreRowsAndDisposesIterator(bool nullKey)
+        {
+            using var cache = new ProbeCache(_store, (nullKey ? null! : s_key1, nullKey ? s_value1 : null!));
+            Assert.ThrowsExactly<NullReferenceException>(() => cache.Seek().ToArray());
+            Assert.IsTrue(cache.DisposedIterator);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void SeekOnlyForwardsSkipWhenNoCachedKeyIsInRange(bool inRange)
+        {
+            using var cache = new ProbeCache(_store, (s_key2, s_value2), (s_key4, s_value4), (s_key5, s_value5));
+            cache.Add(inRange ? s_key3 : s_key1, s_value3);
+            var entries = cache.Seek(s_key2.ToArray(), skip: 1);
+            Assert.IsNull(cache.StoreSkip);
+            Assert.AreEqual(inRange ? s_key3 : s_key4, entries.First().Key);
+            Assert.AreEqual(inRange ? 0 : 1, cache.StoreSkip);
+            Assert.IsTrue(cache.DisposedIterator);
+        }
+
+        [TestMethod]
+        public void SeekHidesNotFoundEntriesAndSnapshotsTrackedKeys()
+        {
+            _myDataCache.Add(s_key2, s_value2);
+            _myDataCache.Delete(s_key2);
+            _store.Put(s_key2.ToArray(), s_value2.ToArray());
+            _myDataCache.Add(s_key1, s_value1);
+            _myDataCache.Add(s_key3, s_value3);
+
+            using var iterator = _myDataCache.Seek().GetEnumerator();
+            Assert.IsTrue(iterator.MoveNext());
+            Assert.AreEqual(s_key1, iterator.Current.Key);
+            _myDataCache.Delete(s_key3);
+            _myDataCache.Add(s_key4, s_value4);
+            Assert.IsTrue(iterator.MoveNext());
+            Assert.AreEqual(s_key3, iterator.Current.Key);
+            Assert.IsFalse(iterator.MoveNext());
+        }
+
+        [TestMethod]
         public void TestFindBackwardRejectsNegativeSkip()
         {
             using var store = new MemoryStore();
@@ -580,9 +704,7 @@ namespace Neo.UnitTests.Persistence
 
         /// <summary>
         /// Same as <see cref="TestFindBackwardWithStartSkipsOnlySentinelKey_EmptyCache"/> but
-        /// exercised through the overlay-merge code path: the cache dictionary is non-empty so
-        /// Seek uses the merged iterator with a local skip counter instead of forwarding start
-        /// directly to SeekInternal.
+        /// with a cached entry in the backward seek range.
         /// </summary>
         [TestMethod]
         public void TestFindBackwardWithStartSkipsOnlySentinelKey_WithOverlay()
@@ -599,10 +721,8 @@ namespace Neo.UnitTests.Persistence
             store.Put(key2, [0x02]);
             store.Put(sentinel, [0xFF]);
 
-            // Add an unrelated key to the overlay so that cachedKeySet.Count > 0,
-            // which forces Seek to use the merged iterator path with a local skip counter.
-            StorageKey overlayKey = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF };
-            cache.Add(overlayKey, new StorageItem([0xAA]));
+            // Override a matching key so the backward seek must merge both sources.
+            cache.Add(key2, new StorageItem([0xAA]));
 
             var results = cache.Find(prefix, SeekDirection.Backward, 1).ToList();
 
