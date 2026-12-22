@@ -17,6 +17,21 @@ namespace Neo.Extensions
 {
     public static class SpanExtensions
     {
+        internal static string ToHashString(this ReadOnlySpan<byte> hash)
+        {
+            return string.Create(2 + hash.Length * 2, hash, static (destination, bytes) =>
+            {
+                // UInt160 and UInt256 are displayed in reverse byte order.
+                Span<byte> buffer = stackalloc byte[UInt256.Length];
+                var reversed = buffer[..bytes.Length];
+                bytes.CopyTo(reversed);
+                reversed.Reverse();
+                destination[0] = '0';
+                destination[1] = 'x';
+                Convert.TryToHexStringLower(reversed, destination[2..], out _);
+            });
+        }
+
         /// <summary>
         /// Compresses the specified data using the LZ4 algorithm.
         /// </summary>
