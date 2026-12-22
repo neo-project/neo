@@ -125,6 +125,9 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow(1, 300000L, 1000L, 0u)]
         [DataRow(3, 300000L, 1000L, 0u)]
         [DataRow(4, 305000L, 1000L, 0u)]
+        // Exactly 0.11 GAS before rounding, then one attribute fee unit higher.
+        [DataRow(4, 305000L, 1000L, 3611481u, 11000000L)]
+        [DataRow(4, 305000L, 1000L, 3611482u, 12000000L)]
         [DataRow(8, 300000L, 1000L, 0u)]
         [DataRow(9, 300000L, 1000L, 0u)]
         [DataRow(16, 300000L, 1000L, 0u)]
@@ -140,7 +143,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow(16, 300000L, 100000000L, 0u)]
         [DataRow(32, 300000L, 100000000L, 0u)]
         [DataRow(4, 300000L, 1000L, 5000000u)]
-        public void ResponseBudgetCoversNetworkAndFinish(int nodeCount, long picoFactor, long feePerByte, uint attributeFee)
+        public void ResponseBudgetCoversNetworkAndFinish(int nodeCount, long picoFactor, long feePerByte, uint attributeFee, long? expectedMinimum = null)
         {
             SeedOracleNodes(nodeCount);
             _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(18)).Set(picoFactor);
@@ -184,6 +187,8 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
             long expected = Math.Max(10000000L, (2 * (networkFee + engine.FeeConsumed) + 999999) / 1000000 * 1000000);
             Assert.AreEqual(expected, minimum, $"nodes={nodeCount}, network={networkFee}, finish={engine.FeeConsumed}");
+            if (expectedMinimum.HasValue)
+                Assert.AreEqual(expectedMinimum.Value, minimum);
             Assert.AreEqual(0L, minimum % 1000000, "The minimum must be rounded up to 0.01 GAS.");
         }
 
