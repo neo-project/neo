@@ -20,6 +20,7 @@ using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Capabilities;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
@@ -79,15 +80,16 @@ namespace Neo.UnitTests.Network.P2P
             return new Tcp.Received((ByteString)message.ToArray());
         }
 
-        private (TestActorRef<RemoteNode> remote, TestProbe connection) SpawnRemoteNode()
+        private (TestActorRef<RemoteNode> remote, TestProbe connection) SpawnRemoteNode(NeoSystem system = null)
         {
+            system ??= s_system;
             var connection = CreateTestProbe("conn");
             var remoteEp = new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333);
             var localEp = new IPEndPoint(IPAddress.Loopback, 20334);
             var remote = ActorOfAsTestActorRef(() =>
                 new RemoteNode(
-                    s_system,
-                    new LocalNode(s_system),
+                    system,
+                    new LocalNode(system),
                     connection,
                     remoteEp,
                     localEp,
@@ -353,6 +355,45 @@ namespace Neo.UnitTests.Network.P2P
             Assert.AreEqual(InventoryType.TX, inv.Type);
             Assert.HasCount(1, inv.Hashes);
             Assert.AreEqual(missing, inv.Hashes[0]);
+        }
+
+        private sealed class PoolTransaction : Transaction
+        {
+            public override VerifyResult VerifyStateDependent(ProtocolSettings settings, DataCache snapshot,
+                TransactionVerificationContext context, IEnumerable<Transaction> conflictsList) => VerifyResult.Succeed;
+        }
+
+        [TestMethod]
+        public void AfterHandshake_Mempool_SendsVerifiedHashesInGroups()
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            var expected = new UInt256[InvPayload.MaxHashesCount + 1];
+            for (int i = 0; i < expected.Length; i++)
+            {
+                var tx = new PoolTransaction
+                {
+                    Nonce = (uint)i,
+                    Signers = [new Signer { Account = UInt160.Zero }],
+                    Attributes = [],
+                    Witnesses = [Witness.Empty],
+                    Script = new byte[] { 0x40 }
+                };
+                Assert.AreEqual(VerifyResult.Succeed, system.MemPool.TryAdd(tx, snapshot));
+                expected[i] = tx.Hash;
+            }
+
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Mempool)));
+
+            var first = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.Inv).Payload;
+            var second = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.Inv).Payload;
+            Assert.AreEqual(InventoryType.TX, first.Type);
+            Assert.AreEqual(InventoryType.TX, second.Type);
+            Assert.AreSequenceEqual(expected[..InvPayload.MaxHashesCount], first.Hashes);
+            Assert.AreSequenceEqual(expected[InvPayload.MaxHashesCount..], second.Hashes);
         }
 
         [TestMethod]
