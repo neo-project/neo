@@ -19,7 +19,6 @@ using Neo.SmartContract.Manifest;
 using Neo.VM.Types;
 using System;
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 
@@ -95,7 +94,6 @@ namespace Neo.SmartContract.Native
         public const ulong MaxTemporaryStorageMaxTTL = 365 * 24 * 60 * 60 * 1_000UL;
 
         private const byte Prefix_BlockedAccount = 15;
-        private const byte Prefix_WhitelistedFeeContracts = 16;
         private const byte Prefix_FeePerByte = 10;
         private const byte Prefix_ExecFeeFactor = 18;
         private const byte Prefix_StoragePrice = 19;
@@ -402,29 +400,6 @@ namespace Neo.SmartContract.Native
             return snapshot.Contains(CreateStorageKey(Prefix_BlockedAccount, account));
         }
 
-        internal bool IsWhitelistFeeContract(DataCache snapshot, UInt160 contractHash, ContractMethodDescriptor method, [NotNullWhen(true)] out long? fixedFee)
-        {
-            // Check contract existence
-
-            var currentContract = ContractManagement.GetContract(snapshot, contractHash);
-
-            if (currentContract != null)
-            {
-                // Check state existence
-
-                var item = snapshot.TryGet(CreateStorageKey(Prefix_WhitelistedFeeContracts, contractHash, method.Offset))?.GetInteroperable<WhitelistedContract>();
-
-                if (item != null)
-                {
-                    fixedFee = item.FixedFee;
-                    return true;
-                }
-            }
-
-            fixedFee = null;
-            return false;
-        }
-
         /// <summary>
         /// Remove whitelisted Fee contracts
         /// </summary>
@@ -432,49 +407,11 @@ namespace Neo.SmartContract.Native
         /// <param name="contractHash">The contract to set the whitelist</param>
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         private void RemoveWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount)
         {
-            // Validate methods
-            var contract = ContractManagement.GetContract(engine.SnapshotCache, contractHash)
-                    ?? throw new InvalidOperationException("Is not a valid contract");
-
-            // If exists multiple instance a exception is throwed
-            var methodDescriptor = contract.Manifest.Abi.Methods.SingleOrDefault(u => u.Name == method && u.Parameters.Length == argCount) ??
-                throw new InvalidOperationException($"Method {method} with {argCount} args was not found in {contractHash}");
-            var key = CreateStorageKey(Prefix_WhitelistedFeeContracts, contractHash, methodDescriptor.Offset);
-
-            if (!engine.SnapshotCache.Contains(key)) throw new InvalidOperationException("Whitelist not found");
-
-            engine.SnapshotCache.Delete(key);
-
-            // Emit event
-            engine.SendNotification(Hash, WhitelistChangedEventName,
-                [new ByteString(contractHash.ToArray()), method, argCount, StackItem.Null]);
-        }
-
-        internal int CleanWhitelist(ApplicationEngine engine, ContractState contract)
-        {
-            var count = 0;
-            var searchKey = CreateStorageKey(Prefix_WhitelistedFeeContracts, contract.Hash);
-
-            foreach (var (key, value) in engine.SnapshotCache.Find(searchKey, SeekDirection.Forward))
-            {
-                engine.SnapshotCache.Delete(key);
-                count++;
-
-                var data = value.GetInteroperable<WhitelistedContract>();
-
-                engine.SendNotification(Hash, WhitelistChangedEventName,
-                    [
-                    new ByteString(contract.Hash.ToArray()),
-                    data.Method,
-                    data.ArgCount,
-                    StackItem.Null
-                    ]);
-            }
-
-            return count;
+            // Preserve the historical ABI entry while disabling the removed feature.
+            throw new InvalidOperationException("Contract fee whitelist has been removed.");
         }
 
         /// <summary>
@@ -485,33 +422,11 @@ namespace Neo.SmartContract.Native
         /// <param name="method">Method</param>
         /// <param name="argCount">Argument count</param>
         /// <param name="fixedFee">Fixed execution fee</param>
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify, CommitteeOnly = true)]
         internal void SetWhitelistFeeContract(ApplicationEngine engine, UInt160 contractHash, string method, int argCount, long fixedFee)
         {
-            ArgumentOutOfRangeException.ThrowIfNegative(fixedFee, nameof(fixedFee));
-
-            // Validate methods
-            var contract = ContractManagement.GetContract(engine.SnapshotCache, contractHash)
-                    ?? throw new InvalidOperationException("Is not a valid contract");
-
-            // If exists multiple instance a exception is throwed
-            var methodDescriptor = contract.Manifest.Abi.Methods.SingleOrDefault(u => u.Name == method && u.Parameters.Length == argCount) ??
-                throw new InvalidOperationException($"Method {method} with {argCount} args was not found in {contractHash}");
-            var key = CreateStorageKey(Prefix_WhitelistedFeeContracts, contractHash, methodDescriptor.Offset);
-
-            // Set
-            var entry = engine.SnapshotCache.GetAndChange(key, () => new StorageItem(new WhitelistedContract()
-            {
-                ContractHash = contractHash,
-                Method = method,
-                ArgCount = argCount,
-                FixedFee = fixedFee
-            }));
-            entry.GetInteroperable<WhitelistedContract>().FixedFee = fixedFee;
-            entry.Seal();
-
-            // Emit event
-            engine.SendNotification(Hash, WhitelistChangedEventName, [new VM.Types.ByteString(contractHash.ToArray()), method, argCount, fixedFee]);
+            // Preserve the historical ABI entry while disabling the removed feature.
+            throw new InvalidOperationException("Contract fee whitelist has been removed.");
         }
 
         /// <summary>
@@ -665,6 +580,13 @@ namespace Neo.SmartContract.Native
 
             if (engine.SnapshotCache.Contains(key)) return false;
 
+            // Note (#4815): Removing this Faun guard changed 10 persisted Mainnet
+            // entries by block 8,800,000 (PR #4921), although Testnet matched at
+            // 12,960,000. The earliest direct blockAccount call found targeting a
+            // divergent account was block 2,940,927, tx
+            // 0xa248c77b059f3014cec53ea2ceacc3ac50d9ac1fd553d816f0412ed006830094.
+            // Its VM result and the first divergent height were not established.
+            // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
@@ -767,15 +689,12 @@ namespace Neo.SmartContract.Native
             return false;
         }
 
-        [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
+        [ContractMethod(Hardfork.HF_Faun, Hardfork.HF_Iara, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         internal StorageIterator GetWhitelistFeeContracts(DataCache snapshot)
         {
-            const FindOptions options = FindOptions.RemovePrefix | FindOptions.ValuesOnly | FindOptions.DeserializeValues;
-            var enumerator = snapshot
-                .Find(CreateStorageKey(Prefix_WhitelistedFeeContracts), SeekDirection.Forward)
-                .GetEnumerator();
-
-            return new StorageIterator(enumerator, 1, options);
+            // Preserve the historical ABI entry and its empty result when no
+            // contracts have been whitelisted.
+            return new StorageIterator(Enumerable.Empty<(StorageKey, StorageItem)>().GetEnumerator(), 0, FindOptions.None);
         }
 
         /// <summary>

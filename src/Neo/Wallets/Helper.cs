@@ -123,11 +123,11 @@ namespace Neo.Wallets
                 index++;
                 var witnessScript = accountScript != null ? accountScript(hash) : null;
                 ReadOnlyMemory<byte>? invocationScript = null;
+                var witness = tx.Witnesses?.Length > index ? tx.Witnesses[index] : null;
 
-                if (tx.Witnesses != null && witnessScript is null)
+                if (witnessScript is null)
                 {
                     // Try to find the script in the witnesses
-                    var witness = tx.Witnesses[index];
                     witnessScript = witness?.VerificationScript.ToArray();
 
                     if (witnessScript is null || witnessScript.Length == 0)
@@ -208,16 +208,19 @@ namespace Neo.Wallets
                 }
                 else
                 {
-                    // Run the verification script with the invocation script of the witness. Signature and
-                    // multi-signature accounts that aren't signed yet get a stub with M 64-byte signatures.
-                    var witnessInvocationScript = tx.Witnesses?.Length > index
-                        ? tx.Witnesses[index].InvocationScript : ReadOnlyMemory<byte>.Empty;
-                    if (witnessInvocationScript.IsEmpty)
+                    // Standard accounts always require M signatures, even when partially signed.
+                    // For nonstandard accounts, execute the actual invocation script.
+                    var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out int requiredSignatures, out int _) ? requiredSignatures : 0;
+                    ReadOnlyMemory<byte> witnessInvocationScript;
+                    if (m > 0)
                     {
-                        var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out int requiredSignatures, out int _) ? requiredSignatures : 0;
-                        var stub = new ScriptBuilder();
+                        using var stub = new ScriptBuilder();
                         for (var i = 0; i < m; i++) stub.EmitPush(new byte[64]);
                         witnessInvocationScript = stub.ToArray();
+                    }
+                    else
+                    {
+                        witnessInvocationScript = witness?.InvocationScript ?? ReadOnlyMemory<byte>.Empty;
                     }
                     size += witnessInvocationScript.GetVarSize() + witnessScript.GetVarSize();
 
@@ -230,9 +233,11 @@ namespace Neo.Wallets
                         p.ScriptHash = hash;
                     });
                     engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
-                    engine.Execute();
+                    var state = engine.Execute();
                     var feeConsumed = engine.FeeConsumed;
                     if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    if (state == VMState.FAULT)
+                        throw new ArgumentException($"The verification script of {hash} faults with this invocation script.", engine.FaultException);
                     maxExecutionCost -= feeConsumed;
                     networkFee += feeConsumed;
                 }

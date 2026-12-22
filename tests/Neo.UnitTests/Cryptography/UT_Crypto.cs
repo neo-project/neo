@@ -31,6 +31,20 @@ namespace Neo.UnitTests.Cryptography
         private KeyPair _key = null;
 
         [TestMethod]
+        [DataRow("", "5df6e0e2761359d30a8275058e299fcc0381534545f55cf43e41983f5d4c9456")]
+        [DataRow("616263", "4f8b42c22dd3729b519ba6f68d2da7cc5b2d606d05daed5ad5128cc03e6c6358")]
+        public void Hash256_KnownVector(string inputHex, string expectedHex)
+        {
+            byte[] input = Convert.FromHexString(inputHex);
+            byte[] expected = Convert.FromHexString(expectedHex);
+            Assert.AreSequenceEqual(expected, Crypto.Hash256(input));
+
+            Span<byte> hash = stackalloc byte[UInt256.Length];
+            Crypto.Hash256(input, hash);
+            Assert.IsTrue(hash.SequenceEqual(expected));
+        }
+
+        [TestMethod]
         public void ECDsaCacheEvictionPreservesBorrowedInstance()
         {
             var message = Encoding.UTF8.GetBytes("ecdsa-cache-eviction");

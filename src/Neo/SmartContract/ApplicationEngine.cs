@@ -73,6 +73,11 @@ namespace Neo.SmartContract
         private BigInteger _feeConsumed;
         // Decimals for fee calculation
         public static readonly BigInteger FeeFactor = 10000;
+        /// <summary>
+        /// The largest datoshi budget whose femtoGAS value fits in a <see cref="ulong"/>:
+        /// 1,844,674,407,370 datoshi (18,446.74407370 GAS).
+        /// </summary>
+        public const long MaxGas = (long)(ulong.MaxValue / (10000UL * OpcodePriceMultiplier));
         private Dictionary<Type, object>? states;
         private readonly DataCache originalSnapshotCache;
         private List<NotifyEventArgs>? notifications;
@@ -92,11 +97,6 @@ namespace Neo.SmartContract
         /// Charges VM instruction price after opcode execution. Applied starting from Huyao hardfork.
         /// </summary>
         private readonly Action<Instruction?, RunStats?>? _postExecuteInstruction;
-        /// <summary>
-        /// Denotes whether the currently executed context is whitelisted. Filled in prior to every
-        /// instruction execution.
-        /// </summary>
-        private bool _whitelisted;
 
         /// <summary>
         /// Gets or sets the provider used to create the <see cref="ApplicationEngine"/>.
@@ -248,12 +248,14 @@ namespace Neo.SmartContract
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
+            var persistingIndex = GetPersistingIndex();
+            if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
+                gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
 
-            var persistingIndex = GetPersistingIndex();
             if (snapshotCache is null || persistingIndex == 0)
             {
                 // Policy storage isn't available yet (genesis or no snapshot): fall back to the defaults.
@@ -262,34 +264,18 @@ namespace Neo.SmartContract
             }
             else
             {
-                if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex))
-                {
-                    // The values doesn't have the decimals stored
-                    _execFeeFactor = NativeContract.Policy.GetExecFeeFactor(this) * FeeFactor;
-                }
-                else
-                {
-                    // The values have the decimals stored starting from OnPersist of Faun's block.
-                    _execFeeFactor = NativeContract.Policy.GetExecPicoFeeFactor(this);
-                    if (trigger == TriggerType.OnPersist && persistingIndex > 0 && !settings.IsHardforkEnabled(Hardfork.HF_Faun, persistingIndex - 1))
-                        _execFeeFactor *= FeeFactor;
-                }
-
+                // OnPersist reads the Policy value stored by the previous block.
+                // Faun adds the decimals to that value during OnPersist of its activation block.
+                var feeFactorIndex = trigger == TriggerType.OnPersist ? persistingIndex - 1 : persistingIndex;
+                _execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshotCache, feeFactorIndex);
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
             if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
                 _preExecuteInstruction = instruction =>
-                {
-                    _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
-                };
             else
             {
-                _preExecuteInstruction = instruction =>
-                {
-                    _whitelisted = CurrentContext?.GetState<ExecutionContextState>()?.WhiteListed ?? false;
-                };
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();
@@ -314,7 +300,11 @@ namespace Neo.SmartContract
             var index = GetPersistingIndex(persistingBlock, snapshotCache);
             return settings is not null && PolicyContract.IsHardforkEnabled(settings, snapshotCache, Hardfork.HF_Iara, index)
                 ? ExecutionEngineLimits.Default
-                : ExecutionEngineLimits.Default with { MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara };
+                : ExecutionEngineLimits.Default with
+                {
+                    MaxInvocationStackSize = MaxInvocationStackSizeBeforeIara,
+                    ExceptionMessageFormat = ExceptionMessageFormat.Debug
+                };
         }
 
         #region JumpTable
@@ -484,21 +474,9 @@ namespace Neo.SmartContract
         /// <param name="applyFactor">Indicates whether to apply the fee factor to the gas argument.</param>
         protected internal void AddFemtoGas(BigInteger gas, bool applyFactor)
         {
-            AddFemtoGas(gas, applyFactor, respectWhitelist: true);
-        }
-
-        private void AddFemtoGas(BigInteger gas, bool applyFactor, bool respectWhitelist)
-        {
             if (gas < 0)
             {
                 throw new InvalidOperationException("AddFemtoGas can't be negative.");
-            }
-
-            // Check whitelist.
-            if (respectWhitelist && _whitelisted)
-            {
-                // The execution is whitelisted.
-                return;
             }
 
             if (applyFactor)
@@ -570,16 +548,6 @@ namespace Neo.SmartContract
             state = contextNew.GetState<ExecutionContextState>();
             state.CallingContext = currentContext;
             state.CallType |= callType;
-            // Check whitelist
-            if (IsHardforkEnabled(Hardfork.HF_Faun) &&
-                NativeContract.Policy.IsWhitelistFeeContract(SnapshotCache, contract.Hash, method, out var fixedFee))
-            {
-                // The callee's fixed fee is payable even when the caller's execution is exempt.
-                // Keep the cached caller state intact for instruction pricing after this call.
-                AddFemtoGas((BigInteger)fixedFee.Value * OpcodePriceMultiplier, true, respectWhitelist: false);
-                state.WhiteListed = true;
-            }
-
             for (int i = args.Count - 1; i >= 0; i--)
                 contextNew.EvaluationStack.Push(args[i]);
 

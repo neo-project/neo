@@ -317,7 +317,15 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0], ApplicationEngine.TestModeGas, out var executionFee));
             var requiredFee = executionFee + tx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
 
-            Assert.AreEqual(requiredFee, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
+            // Pricing must be independent of how many signatures have already been collected.
+            var signedInvocation = tx.Witnesses[0].InvocationScript;
+            const int signatureSize = 66; // PUSHDATA1, length, and 64 signature bytes.
+            for (var length = 0; length <= signedInvocation.Length; length += signatureSize)
+            {
+                tx.Witnesses = [new Witness { InvocationScript = signedInvocation[..length], VerificationScript = verification }];
+                Assert.AreEqual(requiredFee, tx.CalculateNetworkFee(snapshot, settings, (Func<UInt160, byte[]>)null));
+                Assert.AreEqual(requiredFee, tx.CalculateNetworkFee(snapshot, settings, hash => hash.Equals(account) ? verification : null));
+            }
             AssertNetworkFeeIsExact(settings, snapshot, tx, signWitness, requiredFee);
         }
 

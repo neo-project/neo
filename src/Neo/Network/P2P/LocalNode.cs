@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Akka.Actor;
+using Neo.Extensions;
 using Neo.Extensions.Exceptions;
 using Neo.Extensions.Factories;
 using Neo.IO;
@@ -53,6 +54,7 @@ namespace Neo.Network.P2P
         public const uint ProtocolVersion = 0;
 
         private const int MaxCountFromSeedList = 5;
+        internal static readonly TimeSpan SeedCooldownDuration = TimeSpan.FromMinutes(2);
         private readonly IPEndPoint?[] SeedList;
 
         private readonly NeoSystem system;
@@ -189,6 +191,18 @@ namespace Neo.Network.P2P
         public IEnumerable<IPEndPoint> GetUnconnectedPeers()
         {
             return UnconnectedPeers;
+        }
+
+        internal override TimeSpan GetCooldownDuration(IPEndPoint endPoint)
+        {
+            endPoint = endPoint.UnMap();
+            for (int i = 0; i < SeedList.Length; i++)
+            {
+                var seed = SeedList[i];
+                if (seed is not null && seed.UnMap().Equals(endPoint))
+                    return SeedCooldownDuration;
+            }
+            return base.GetCooldownDuration(endPoint);
         }
 
         /// <summary>
