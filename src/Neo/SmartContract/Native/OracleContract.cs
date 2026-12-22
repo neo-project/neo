@@ -37,6 +37,7 @@ namespace Neo.SmartContract.Native
         private const int MaxFilterLength = 128;
         private const int MaxCallbackLength = 32;
         private const int MaxUserDataLength = 512;
+        private const long MinGasForResponse = 0_10000000;
 
         private const byte Prefix_Price = 5;
         private const byte Prefix_RequestId = 9;
@@ -243,9 +244,10 @@ namespace Neo.SmartContract.Native
             if (callback.StartsWith('_'))
                 throw new ArgumentException("Callback cannot start with underscore.");
 
-            const long MinGasForResponse = 0_10000000;
-            if (gasForResponse < MinGasForResponse)
-                throw new ArgumentException($"gasForResponse {gasForResponse} must be at least {MinGasForResponse} Datoshi.");
+            var minimum = engine.IsHardforkEnabled(Hardfork.HF_Iara)
+                ? GetMinimumResponseBudget(engine) : MinGasForResponse;
+            if (gasForResponse < minimum)
+                throw new ArgumentException($"gasForResponse {gasForResponse} must be at least {minimum} Datoshi.");
 
             engine.AddFee(GetPrice(engine.SnapshotCache), true);
 
@@ -289,6 +291,59 @@ namespace Neo.SmartContract.Native
                 url,
                 filter ?? StackItem.Null
             });
+        }
+
+        // Calibrated against empty responses and finish with a no-op callback under
+        // Iara using Huyao pricing. This is a minimum estimate, not a guarantee for arbitrary callbacks,
+        // future policy changes, or Oracle sets exceeding the witness size limits.
+        internal long GetMinimumResponseBudget(ApplicationEngine engine)
+        {
+            var index = engine.GetPersistingIndex();
+            var n = RoleManagement.GetDesignatedByRole(engine.SnapshotCache, Role.Oracle, index).Length;
+            if (n == 0) return MinGasForResponse;
+            var m = n - (n - 1) / 3;
+            var parameters = new MultiSigContractParameters(m, n,
+                m <= 16 ? (OpCode)((byte)OpCode.PUSH0 + m) : OpCode.PUSHINT8,
+                n <= 16 ? (OpCode)((byte)OpCode.PUSH0 + n) : OpCode.PUSHINT8);
+            var multisigFee = Helper.MultiSignatureContractCost(engine.ProtocolSettings, index, engine.ExecFeePicoFactor, parameters);
+
+            // The native verify and finish wrappers each execute PUSH0, SYSCALL and RET.
+            // All opcodes here have static prices, except the no-op callback's INITSLOT.
+            long OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, default);
+            var wrapperPrice = OpcodePrice(OpCode.PUSH0) + OpcodePrice(OpCode.SYSCALL) + OpcodePrice(OpCode.RET)
+                + ApplicationEngine.System_Contract_CallNative.GetPrice(engine.IsHardforkEnabled);
+            var methods = GetContractMethods(engine).Values;
+            var verifyCpu = methods.Single(p => p.Descriptor.Name == "verify").CpuFee;
+            var finishCpu = methods.Single(p => p.Descriptor.Name == "finish").CpuFee;
+            var denominator = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            long NativeFee(long cpuFee, long scriptPrice) =>
+                (long)((wrapperPrice + cpuFee * ApplicationEngine.OpcodePriceMultiplier + scriptPrice)
+                    * engine.ExecFeePicoFactor).DivideCeiling(denominator);
+            var verifyFee = NativeFee(verifyCpu, 0);
+
+            // System.Contract.Call charges the base price. Calling the native Oracle
+            // contract incurs no additional disk-read fee.
+            var callbackStats = new RunStats();
+            callbackStats.CollectOpLength(4);
+            var finishPrice = OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
+                + 2 * OpcodePrice(OpCode.PUSHDATA1) + OpcodePrice(OpCode.SYSCALL)
+                + ApplicationEngine.System_Contract_Call.GetPrice(engine.IsHardforkEnabled)
+                + engine.OpcodeV1(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
+            var finishFee = NativeFee(finishCpu, finishPrice);
+
+            // The role is limited to 32 nodes, so the counts use PUSH1..PUSH16
+            // or PUSHINT8. Each signature and public key uses PUSHDATA1 + length.
+            var invocationSize = 66 * m;
+            var verificationSize = 35 * n + (m <= 16 ? 1 : 2) + (n <= 16 ? 1 : 2) + 5; // SYSCALL + token
+            var size = Transaction.HeaderSize
+                + 3 + 2 * (UInt160.Length + sizeof(WitnessScope)) // signer, attribute and witness counts; two unscoped signers
+                + new OracleResponse().Size + OracleResponse.FixedScript.GetVarSize()
+                + Witness.Empty.Size + invocationSize.GetVarSize() + invocationSize
+                + verificationSize.GetVarSize() + verificationSize;
+            var fee = checked(multisigFee + verifyFee + finishFee + size * Policy.GetFeePerByte(engine.SnapshotCache)
+                + Policy.GetAttributeFeeV1(engine.SnapshotCache, (byte)TransactionAttributeType.OracleResponse));
+            const long RoundingUnit = 0_01000000;
+            return Math.Max(MinGasForResponse, checked((2 * fee + RoundingUnit - 1) / RoundingUnit * RoundingUnit));
         }
 
         [ContractMethod(CpuFee = 1 << 15)]
