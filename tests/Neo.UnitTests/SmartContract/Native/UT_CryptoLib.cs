@@ -138,8 +138,6 @@ namespace Neo.UnitTests.SmartContract.Native
                 settings: TestProtocolSettings.Default);
             engine.LoadScript(script.ToArray());
             Assert.AreEqual(VMState.FAULT, engine.Execute());
-            Assert.IsInstanceOfType<TargetInvocationException>(engine.FaultException);
-            Assert.IsInstanceOfType<ArgumentException>(engine.FaultException.InnerException);
         }
 
         [TestMethod]
@@ -1132,17 +1130,8 @@ namespace Neo.UnitTests.SmartContract.Native
                 var parameter = method.Parameters[i];
                 Assert.AreEqual(names[i], parameter.Name);
                 Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
-                if (parameter.Type == typeof(ReadOnlySpan<byte>))
-                {
-                    Assert.IsNotNull(method.SpanInvoker);
-                    Assert.AreSame(bytes, engine.Convert(bytes, parameter));
-                    Assert.AreSame(buffer, engine.Convert(buffer, parameter));
-                }
-                else
-                {
-                    Assert.AreEqual(bytes.Memory, (ReadOnlyMemory<byte>)engine.Convert(bytes, parameter));
-                    Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
-                }
+                Assert.AreEqual(bytes.Memory, (ReadOnlyMemory<byte>)engine.Convert(bytes, parameter));
+                Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
                 Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(VM.Types.StackItem.Null, parameter));
             }
         }
@@ -1212,14 +1201,14 @@ namespace Neo.UnitTests.SmartContract.Native
             // Empty public keys are invalid EC point encodings.
             Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, null!, sign, NamedCurveHash.secp256r1SHA256));
 
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, ReadOnlyMemory<byte>.Empty, sign, NamedCurveHash.secp256r1SHA256));
 
             // KeyNotFoundException, but should be ArgumentException
-            Assert.ThrowsExactly<NotSupportedException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, (NamedCurveHash)99));
+            Assert.ThrowsExactly<NotSupportedException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, ReadOnlyMemory<byte>.Empty, sign, (NamedCurveHash)99));
 
             // FormatException if the signature is empty
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [0x01], sign, NamedCurveHash.secp256r1SHA256));
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), [], NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, new byte[] { 0x01 }, sign, NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), ReadOnlyMemory<byte>.Empty, NamedCurveHash.secp256r1SHA256));
             bool ok = Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), sign, NamedCurveHash.secp256r1SHA256);
             Assert.IsTrue(ok);
 
@@ -1380,8 +1369,8 @@ namespace Neo.UnitTests.SmartContract.Native
             var privateKey = Ed25519.GenerateKeyPair();
             var publicKey = Ed25519.GetPublicKey(privateKey);
             var sign = Ed25519.Sign(privateKey, message);
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, [], sign));
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, []));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, ReadOnlyMemory<byte>.Empty, sign));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, ReadOnlyMemory<byte>.Empty));
             bool ok = Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, sign);
         }
 

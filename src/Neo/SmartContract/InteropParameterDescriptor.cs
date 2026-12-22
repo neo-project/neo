@@ -79,8 +79,6 @@ namespace Neo.SmartContract
             [typeof(ulong)] = p => (ulong)p.GetInteger(),
             [typeof(BigInteger)] = p => p.GetInteger(),
             [typeof(byte[])] = p => p.IsNull ? null : p.GetSpan().ToArray(),
-            // The native invoker reads the span from the validated item without boxing it.
-            [typeof(ReadOnlySpan<byte>)] = p => p,
             [typeof(ReadOnlyMemory<byte>)] = p => p switch
             {
                 PrimitiveType primitive => primitive.Memory,

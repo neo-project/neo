@@ -460,18 +460,12 @@ namespace Neo.SmartContract.Native
                     (method.CpuFee * engine.ExecFeePicoFactor) +
                     (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
                 if (method.CommitteeOnly) AssertCommittee(engine);
-                object? returnValue;
-                if (method.SpanInvoker is { } invoke)
-                    returnValue = invoke(this, engine);
-                else
-                {
-                    List<object?> parameters = new();
-                    if (method.NeedApplicationEngine) parameters.Add(engine);
-                    if (method.NeedSnapshot) parameters.Add(engine.SnapshotCache);
-                    for (int i = 0; i < method.Parameters.Length; i++)
-                        parameters.Add(engine.Convert(context.EvaluationStack.Peek(i), method.Parameters[i]));
-                    returnValue = method.Handler.Invoke(this, parameters.ToArray());
-                }
+                List<object?> parameters = new();
+                if (method.NeedApplicationEngine) parameters.Add(engine);
+                if (method.NeedSnapshot) parameters.Add(engine.SnapshotCache);
+                for (int i = 0; i < method.Parameters.Length; i++)
+                    parameters.Add(engine.Convert(context.EvaluationStack.Peek(i), method.Parameters[i]));
+                object? returnValue = method.Handler.Invoke(this, parameters.ToArray());
                 if (returnValue is ContractTask task)
                 {
                     await task;

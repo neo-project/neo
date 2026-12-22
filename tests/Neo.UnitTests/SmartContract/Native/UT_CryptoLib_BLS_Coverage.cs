@@ -48,7 +48,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void Bls12381Deserialize_InvalidLength_Throws()
         {
-            Assert.ThrowsExactly<ArgumentException>(() => CryptoLib.Bls12381Deserialize(_engine, [1, 2, 3]));
+            Assert.ThrowsExactly<ArgumentException>(() => CryptoLib.Bls12381Deserialize(_engine, new byte[] { 1, 2, 3 }));
         }
 
         [TestMethod]

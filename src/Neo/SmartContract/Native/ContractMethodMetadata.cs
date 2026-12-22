@@ -15,10 +15,8 @@ using Neo.Persistence;
 using Neo.SmartContract.Manifest;
 using Neo.VM.Types;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using Array = Neo.VM.Types.Array;
@@ -32,7 +30,6 @@ namespace Neo.SmartContract.Native
     {
         public string Name { get; }
         public MethodInfo Handler { get; }
-        public Func<NativeContract, ApplicationEngine, object?>? SpanInvoker { get; }
         public InteropParameterDescriptor[] Parameters { get; }
         public bool NeedApplicationEngine { get; }
         public bool NeedSnapshot { get; }
@@ -65,8 +62,6 @@ namespace Neo.SmartContract.Native
                 Parameters = parameterInfos.Skip(1).Select(p => new InteropParameterDescriptor(p)).ToArray();
             else
                 Parameters = parameterInfos.Select(p => new InteropParameterDescriptor(p)).ToArray();
-            if (Parameters.Any(p => p.Type == typeof(ReadOnlySpan<byte>)))
-                SpanInvoker = CreateSpanInvoker();
             CpuFee = attribute.CpuFee;
             StorageFee = attribute.StorageFee;
             RequiredCallFlags = attribute.RequiredCallFlags;
@@ -80,41 +75,6 @@ namespace Neo.SmartContract.Native
                 Parameters = Parameters.Select(p => new ContractParameterDefinition { Type = ToParameterType(p.Type), Name = p.Name! }).ToArray(),
                 Safe = (attribute.RequiredCallFlags & ~CallFlags.ReadOnly) == 0
             };
-        }
-
-        // MethodInfo.Invoke cannot box spans. Compile a typed call once for these methods only.
-        private Func<NativeContract, ApplicationEngine, object?> CreateSpanInvoker()
-        {
-            var contract = Expression.Parameter(typeof(NativeContract));
-            var engine = Expression.Parameter(typeof(ApplicationEngine));
-            var locals = Parameters.Select(p => Expression.Variable(p.Type, p.Name)).ToArray();
-            List<Expression> body = [];
-            for (int i = 0; i < locals.Length; i++)
-            {
-                var item = Expression.Call(engine, nameof(ApplicationEngine.Peek), null, Expression.Constant(i));
-                var value = Expression.Call(engine, nameof(ApplicationEngine.Convert), null, item, Expression.Constant(Parameters[i]));
-                Expression argument = locals[i].Type == typeof(ReadOnlySpan<byte>)
-                    ? Expression.Call(Expression.Convert(value, typeof(StackItem)), nameof(StackItem.GetSpan), null)
-                    : Expression.Convert(value, locals[i].Type);
-                body.Add(Expression.Assign(locals[i], argument));
-            }
-
-            List<Expression> args = [];
-            if (NeedApplicationEngine) args.Add(engine);
-            if (NeedSnapshot) args.Add(Expression.Property(engine, nameof(ApplicationEngine.SnapshotCache)));
-            args.AddRange(locals);
-            var target = Handler.IsStatic ? null : Expression.Convert(contract, Handler.DeclaringType!);
-            var call = Expression.Call(target, Handler, args);
-            Expression result = Handler.ReturnType == typeof(void)
-                ? Expression.Block(call, Expression.Default(typeof(object)))
-                : Expression.Convert(call, typeof(object));
-
-            // Match reflection: only exceptions from the handler are wrapped.
-            var error = Expression.Parameter(typeof(Exception));
-            var wrapper = Expression.New(typeof(TargetInvocationException).GetConstructor([typeof(Exception)])!, error);
-            body.Add(Expression.TryCatch(result, Expression.Catch(error, Expression.Throw(wrapper, typeof(object)))));
-            return Expression.Lambda<Func<NativeContract, ApplicationEngine, object?>>(
-                Expression.Block(locals, body), contract, engine).Compile();
         }
 
         private static ContractParameterType ToParameterType(Type type)
@@ -133,8 +93,7 @@ namespace Neo.SmartContract.Native
             if (type == typeof(ulong)) return ContractParameterType.Integer;
             if (type == typeof(BigInteger)) return ContractParameterType.Integer;
             if (type == typeof(BigInteger?)) return ContractParameterType.Integer;
-            if (type == typeof(byte[]) || type == typeof(ReadOnlyMemory<byte>) || type == typeof(ReadOnlySpan<byte>))
-                return ContractParameterType.ByteArray;
+            if (type == typeof(byte[]) || type == typeof(ReadOnlyMemory<byte>)) return ContractParameterType.ByteArray;
             if (type == typeof(string)) return ContractParameterType.String;
             if (type == typeof(UInt160)) return ContractParameterType.Hash160;
             if (type == typeof(UInt256)) return ContractParameterType.Hash256;
