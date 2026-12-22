@@ -35,6 +35,26 @@ namespace Neo.UnitTests.Network.P2P
 
         private sealed class TestLocalNode(NeoSystem system) : LocalNode(system)
         {
+            private DateTimeOffset _utcNow = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+
+            public readonly List<IPEndPoint> DialedEndpoints = [];
+
+            internal override DateTimeOffset GetUtcNow() => _utcNow;
+
+            internal override void SendTcpConnect(IPEndPoint endPoint) => DialedEndpoints.Add(endPoint);
+
+            internal override ICancelable ScheduleTimer() => new Cancelable(Context.System.Scheduler);
+
+            public void AdvanceClock(TimeSpan delta) => _utcNow += delta;
+
+            public void TrackConnectedPeer(IActorRef connection, IPEndPoint endpoint) => ConnectedPeers.TryAdd(connection, endpoint);
+
+            public void TrackConnectingPeer(IPEndPoint endpoint) => ConnectingPeers = ConnectingPeers.Add(endpoint);
+
+            public void ClearUnconnectedPeers() => UnconnectedPeers = UnconnectedPeers.Clear();
+
+            public void DiscoverPeers(int count) => NeedMorePeers(count);
+
             protected override void OnReceive(object message)
             {
                 switch (message)
@@ -66,6 +86,113 @@ namespace Neo.UnitTests.Network.P2P
             public readonly List<object> Messages = [];
 
             protected override void OnReceive(object message) => Messages.Add(message);
+        }
+
+        [TestMethod]
+        public void NeedMorePeers_RetriesSeedsWhileConnected()
+        {
+            var seed = new IPEndPoint(IPAddress.Parse("192.0.2.1"), 20333);
+            using var system = new NeoSystem(TestProtocolSettings.Default with { SeedList = [seed.ToString()] });
+            var actor = ActorOfAsTestActorRef(() => new TestLocalNode(system));
+            var local = actor.UnderlyingActor;
+            WaitForResolvedSeeds(local);
+
+            var peer = CreateTestProbe();
+            var peerEndpoint = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 20333);
+            local.TrackConnectedPeer(peer.Ref, peerEndpoint);
+            var remoteActor = ActorOfAsTestActorRef(() => new RemoteNode(system, new LocalNode(system),
+                peer.Ref, peerEndpoint, new IPEndPoint(IPAddress.Loopback, 20334), new ChannelsConfig()));
+            Assert.IsTrue(local.RemoteNodes.TryAdd(peer.Ref, remoteActor.UnderlyingActor));
+
+            local.DiscoverPeers(1);
+            Assert.AreEqual(MessageCommand.GetAddr, peer.ExpectMsg<Message>(cancellationToken: CancellationToken.None).Command);
+            Assert.IsTrue(local.GetUnconnectedPeers().Contains(seed));
+
+            local.ClearUnconnectedPeers();
+            local.AdvanceClock(TimeSpan.FromSeconds(29));
+            local.DiscoverPeers(1);
+            Assert.AreEqual(MessageCommand.GetAddr, peer.ExpectMsg<Message>(cancellationToken: CancellationToken.None).Command);
+            Assert.AreEqual(0, local.UnconnectedCount, "Seed retries should be throttled while connected.");
+
+            local.AdvanceClock(TimeSpan.FromSeconds(1));
+            local.DiscoverPeers(1);
+            Assert.AreEqual(MessageCommand.GetAddr, peer.ExpectMsg<Message>(cancellationToken: CancellationToken.None).Command);
+            Assert.IsTrue(local.GetUnconnectedPeers().Contains(seed));
+            Assert.AreEqual(1, local.ConnectedCount);
+        }
+
+        [TestMethod]
+        public void NeedMorePeers_WithoutConnections_RetriesImmediately()
+        {
+            var seed = new IPEndPoint(IPAddress.Parse("192.0.2.1"), 20333);
+            using var system = new NeoSystem(TestProtocolSettings.Default with { SeedList = [seed.ToString()] });
+            var local = ActorOfAsTestActorRef(() => new TestLocalNode(system)).UnderlyingActor;
+            WaitForResolvedSeeds(local);
+
+            local.DiscoverPeers(1);
+            Assert.IsTrue(local.GetUnconnectedPeers().Contains(seed));
+            local.ClearUnconnectedPeers();
+            local.DiscoverPeers(1);
+            Assert.IsTrue(local.GetUnconnectedPeers().Contains(seed));
+        }
+
+        [TestMethod]
+        public void NeedMorePeers_SkipsConnectedAndConnectingSeeds()
+        {
+            var connected = new IPEndPoint(IPAddress.Parse("192.0.2.1"), 20333);
+            var connecting = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 20333);
+            var available = new IPEndPoint(IPAddress.Parse("192.0.2.3"), 20333);
+            using var system = new NeoSystem(TestProtocolSettings.Default with
+            {
+                SeedList = [connected.ToString(), connecting.ToString(), available.ToString()]
+            });
+            var local = ActorOfAsTestActorRef(() => new TestLocalNode(system)).UnderlyingActor;
+            WaitForResolvedSeeds(local);
+            local.TrackConnectedPeer(CreateTestProbe().Ref, connected);
+            local.TrackConnectingPeer(connecting);
+
+            local.DiscoverPeers(1);
+            Assert.AreSequenceEqual(new[] { available }, local.GetUnconnectedPeers().ToArray());
+        }
+
+        [TestMethod]
+        public void NeedMorePeers_RediscoversSeedAfterCooldownWhileConnected()
+        {
+            var seed = new IPEndPoint(IPAddress.Parse("192.0.2.1"), 20333);
+            using var system = new NeoSystem(TestProtocolSettings.Default with { SeedList = [seed.ToString()] });
+            var actor = ActorOfAsTestActorRef(() => new TestLocalNode(system));
+            var local = actor.UnderlyingActor;
+            WaitForResolvedSeeds(local);
+            actor.Tell(new ChannelsConfig { MinDesiredConnections = 2 });
+            local.TrackConnectedPeer(CreateTestProbe().Ref, new IPEndPoint(IPAddress.Parse("192.0.2.2"), 20333));
+
+            actor.Tell(new Peer.Timer());
+            Assert.AreSequenceEqual(new[] { seed }, local.DialedEndpoints);
+
+            for (int i = 0; i < Peer.MaxConnectionRetries; i++)
+            {
+                actor.Tell(new Tcp.CommandFailed(new Tcp.Connect(seed)));
+                local.AdvanceClock(TimeSpan.FromTicks(Peer.RetryBaseDelay.Ticks << i));
+                actor.Tell(new Peer.Timer());
+                Assert.HasCount(i + 2, local.DialedEndpoints);
+            }
+
+            actor.Tell(new Tcp.CommandFailed(new Tcp.Connect(seed)));
+            local.AdvanceClock(LocalNode.SeedCooldownDuration - TimeSpan.FromSeconds(1));
+            actor.Tell(new Peer.Timer());
+            Assert.HasCount(Peer.MaxConnectionRetries + 1, local.DialedEndpoints);
+
+            // Allow both the endpoint cooldown and the seed discovery interval to expire.
+            local.AdvanceClock(TimeSpan.FromSeconds(30));
+            actor.Tell(new Peer.Timer());
+            Assert.HasCount(Peer.MaxConnectionRetries + 2, local.DialedEndpoints);
+            Assert.AreEqual(seed, local.DialedEndpoints[^1]);
+        }
+
+        private static void WaitForResolvedSeeds(LocalNode local)
+        {
+            var seeds = (IPEndPoint[])typeof(LocalNode).GetField("SeedList", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(local)!;
+            Assert.IsTrue(SpinWait.SpinUntil(() => seeds.All(p => p != null), TimeSpan.FromSeconds(5)), "Seed resolution did not complete.");
         }
 
         [TestMethod]
