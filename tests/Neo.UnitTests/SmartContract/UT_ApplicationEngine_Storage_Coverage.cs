@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
 using System.Linq;
@@ -117,6 +118,36 @@ namespace Neo.UnitTests.SmartContract
             using var it = engine.Find(read, [], FindOptions.None);
             Assert.IsNotNull(it);
             Assert.IsTrue(it.Next());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Find_KeyLengthLimitStartsAtIara(bool iaraEnabled)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            var context = new StorageContext { Id = -1, IsReadOnly = true };
+
+            using var maxPrefix = engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize], FindOptions.None);
+            using var maxCombined = engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize - 1], new byte[1], FindOptions.None);
+
+            if (iaraEnabled)
+            {
+                Assert.ThrowsExactly<ArgumentException>(() => engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
+                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], [], FindOptions.None));
+                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None));
+                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, [], new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
+            }
+            else
+            {
+                using var longPrefix = engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None);
+                using var longCombined = engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None);
+            }
         }
     }
 }

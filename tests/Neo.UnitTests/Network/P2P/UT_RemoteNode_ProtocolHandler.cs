@@ -403,6 +403,21 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void AfterHandshake_TrailingPayloadBytes_DisconnectsPeer()
+        {
+            var (remote, connection) = SpawnRemoteNode();
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var buffer = Message.Create(MessageCommand.Ping, PingPayload.Create(1)).ToArray();
+            Array.Resize(ref buffer, buffer.Length + 1);
+            buffer[2]++;
+
+            sender.Send(remote, new Tcp.Received((ByteString)buffer));
+            connection.ExpectMsg<Tcp.Abort>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
         public void AfterHandshake_BlockAskedForAgain_IsAcceptedOnceMore()
         {
             var (remote, connection) = SpawnRemoteNode();

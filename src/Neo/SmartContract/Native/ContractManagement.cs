@@ -263,7 +263,7 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest)
         {
             return Deploy(engine, nefFile, manifest, StackItem.Null);
@@ -277,9 +277,16 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest, StackItem data)
         {
+            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
+            {
+                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
+                if (!state.CallFlags.HasFlag(CallFlags.All))
+                    throw new InvalidOperationException($"Cannot call Deploy with the flag {state.CallFlags}.");
+            }
             if (engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException();
             if (nefFile.Length == 0)
@@ -331,7 +338,7 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest)
         {
             return Update(engine, nefFile, manifest, StackItem.Null);
@@ -345,9 +352,16 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest, StackItem data)
         {
+            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
+            {
+                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
+                if (!state.CallFlags.HasFlag(CallFlags.All))
+                    throw new InvalidOperationException($"Cannot call Update with the flag {state.CallFlags}.");
+            }
             if (nefFile is null && manifest is null)
                 throw new ArgumentException("NEF file and manifest cannot both be null.");
 
@@ -370,8 +384,6 @@ namespace Neo.SmartContract.Native
                 // Update nef
                 contract.Nef = nefFile.AsSerializable<NefFile>();
             }
-            // Clean whitelist (emit event if exists with the old manifest information)
-            Policy.CleanWhitelist(engine, contract);
             if (manifest != null)
             {
                 if (manifest.Length == 0)
@@ -441,8 +453,6 @@ namespace Neo.SmartContract.Native
                 // From Huyao, mint accrued rewards to Treasury when blocking the contract.
                 // Earlier hardforks still claim GAS before removing the contract.
                 await Policy.BlockAccountInternal(engine, hash);
-                // Clean whitelist (emit event if exists with the old manifest information).
-                Policy.CleanWhitelist(engine, contract);
             }
 
             engine.SnapshotCache.Delete(ckey);
@@ -455,8 +465,6 @@ namespace Neo.SmartContract.Native
                 // Lock contract (and skip any side calls like onNEP17Payment on votes revoke
                 // because the contract is already removed from the snapshot).
                 await Policy.BlockAccountInternal(engine, hash);
-                // Clean whitelist (emit event if exists with the old manifest information).
-                Policy.CleanWhitelist(engine, contract);
             }
 
             // Emit event.

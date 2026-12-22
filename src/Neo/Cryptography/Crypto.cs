@@ -18,6 +18,7 @@ using Org.BouncyCastle.Math;
 using Org.BouncyCastle.Utilities.Encoders;
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
@@ -53,7 +54,17 @@ namespace Neo.Cryptography
         /// <returns>256-bit hash value.</returns>
         public static byte[] Hash256(ReadOnlySpan<byte> message)
         {
-            return message.Sha256().Sha256();
+            byte[] hash = new byte[UInt256.Length];
+            Hash256(message, hash);
+            return hash;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Hash256(ReadOnlySpan<byte> message, Span<byte> destination)
+        {
+            Span<byte> firstHash = stackalloc byte[UInt256.Length];
+            SHA256.HashData(message, firstHash);
+            SHA256.HashData(firstHash, destination);
         }
 
         /// <summary>

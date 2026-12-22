@@ -32,10 +32,11 @@ namespace Neo.Ledger
             _system.Blockchain.Tell(send, Sender);
         }
 
-        // The cheap state checks go first: a transaction that is expired, blocked or underpaid is rejected
-        // without verifying its signatures, which cost CPU the sender never pays for.
+        // The cheap size and state checks go first: a transaction that is oversized, expired, blocked
+        // or underpaid is rejected without verifying its signatures, which cost CPU the sender never pays for.
         internal static VerifyResult Verify(Transaction transaction, ProtocolSettings settings, DataCache snapshot)
         {
+            if (transaction.Size > Transaction.MaxTransactionSize) return VerifyResult.OverSize;
             VerifyResult result = transaction.VerifyStateDependentPrecheck(settings, snapshot, out _, out _);
             return result == VerifyResult.Succeed ? transaction.VerifyStateIndependent(settings) : result;
         }
