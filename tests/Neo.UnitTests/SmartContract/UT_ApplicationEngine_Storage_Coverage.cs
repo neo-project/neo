@@ -203,10 +203,12 @@ namespace Neo.UnitTests.SmartContract
 
             if (iaraEnabled)
             {
-                Assert.ThrowsExactly<ArgumentException>(() => engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], [], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, [], new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
+                const string prefixError = "Prefix length 65 exceeds maximum allowed size of 64 bytes. (Parameter 'prefix')";
+                const string startError = "Combined prefix and start length 65 exceeds maximum allowed size of 64 bytes. (Parameter 'start')";
+                Assert.AreEqual(prefixError, Assert.ThrowsExactly<ArgumentException>(() => engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None)).Message);
+                Assert.AreEqual(prefixError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], [], FindOptions.None)).Message);
+                Assert.AreEqual(startError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None)).Message);
+                Assert.AreEqual(startError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, [], new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None)).Message);
             }
             else
             {
