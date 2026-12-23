@@ -25,6 +25,43 @@ namespace Neo.UnitTests.SmartContract
     public class UT_BinarySerializer
     {
         [TestMethod]
+        public void SerializeRejectsNullWriter()
+        {
+            var exception = Assert.ThrowsExactly<ArgumentNullException>(() =>
+                BinarySerializer.Serialize(null!, StackItem.Null, 1, 1));
+            Assert.AreEqual("writer", exception.ParamName);
+        }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(252)]
+        [DataRow(253)]
+        [DataRow(65535)]
+        [DataRow(65536)]
+        public void ValidateMatchesSerializedSize(int length)
+        {
+            var item = new Array
+            {
+                StackItem.Null, true, -128, new byte[length],
+                new Map { [1] = new Struct { new VM.Types.Buffer(4) } }
+            };
+            var size = BinarySerializer.Serialize(item, ExecutionEngineLimits.Default).Length;
+            BinarySerializer.Validate(item, size, 9);
+            Assert.ThrowsExactly<InvalidOperationException>(() => BinarySerializer.Validate(item, size - 1, 9));
+            Assert.ThrowsExactly<FormatException>(() => BinarySerializer.Validate(item, size, 8));
+        }
+
+        [TestMethod]
+        public void ValidateChecksLimitsInSerializationOrder()
+        {
+            var item = new Array { new byte[32], new InteropInterface(new object()) };
+            Assert.ThrowsExactly<InvalidOperationException>(() => BinarySerializer.Validate(item, 16, 3));
+            Assert.ThrowsExactly<NotSupportedException>(() => BinarySerializer.Validate(item, 64, 3));
+            var shared = new Array();
+            Assert.ThrowsExactly<NotSupportedException>(() => BinarySerializer.Validate(new Array { shared, shared }, 64, 3));
+        }
+
+        [TestMethod]
         public void TestSerialize()
         {
             byte[] result1 = BinarySerializer.Serialize(new byte[5], ExecutionEngineLimits.Default);

@@ -230,6 +230,19 @@ namespace Neo.SmartContract
         /// <param name="maxItems">The max of items to serialize</param>
         public static void Serialize(BinaryWriter writer, StackItem item, long maxSize, long maxItems)
         {
+            ArgumentNullException.ThrowIfNull(writer);
+            SerializeCore(writer, item, maxSize, maxItems);
+        }
+
+        /// <summary>
+        /// Checks the same limits and types as serialization without writing the result.
+        /// </summary>
+        internal static void Validate(StackItem item, long maxSize, long maxItems)
+            => SerializeCore(null, item, maxSize, maxItems);
+
+        private static void SerializeCore(BinaryWriter? writer, StackItem item, long maxSize, long maxItems)
+        {
+            long size = 0;
             HashSet<CompoundType> serialized = new(ReferenceEqualityComparer.Instance);
             Stack<StackItem> unserialized = new();
             unserialized.Push(item);
@@ -238,30 +251,46 @@ namespace Neo.SmartContract
                 if (--maxItems < 0)
                     throw new FormatException("Too many items to serialize");
                 item = unserialized.Pop();
-                writer.Write((byte)item.Type);
+                if (writer is null)
+                    size += sizeof(byte); // StackItemType
+                else
+                    writer.Write((byte)item.Type);
                 switch (item)
                 {
                     case Null _:
                         break;
                     case Boolean _:
-                        writer.Write(item.GetBoolean());
+                        if (writer is null)
+                            size += sizeof(bool);
+                        else
+                            writer.Write(item.GetBoolean());
                         break;
                     case Integer _:
                     case ByteString _:
                     case Buffer _:
-                        writer.WriteVarBytes(item.GetSpan());
+                        var bytes = item.GetSpan();
+                        if (writer is null)
+                            size += (long)bytes.Length + bytes.Length.GetVarSize();
+                        else
+                            writer.WriteVarBytes(bytes);
                         break;
                     case Array array:
                         if (!serialized.Add(array))
                             throw new NotSupportedException();
-                        writer.WriteVarInt(array.Count);
+                        if (writer is null)
+                            size += array.Count.GetVarSize();
+                        else
+                            writer.WriteVarInt(array.Count);
                         for (int i = array.Count - 1; i >= 0; i--)
                             unserialized.Push(array[i]);
                         break;
                     case Map map:
                         if (!serialized.Add(map))
                             throw new NotSupportedException();
-                        writer.WriteVarInt(map.Count);
+                        if (writer is null)
+                            size += map.Count.GetVarSize();
+                        else
+                            writer.WriteVarInt(map.Count);
                         foreach (var pair in map.Reverse())
                         {
                             unserialized.Push(pair.Value);
@@ -271,8 +300,12 @@ namespace Neo.SmartContract
                     default:
                         throw new NotSupportedException();
                 }
-                writer.Flush();
-                if (writer.BaseStream.Position > maxSize)
+                if (writer is not null)
+                {
+                    writer.Flush();
+                    size = writer.BaseStream.Position;
+                }
+                if (size > maxSize)
                     throw new InvalidOperationException();
             }
         }
