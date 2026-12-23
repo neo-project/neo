@@ -1492,6 +1492,31 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Iara_RejectsBlockedTransactionScript()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var wallet = TestUtils.GenerateTestWallet("123");
+            var account = wallet.CreateAccount();
+            snapshot.Add(NativeContract.GAS.CreateStorageKey(20, account.ScriptHash),
+                new StorageItem(new AccountState { Balance = 10 * NativeContract.GAS.Factor }));
+            var tx = TestUtils.CreateValidTx(snapshot, wallet, account);
+
+            var blockedKey = NativeContract.Policy.CreateStorageKey(15, tx.Script.ToScriptHash());
+            snapshot.Add(blockedKey, new StorageItem([1]));
+            Assert.AreEqual(VerifyResult.Succeed,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height + 1));
+            Assert.AreEqual(VerifyResult.PolicyFail,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Delete(blockedKey);
+            Assert.AreEqual(VerifyResult.Succeed,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+        }
+
+        [TestMethod]
         public void Iara_RejectsSystemFeeAboveUInt64GasLimit()
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache();

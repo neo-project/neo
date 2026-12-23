@@ -336,8 +336,8 @@ namespace Neo.Network.P2P.Payloads
         public virtual VerifyResult VerifyStateDependent(ProtocolSettings settings, DataCache snapshot, TransactionVerificationContext context, IEnumerable<Transaction> conflictsList)
         {
             uint height = NativeContract.Ledger.CurrentIndex(snapshot);
-            if (SystemFee > ApplicationEngine.MaxGas &&
-                PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1))
+            bool isIaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
+            if (isIaraEnabled && SystemFee > ApplicationEngine.MaxGas)
                 return VerifyResult.Invalid;
             if (ValidUntilBlock <= height)
                 return VerifyResult.Expired;
@@ -347,6 +347,8 @@ namespace Neo.Network.P2P.Payloads
             foreach (UInt160 hash in hashes)
                 if (NativeContract.Policy.IsBlocked(snapshot, hash))
                     return VerifyResult.PolicyFail;
+            if (isIaraEnabled && NativeContract.Policy.IsBlocked(snapshot, Script.ToScriptHash()))
+                return VerifyResult.PolicyFail;
             if (!(context?.CheckTransaction(this, conflictsList, snapshot) ?? true)) return VerifyResult.InsufficientFunds;
             long attributesFee = 0;
             foreach (TransactionAttribute attribute in Attributes)
