@@ -25,6 +25,14 @@ namespace Neo.UnitTests.SmartContract
     public class UT_BinarySerializer
     {
         [TestMethod]
+        public void SerializeRejectsNullWriter()
+        {
+            var exception = Assert.ThrowsExactly<ArgumentNullException>(() =>
+                BinarySerializer.Serialize(null!, StackItem.Null, 1, 1));
+            Assert.AreEqual("writer", exception.ParamName);
+        }
+
+        [TestMethod]
         [DataRow(0)]
         [DataRow(252)]
         [DataRow(253)]

@@ -230,6 +230,7 @@ namespace Neo.SmartContract
         /// <param name="maxItems">The max of items to serialize</param>
         public static void Serialize(BinaryWriter writer, StackItem item, long maxSize, long maxItems)
         {
+            ArgumentNullException.ThrowIfNull(writer);
             SerializeCore(writer, item, maxSize, maxItems);
         }
 
