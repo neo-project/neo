@@ -253,6 +253,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>All the attributes of this type.</returns>
         public IEnumerable<T> GetAttributes<T>() where T : TransactionAttribute
         {
+            if (Attributes.Length == 0) return Enumerable.Empty<T>();
             _attributesCache ??= Attributes.GroupBy(p => p.GetType()).ToDictionary(p => p.Key, p => p.ToArray());
             if (_attributesCache.TryGetValue(typeof(T), out var result))
                 return result.OfType<T>();
@@ -266,7 +267,7 @@ namespace Neo.Network.P2P.Payloads
 
         public UInt160[] GetScriptHashesForVerifying(DataCache snapshot)
         {
-            return Signers.Select(p => p.Account).ToArray();
+            return System.Array.ConvertAll(Signers, static signer => signer.Account);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)
@@ -303,10 +304,22 @@ namespace Neo.Network.P2P.Payloads
             json["sysfee"] = SystemFee.ToString();
             json["netfee"] = NetworkFee.ToString();
             json["validuntilblock"] = ValidUntilBlock;
-            json["signers"] = Signers.Select(p => p.ToJson()).ToArray();
-            json["attributes"] = Attributes.Select(p => p.ToJson()).ToArray();
+
+            var signers = new JArray();
+            foreach (var signer in Signers)
+                signers.Add(signer.ToJson());
+            json["signers"] = signers;
+
+            var attributes = new JArray();
+            foreach (var attribute in Attributes)
+                attributes.Add(attribute.ToJson());
+            json["attributes"] = attributes;
             json["script"] = Script.ToBase64String();
-            json["witnesses"] = Witnesses.Select(p => p.ToJson()).ToArray();
+
+            var witnesses = new JArray();
+            foreach (var witness in Witnesses)
+                witnesses.Add(witness.ToJson());
+            json["witnesses"] = witnesses;
             return json;
         }
 
