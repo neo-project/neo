@@ -17,7 +17,9 @@ using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using Array = System.Array;
 
@@ -26,6 +28,31 @@ namespace Neo.UnitTests.SmartContract.Native
     [TestClass]
     public class UT_StdLib
     {
+        [TestMethod]
+        [DataRow(Hardfork.HF_Echidna)]
+        [DataRow(Hardfork.HF_Faun)]
+        public void DispatchUsesActiveMethodOffsets(Hardfork fork)
+        {
+            // Faun inserts hexDecode and hexEncode before itoa in the native script.
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = Enum.GetValues<Hardfork>().Where(hf => hf <= fork).ToImmutableDictionary(hf => hf, _ => 0u)
+            };
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "atoi", "42");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "itoa", 42);
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "itoa", 42, 16);
+
+            using var engine = TestEngineRunner.Create(snapshot, settings: settings);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual("2a", engine.ResultStack.Pop().GetString());
+            Assert.AreEqual("42", engine.ResultStack.Pop().GetString());
+            Assert.AreEqual(42, (int)engine.ResultStack.Pop().GetInteger());
+        }
+
         private static byte[] ItoaThroughVM(string culture)
         {
             var prev = CultureInfo.CurrentCulture;
