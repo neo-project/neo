@@ -73,7 +73,7 @@ namespace Neo.SmartContract
 
         /// <summary>
         /// Deserializes one field of an array or struct without reading subsequent fields.
-        /// Counts ByteString and Buffer payloads in both skipped and selected fields.
+        /// Counts every encoded byte from the container header through the selected field.
         /// </summary>
         internal static StackItem DeserializeField(ReadOnlyMemory<byte> data, ExecutionEngineLimits limits, int index, out int bytesRead)
         {
@@ -87,17 +87,15 @@ namespace Neo.SmartContract
 
             var maxSize = (uint)Math.Min(data.Length, limits.MaxItemSize);
             var remaining = limits.MaxStackSize - 1u; // Count the outer container.
-            var skippedBytes = 0;
             for (var i = 0; i < index; i++)
-                skippedBytes += SkipItem(ref reader, maxSize, ref remaining);
-            var field = Deserialize(ref reader, maxSize, remaining, out bytesRead);
-            bytesRead += skippedBytes;
+                SkipItem(ref reader, maxSize, ref remaining);
+            var field = Deserialize(ref reader, maxSize, remaining);
+            bytesRead = reader.Position;
             return field;
         }
 
-        private static int SkipItem(ref MemoryReader reader, uint maxSize, ref uint remaining)
+        private static void SkipItem(ref MemoryReader reader, uint maxSize, ref uint remaining)
         {
-            var bytesRead = 0;
             // Track pending children iteratively so nested values need no stack or VM objects.
             var pending = 1;
             while (pending-- > 0)
@@ -118,7 +116,7 @@ namespace Neo.SmartContract
                         break;
                     case StackItemType.ByteString:
                     case StackItemType.Buffer:
-                        bytesRead += reader.ReadVarMemory((int)maxSize).Length;
+                        reader.ReadVarMemory((int)maxSize);
                         break;
                     case StackItemType.Array:
                     case StackItemType.Struct:
@@ -131,7 +129,6 @@ namespace Neo.SmartContract
                         throw new FormatException($"Invalid StackItemType({type})");
                 }
             }
-            return bytesRead;
         }
 
         /// <summary>

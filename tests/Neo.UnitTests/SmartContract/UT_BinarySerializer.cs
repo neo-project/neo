@@ -77,6 +77,18 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(252, 3)]
+        [DataRow(253, 5)]
+        public void DeserializeFieldCountsEncodedArrayHeader(int count, int expectedBytes)
+        {
+            var limits = ExecutionEngineLimits.Default;
+            var value = BinarySerializer.Serialize(new Array(Enumerable.Repeat(StackItem.Null, count)), limits);
+            var first = BinarySerializer.DeserializeField(value, limits, 0, out var bytes);
+            Assert.IsTrue(first.IsNull);
+            Assert.AreEqual(expectedBytes, bytes);
+        }
+
+        [TestMethod]
         public void DeserializeFieldSharesLimitsAcrossSkippedAndSelectedItems()
         {
             var first = new Struct { new VM.Types.Buffer(new byte[4]) };
@@ -84,7 +96,7 @@ namespace Neo.UnitTests.SmartContract
             var limits = ExecutionEngineLimits.Default with { MaxStackSize = 5, MaxItemSize = 4 };
             var selected = (Array)BinarySerializer.DeserializeField(value, limits, 1, out var bytes);
             Assert.AreEqual(42, (int)selected[0].GetInteger());
-            Assert.AreEqual(4, bytes);
+            Assert.AreEqual(value.Length, bytes);
             Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxStackSize = 4 }, 1, out _));
             Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxItemSize = 3 }, 1, out _));
         }

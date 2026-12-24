@@ -126,7 +126,10 @@ namespace Neo.UnitTests.SmartContract
             using var iterator = engine.Find(context, [1], FindOptions.DeserializeValues | FindOptions.ValuesOnly | field);
             Assert.IsTrue(iterator.Next());
             if (iaraEnabled)
-                Assert.AreEqual(field == FindOptions.PickField0 ? 10 : 20, (int)iterator.Value(out _).GetInteger());
+            {
+                Assert.AreEqual(field == FindOptions.PickField0 ? 10 : 20, (int)iterator.Value(out var bytes).GetInteger());
+                Assert.AreEqual(field == FindOptions.PickField0 ? 5 : 8, bytes);
+            }
             else
                 Assert.ThrowsExactly<FormatException>(() => iterator.Value(out _));
 
@@ -156,11 +159,15 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreSequenceEqual(new byte[] { 2 }, pair[0].GetSpan().ToArray());
             Assert.AreSequenceEqual(BinarySerializer.Serialize(second, ExecutionEngineLimits.Default),
                 BinarySerializer.Serialize(pair[1], ExecutionEngineLimits.Default));
-            Assert.AreEqual(iaraEnabled ? 12 : 23, bytes);
+            // Iara reads the header (2), map (19) and struct (11). Earlier versions count all payloads.
+            Assert.AreEqual(iaraEnabled ? 32 : 23, bytes);
         }
 
         [TestMethod]
-        public void IteratorValue_PickField1ChargesForSkippedPayloadFromIara()
+        [DataRow(0, 0, 7)]
+        [DataRow(1000, 0, 1009)]
+        [DataRow(0, 1000, 7)]
+        public void IteratorValue_PickField1ChargesForEncodedPrefixFromIara(int firstSize, int lastSize, int expectedBytes)
         {
             _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
@@ -168,21 +175,16 @@ namespace Neo.UnitTests.SmartContract
             var context = new StorageContext { Id = 123 };
             const FindOptions options = FindOptions.DeserializeValues | FindOptions.ValuesOnly | FindOptions.PickField1;
 
-            long ReadFee(int firstSize, int lastSize)
-            {
-                var value = new Struct { new byte[firstSize], 42, new byte[lastSize] };
-                engine.Put(context, [1], BinarySerializer.Serialize(value, ExecutionEngineLimits.Default));
-                using var iterator = engine.Find(context, [1], options);
-                Assert.IsTrue(iterator.Next());
-                var before = engine.FeeConsumed;
-                engine.IteratorValue(iterator);
-                Assert.AreEqual(42, (int)engine.Pop().GetInteger());
-                return engine.FeeConsumed - before;
-            }
-
-            var baseline = ReadFee(0, 0);
-            Assert.AreEqual(baseline + 8 * engine.ExecFeeFactor, ReadFee(1000, 0));
-            Assert.AreEqual(baseline, ReadFee(0, 1000));
+            var value = new Struct { new byte[firstSize], 42, new byte[lastSize] };
+            engine.Put(context, [1], BinarySerializer.Serialize(value, ExecutionEngineLimits.Default));
+            using var iterator = engine.Find(context, [1], options);
+            Assert.IsTrue(iterator.Next());
+            var before = engine.FeeConsumed;
+            engine.IteratorValue(iterator);
+            Assert.AreEqual(42, (int)engine.Pop().GetInteger());
+            // One stack reference plus every byte consumed through the integer.
+            var expectedFee = (long)Math.Ceiling((727 + 8 * expectedBytes) * engine.ExecFeeFactor / 1000m);
+            Assert.AreEqual(expectedFee, engine.FeeConsumed - before);
         }
 
         [TestMethod]
