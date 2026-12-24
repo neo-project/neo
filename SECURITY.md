@@ -60,7 +60,7 @@ Eligible vulnerabilities are evaluated by the Neo security team according to the
 | Critical | $5,000 | Severe loss of assets |
 | High | $2,500 | Network-wide failure |
 | Medium | $1,000 | Single-node failure |
-| Info | Public Acknowledgment | Findings with no significant security impact |
+| Info / Low | Public Acknowledgment | Findings with no significant security impact |
 
 Reward amounts are denominated in USD and paid in the equivalent amount of NEO or GAS.
 
