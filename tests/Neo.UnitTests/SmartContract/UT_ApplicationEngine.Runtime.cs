@@ -76,18 +76,28 @@ namespace Neo.UnitTests.SmartContract
         [DataRow(true)]
         public void NotificationSizeIncludesTypeAndLengthPrefixes(bool legacy)
         {
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
-                _system.GenesisBlock, TestProtocolSettings.Default);
-            engine.LoadScript(Array.Empty<byte>());
-            engine.CurrentContext.GetState<ExecutionContextState>().Contract = CreateNotificationContract(ContractParameterType.ByteArray);
-            var name = "e1"u8.ToArray();
-            Action<byte[], VM.Types.Array> notify = legacy ? engine.RuntimeNotifyV1 : engine.RuntimeNotify;
-
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Basilisk, legacy ? 1u : 0u)
+            };
             // Array type and count, ByteString type and a three-byte length prefix.
             const int payloadSize = ApplicationEngine.MaxNotificationSize - 6;
-            notify(name, new VM.Types.Array { new byte[payloadSize] });
-            Assert.ThrowsExactly<InvalidOperationException>(() => notify(name, new VM.Types.Array { new byte[payloadSize + 1] }));
-            Assert.HasCount(1, engine.Notifications);
+            foreach (int size in new[] { payloadSize, payloadSize + 1 })
+            {
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
+                    _system.GenesisBlock, settings);
+                using var script = new ScriptBuilder();
+                script.EmitPush(new byte[size]).Emit(OpCode.PUSH1).Emit(OpCode.PACK);
+                script.EmitPush("e1").EmitSysCall(ApplicationEngine.System_Runtime_Notify);
+                engine.LoadScript(script.ToArray()).GetState<ExecutionContextState>().Contract =
+                    CreateNotificationContract(ContractParameterType.ByteArray);
+                Assert.AreEqual(!legacy, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+                Assert.AreEqual(size == payloadSize ? VMState.HALT : VMState.FAULT, engine.Execute());
+                if (size == payloadSize)
+                    Assert.HasCount(1, engine.Notifications);
+                else
+                    Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException.GetBaseException());
+            }
         }
 
         [TestMethod]

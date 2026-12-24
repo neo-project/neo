@@ -297,12 +297,12 @@ namespace Neo.SmartContract
         /// <param name="hashOrPubkey">The hash or public key of the account.</param>
         /// <returns><see langword="true"/> if the account has witnessed the current transaction; otherwise, <see langword="false"/>.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CheckWitnessBasePrice)]
-        protected internal bool CheckWitness(byte[] hashOrPubkey)
+        protected internal bool CheckWitness(ReadOnlyMemory<byte> hashOrPubkey)
         {
             UInt160 hash = hashOrPubkey.Length switch
             {
-                20 => new UInt160(hashOrPubkey),
-                33 => Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(hashOrPubkey, ECCurve.Secp256r1)).ToScriptHash(),
+                20 => new UInt160(hashOrPubkey.Span),
+                33 => Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(hashOrPubkey.Span, ECCurve.Secp256r1)).ToScriptHash(),
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
@@ -424,13 +424,13 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="state">The message of the log.</param>
         [InteropPrice(Hardfork.HF_Huyao, 31767)]
-        protected internal void RuntimeLog(byte[] state)
+        protected internal void RuntimeLog(ReadOnlyMemory<byte> state)
         {
             if (state.Length > MaxNotificationSize)
                 throw new ArgumentException($"Notification size {state.Length} exceeds maximum allowed size of {MaxNotificationSize} bytes", nameof(state));
             try
             {
-                string message = state.ToStrictUtf8String();
+                string message = state.Span.ToStrictUtf8String();
                 Log?.Invoke(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
             }
             catch
@@ -446,7 +446,7 @@ namespace Neo.SmartContract
         /// <param name="eventName">The name of the event.</param>
         /// <param name="state">The arguments of the event.</param>
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
-        protected internal void RuntimeNotify(byte[] eventName, Array state)
+        protected internal void RuntimeNotify(ReadOnlyMemory<byte> eventName, Array state)
         {
             // Note (#4815): HF_Basilisk is required by both public histories.
             // Mainnet block 597,933, tx
@@ -468,7 +468,7 @@ namespace Neo.SmartContract
             if (eventName.Length > MaxEventName)
                 throw new ArgumentException($"Event name size {eventName.Length} exceeds maximum allowed size of {MaxEventName} bytes", nameof(eventName));
 
-            string name = eventName.ToStrictUtf8String();
+            string name = eventName.Span.ToStrictUtf8String();
             ContractState? contract = CurrentContext!.GetState<ExecutionContextState>().Contract;
             if (contract is null)
                 throw new InvalidOperationException("Notifications are not allowed in dynamic scripts.");
@@ -489,14 +489,14 @@ namespace Neo.SmartContract
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
 
-        protected internal void RuntimeNotifyV1(byte[] eventName, Array state)
+        protected internal void RuntimeNotifyV1(ReadOnlyMemory<byte> eventName, Array state)
         {
             if (eventName.Length > MaxEventName)
                 throw new ArgumentException($"Event name size {eventName.Length} exceeds maximum allowed size of {MaxEventName} bytes", nameof(eventName));
             if (CurrentContext!.GetState<ExecutionContextState>().Contract is null)
                 throw new InvalidOperationException("Notifications are not allowed in dynamic scripts.");
             BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
-            SendNotification(CurrentScriptHash!, eventName.ToStrictUtf8String(), state);
+            SendNotification(CurrentScriptHash!, eventName.Span.ToStrictUtf8String(), state);
         }
 
         /// <summary>

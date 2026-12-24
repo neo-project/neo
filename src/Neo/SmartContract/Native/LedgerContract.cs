@@ -274,13 +274,13 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private TrimmedBlock? GetBlock(ApplicationEngine engine, byte[] indexOrHash)
+        private TrimmedBlock? GetBlock(ApplicationEngine engine, ReadOnlyMemory<byte> indexOrHash)
         {
             UInt256? hash;
             if (indexOrHash.Length < UInt256.Length)
-                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(indexOrHash));
+                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(indexOrHash.Span));
             else if (indexOrHash.Length == UInt256.Length)
-                hash = new UInt256(indexOrHash);
+                hash = new UInt256(indexOrHash.Span);
             else
                 throw new ArgumentException($"Invalid indexOrHash length: {indexOrHash.Length}", nameof(indexOrHash));
             if (hash is null) return null;
@@ -402,13 +402,13 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 16, RequiredCallFlags = CallFlags.ReadStates)]
-        private Transaction? GetTransactionFromBlock(ApplicationEngine engine, byte[] blockIndexOrHash, int txIndex)
+        private Transaction? GetTransactionFromBlock(ApplicationEngine engine, ReadOnlyMemory<byte> blockIndexOrHash, int txIndex)
         {
             UInt256? hash;
             if (blockIndexOrHash.Length < UInt256.Length)
-                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(blockIndexOrHash));
+                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(blockIndexOrHash.Span));
             else if (blockIndexOrHash.Length == UInt256.Length)
-                hash = new UInt256(blockIndexOrHash);
+                hash = new UInt256(blockIndexOrHash.Span);
             else
                 throw new ArgumentException($"Invalid blockIndexOrHash length: {blockIndexOrHash.Length}", nameof(blockIndexOrHash));
             if (hash is null) return null;

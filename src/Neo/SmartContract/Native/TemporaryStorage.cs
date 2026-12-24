@@ -83,13 +83,13 @@ namespace Neo.SmartContract.Native
         /// <param name="value">The data value.</param>
         /// <param name="validTill">The absolute timestamp (in milliseconds) reaching which the key-value pair will be removed from the temporary storage.</param>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.WriteStates)]
-        private void Put(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key, [MaxLength(ApplicationEngine.MaxStorageValueSize)] byte[] value, ulong validTill)
+        private void Put(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key, [MaxLength(ApplicationEngine.MaxStorageValueSize)] ReadOnlyMemory<byte> value, ulong validTill)
         {
             ulong currTimestamp = engine.PersistingBlock!.Timestamp;
             ValidateValidTill(engine, validTill, currTimestamp);
 
             int callingContractId = GetContractId(engine.SnapshotCache, engine.CallingScriptHash!);
-            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key);
+            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key.Span);
             var old = engine.SnapshotCache.TryGet(recordKey);
 
             ulong oldLifetime = 0;
@@ -103,7 +103,7 @@ namespace Neo.SmartContract.Native
                 engine.SnapshotCache.Delete(MakeValidTillStorageKey(old.Value[..8].Span, recordKey.Key.Span));
             }
 
-            PutRecord(engine.SnapshotCache, recordKey, value, validTill);
+            PutRecord(engine.SnapshotCache, recordKey, value.Span, validTill);
         }
 
         /// <summary>
@@ -113,7 +113,7 @@ namespace Neo.SmartContract.Native
         /// <param name="key">The key used to retrieve data.</param>
         /// <returns>The requested item if exists and not yet expired, otherwise <see langword="null"/>.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private byte[]? Get(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key)
+        private byte[]? Get(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key)
         {
             return GetInternal(engine, engine.CallingScriptHash!, key).Value;
         }
@@ -126,7 +126,7 @@ namespace Neo.SmartContract.Native
         /// <param name="key">The key used to retrieve data.</param>
         /// <returns>The requested item if exists and not yet expired, otherwise <see langword="null"/>.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private byte[]? Get(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key)
+        private byte[]? Get(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key)
         {
             return GetInternal(engine, hash, key).Value;
         }
@@ -138,7 +138,7 @@ namespace Neo.SmartContract.Native
         /// <param name="key">The key used to retrieve data.</param>
         /// <returns>The end-of-life timestamp (in milliseconds) of the given key-value pair if it exists and not expired yet.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private ulong GetExpiration(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key)
+        private ulong GetExpiration(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key)
         {
             return GetInternal(engine, engine.CallingScriptHash!, key).ValidTill;
         }
@@ -151,7 +151,7 @@ namespace Neo.SmartContract.Native
         /// <param name="key">The key used to retrieve data.</param>
         /// <returns>The end-of-life timestamp (in milliseconds) of the given key-value pair if it exists and not expired yet.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private ulong GetExpiration(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key)
+        private ulong GetExpiration(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key)
         {
             return GetInternal(engine, hash, key).ValidTill;
         }
@@ -164,10 +164,10 @@ namespace Neo.SmartContract.Native
         /// <param name="key">The key used to retrieve data.</param>
         /// <returns>A tuple containing the requested item (if exists and not yet expired, otherwise <see langword="null"/>)
         /// and its expiration timestamp (in milliseconds).</returns>
-        private (byte[]? Value, ulong ValidTill) GetInternal(ApplicationEngine engine, UInt160 hash, byte[] key)
+        private (byte[]? Value, ulong ValidTill) GetInternal(ApplicationEngine engine, UInt160 hash, ReadOnlyMemory<byte> key)
         {
             int contractId = GetContractId(engine.SnapshotCache, hash);
-            StorageKey recordKey = MakeRecordStorageKey(contractId, key);
+            StorageKey recordKey = MakeRecordStorageKey(contractId, key.Span);
             if (!engine.SnapshotCache.TryGet(recordKey, out var record))
                 return (null, 0);
 
@@ -183,10 +183,10 @@ namespace Neo.SmartContract.Native
         /// <param name="engine">The execution engine.</param>
         /// <param name="key">The key used to remove data.</param>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.WriteStates)]
-        private void Delete(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key)
+        private void Delete(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key)
         {
             int callingContractId = GetContractId(engine.SnapshotCache, engine.CallingScriptHash!);
-            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key);
+            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key.Span);
             if (!engine.SnapshotCache.TryGet(recordKey, out var record))
                 return;
 
@@ -203,7 +203,7 @@ namespace Neo.SmartContract.Native
         /// <param name="options">Iterator options customizing the result iteration behaviour.</param>
         /// <returns>Iterator over the matching key-value pairs.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private StorageIterator Find(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] prefix, FindOptions options)
+        private StorageIterator Find(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> prefix, FindOptions options)
         {
             return FindInternal(engine, engine.CallingScriptHash!, prefix, options);
         }
@@ -217,7 +217,7 @@ namespace Neo.SmartContract.Native
         /// <param name="options">Iterator options customizing the result iteration behaviour.</param>
         /// <returns>Iterator over the matching key-value pairs.</returns>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private StorageIterator Find(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] prefix, FindOptions options)
+        private StorageIterator Find(ApplicationEngine engine, UInt160 hash, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> prefix, FindOptions options)
         {
             return FindInternal(engine, hash, prefix, options);
         }
@@ -230,13 +230,13 @@ namespace Neo.SmartContract.Native
         /// <param name="prefix">The prefix used to find data.</param>
         /// <param name="options">Iterator options customizing the result iteration behaviour.</param>
         /// <returns>Iterator over the matching key-value pairs.</returns>
-        private StorageIterator FindInternal(ApplicationEngine engine, UInt160 hash, byte[] prefix, FindOptions options)
+        private StorageIterator FindInternal(ApplicationEngine engine, UInt160 hash, ReadOnlyMemory<byte> prefix, FindOptions options)
         {
             var direction = ApplicationEngine.ValidateFindOptions(options);
 
             int contractId = GetContractId(engine.SnapshotCache, hash);
             var enumerator = engine.SnapshotCache
-                .Find(MakeRecordStorageKey(contractId, prefix), direction)
+                .Find(MakeRecordStorageKey(contractId, prefix.Span), direction)
                 .Where(kvp => IsTraceable(engine, kvp.Value, out var _))
                 .Select(kvp => (new StorageKey() { Id = kvp.Key.Id, Key = kvp.Key.Key[(1 + 4)..] }, new StorageItem(kvp.Value.Value[8..].ToArray())))
                 .GetEnumerator();
@@ -255,25 +255,25 @@ namespace Neo.SmartContract.Native
         /// <exception cref="InvalidOperationException"></exception>
         /// <exception cref="ArgumentOutOfRangeException"></exception>
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.WriteStates)]
-        private void Renew(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] byte[] key, ulong validTill)
+        private void Renew(ApplicationEngine engine, [MaxLength(ApplicationEngine.MaxStorageKeySize)] ReadOnlyMemory<byte> key, ulong validTill)
         {
             ulong currTimestamp = engine.PersistingBlock!.Timestamp;
             ValidateValidTill(engine, validTill, currTimestamp);
 
             int callingContractId = GetContractId(engine.SnapshotCache, engine.CallingScriptHash!);
-            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key);
+            StorageKey recordKey = MakeRecordStorageKey(callingContractId, key.Span);
             var oldRecord = engine.SnapshotCache.TryGet(recordKey) ?? throw new InvalidOperationException("old record not found");
 
             if (!IsTraceable(engine, oldRecord, out var oldValidTill))
                 throw new InvalidOperationException("old record is expired");
 
-            byte[] value = oldRecord.Value[8..].ToArray();
+            var value = oldRecord.Value[8..];
             ulong oldLifetime = SaturatingSub(Math.Min(validTill, oldValidTill), currTimestamp);
             ulong newLifetime = SaturatingSub(validTill, oldValidTill);
             engine.AddFee(CalculateStoragePrice(engine, oldRecord, recordKey.Key, value, oldLifetime, newLifetime), true);
 
             engine.SnapshotCache.Delete(MakeValidTillStorageKey(oldRecord.Value[..8].Span, recordKey.Key.Span));
-            PutRecord(engine.SnapshotCache, recordKey, value, validTill);
+            PutRecord(engine.SnapshotCache, recordKey, value.Span, validTill);
         }
 
         /// <summary>
@@ -371,7 +371,7 @@ namespace Neo.SmartContract.Native
         /// <param name="oldLifetime">The lifetime (in milliseconds) of the existing pre-paid record since now till its previous validTill value; may be 0 in case of a new or expired record.</param>
         /// <param name="newLifetime">The lifetime (in milliseconds) of the same record that was not paid yet; may be 0 in case of validTill reduction for an existing record.</param>
         /// <returns>The storage price (need to apply FeeFactor to the return value).</returns>
-        public long CalculateStoragePrice(ApplicationEngine engine, StorageItem? record, ReadOnlyMemory<byte> key, byte[] value, ulong oldLifetime, ulong newLifetime)
+        public long CalculateStoragePrice(ApplicationEngine engine, StorageItem? record, ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, ulong oldLifetime, ulong newLifetime)
         {
             StorageKey skey = new()
             {
