@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System.Numerics;
+using System.Text;
 
 namespace Neo.Json.UnitTests
 {
@@ -127,7 +128,7 @@ namespace Neo.Json.UnitTests
             Assert.AreEqual(1234567890123456789d, token["id"].GetNumber());
             Assert.AreEqual(1e18, token["wei"].GetNumber());
             Assert.AreEqual(0, token["small"].GetNumber());
-            Assert.AreEqual(token.ToString(), JToken.Parse(System.Text.Encoding.UTF8.GetBytes(json)).ToString());
+            Assert.AreEqual(token.ToString(), JToken.Parse(Encoding.UTF8.GetBytes(json)).ToString());
         }
 
         [TestMethod]
@@ -135,6 +136,8 @@ namespace Neo.Json.UnitTests
         [DataRow("-9007199254740992")]
         [DataRow("9007199254740991.1")]
         [DataRow("-9007199254740991.1")]
+        [DataRow("9007199254740991.4999999999999999")]
+        [DataRow("-0.0090071992547409911E+018")]
         [DataRow("9007199254740991.0000000000000000000000001")]
         [DataRow("9.0071992547409911e15")]
         [DataRow("0.90071992547409911e16")]
@@ -171,9 +174,56 @@ namespace Neo.Json.UnitTests
         [TestMethod]
         [DataRow("9007199254740990.9")]
         [DataRow("-9007199254740990.9")]
+        [DataRow("9007199254740990.5000000000000001")]
+        [DataRow("-0.0090071992547409909E+018")]
+        [DataRow("-900719925474099100E-02")]
         public void TestParseRoundedValueWithinSafeIntegerRange(string json)
         {
             Assert.AreEqual(JNumber.MAX_SAFE_INTEGER, Math.Abs(JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange)!.GetNumber()));
+        }
+
+        [TestMethod]
+        [DataRow("9007199254740990.9999999999999999", false)]
+        [DataRow("-9007199254740990.9", false)]
+        [DataRow("9007199254740991", false)]
+        [DataRow("-9007199254740991.0000", false)]
+        [DataRow("9.007199254740991e15", false)]
+        [DataRow("-0.009007199254740991E+018", false)]
+        [DataRow("900719925474099100e-2", false)]
+        [DataRow("9007199254740991.0000000000000001", true)]
+        [DataRow("-9007199254740991.4999999999999999", true)]
+        [DataRow("9.0071992547409911e15", true)]
+        [DataRow("-0.0090071992547409911E+018", true)]
+        [DataRow("900719925474099101e-2", true)]
+        public void TestExceedsSafeIntegerBoundary(string json, bool expected)
+        {
+            byte[] number = Encoding.UTF8.GetBytes(json);
+            Assert.AreEqual(JNumber.MAX_SAFE_INTEGER, Math.Abs(JToken.Parse(number)!.GetNumber()));
+            Assert.AreEqual(expected, JToken.ExceedsSafeIntegerBoundary(number));
+        }
+
+        [TestMethod]
+        [DataRow("9007199254740991.")]
+        [DataRow("-9007199254740991e+")]
+        [DataRow("09007199254740991")]
+        public void TestParseRejectsMalformedBoundaryNumbers(string json)
+        {
+            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(json, 64, JsonNumberChecks.SafeIntegerRange));
+        }
+
+        [TestMethod]
+        [DataRow("9007199254740991")]
+        [DataRow("-9007199254740991")]
+        public void TestSafeIntegerRangeBeyondDoublePrecision(string boundary)
+        {
+            string exact = boundary + "." + new string('0', 1024);
+            string outside = exact + "1";
+            double expected = JToken.Parse(boundary)!.GetNumber();
+
+            // Both literals round to the same double. Only the last digit puts the second one out of range.
+            Assert.AreEqual(expected, JToken.Parse(outside)!.GetNumber());
+            Assert.AreEqual(expected, JToken.Parse(exact, 64, JsonNumberChecks.SafeIntegerRange)!.GetNumber());
+            Assert.ThrowsExactly<FormatException>(() => JToken.Parse(outside, 64, JsonNumberChecks.SafeIntegerRange));
         }
 
         [TestMethod]

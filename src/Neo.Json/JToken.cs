@@ -224,9 +224,14 @@ namespace Neo.Json
             return new JNumber(value);
         }
 
-        private static bool ExceedsSafeIntegerBoundary(ReadOnlySpan<byte> number)
+        /// <summary>
+        /// Checks whether the exact magnitude exceeds the safe integer limit.
+        /// </summary>
+        /// <param name="number">A valid UTF-8 JSON number whose absolute value rounds to
+        /// <see cref="JNumber.MAX_SAFE_INTEGER"/> as a <see cref="double"/>.</param>
+        internal static bool ExceedsSafeIntegerBoundary(ReadOnlySpan<byte> number)
         {
-            // The magnitude rounded to MAX_SAFE_INTEGER, so only the significant digits matter.
+            // Both magnitudes have the same decimal order, so only the significant digits matter.
             ReadOnlySpan<byte> limit = "9007199254740991"u8;
             int index = 0;
             foreach (byte digit in number)
