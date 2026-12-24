@@ -205,12 +205,22 @@ namespace Neo
         }
 
         /// <summary>
-        /// Get the hash code of the decimal value. Semantic equivalence is not guaranteed.
+        /// Get the hash code of the decimal value. Numerically equal values have the same hash code,
+        /// regardless of their number of decimal places.
         /// </summary>
         /// <returns>hash code</returns>
         public override readonly int GetHashCode()
         {
-            return HashCode.Combine(_decimals, _value.GetHashCode());
+            var value = _value;
+            var decimals = value.IsZero ? (byte)0 : _decimals;
+            while (decimals > 0)
+            {
+                var quotient = BigInteger.DivRem(value, 10, out var remainder);
+                if (!remainder.IsZero) break;
+                value = quotient;
+                decimals--;
+            }
+            return HashCode.Combine(decimals, value);
         }
 
         public static bool operator ==(BigDecimal left, BigDecimal right)

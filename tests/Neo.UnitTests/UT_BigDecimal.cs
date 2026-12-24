@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace Neo.UnitTests
@@ -313,12 +314,36 @@ namespace Neo.UnitTests
             var b = new BigDecimal(new BigInteger(123450), 3);
             var c = new BigDecimal(new BigInteger(12345), 2);
             var d = new BigDecimal(new BigInteger(123451), 3);
-            // Check hash codes are equal for equivalent decimals
+            // Check hash codes are equal for identical decimals
             Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
-            // Check hash codes may differ for semantically equivalent values
-            Assert.AreNotEqual(a.GetHashCode(), c.GetHashCode());
+            // Check hash codes are equal for equivalent decimals with different scales
+            Assert.AreEqual(a.GetHashCode(), c.GetHashCode());
             // Check hash codes are not equal for different values
             Assert.AreNotEqual(a.GetHashCode(), d.GetHashCode());
+        }
+
+        [TestMethod]
+        [DataRow(123450, (byte)3, 12345, (byte)2)]
+        [DataRow(-12300, (byte)4, -123, (byte)2)]
+        [DataRow(0, (byte)5, 0, (byte)0)]
+        [DataRow(0, byte.MaxValue, 0, (byte)2)]
+        [DataRow(10000, (byte)1, 1000, (byte)0)]
+        public void TestEquivalentValuesInHashSet(int value1, byte decimals1, int value2, byte decimals2)
+        {
+            var a = new BigDecimal(new BigInteger(value1), decimals1);
+            var b = new BigDecimal(new BigInteger(value2), decimals2);
+
+            Assert.IsTrue(a.Equals(b));
+            Assert.IsTrue(a.Equals((object)b));
+            Assert.IsTrue(a == b);
+            Assert.AreEqual(0, a.CompareTo(b));
+
+            var set = new HashSet<BigDecimal>();
+            Assert.IsTrue(set.Add(a));
+            Assert.IsFalse(set.Add(b));
+            Assert.HasCount(1, set);
+
+            Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
         }
     }
 }
