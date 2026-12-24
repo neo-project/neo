@@ -19,6 +19,7 @@ namespace Neo.Network.P2P;
 public sealed class RoutingTable
 {
     const int IdBits = UInt256.Length * 8;
+    static readonly IComparer<UInt256> FarthestFirst = Comparer<UInt256>.Create(static (x, y) => y.CompareTo(x));
 
     readonly UInt256 _selfId;
     readonly KBucket[] _buckets;
@@ -122,13 +123,28 @@ public sealed class RoutingTable
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         if (count == 0) return Array.Empty<NodeContact>();
 
-        var candidates = EnumerateAllContacts().ToList();
+        var candidates = new PriorityQueue<NodeContact, UInt256>(FarthestFirst);
 
-        // Sort by XOR distance to target.
-        candidates.Sort((a, b) => CompareDistance(a.NodeId, b.NodeId, targetId));
+        foreach (var contact in EnumerateAllContacts())
+        {
+            var distance = contact.NodeId ^ targetId;
+            if (candidates.Count < count)
+            {
+                candidates.Enqueue(contact, distance);
+                continue;
+            }
 
-        if (candidates.Count <= count) return candidates;
-        return candidates.GetRange(0, count);
+            candidates.TryPeek(out _, out var farthestDistance);
+            if (distance.CompareTo(farthestDistance) >= 0) continue;
+
+            candidates.Dequeue();
+            candidates.Enqueue(contact, distance);
+        }
+
+        var result = new NodeContact[candidates.Count];
+        for (int i = result.Length - 1; i >= 0; i--)
+            result[i] = candidates.Dequeue();
+        return result;
     }
 
     /// <summary>
@@ -186,10 +202,4 @@ public sealed class RoutingTable
         return msb; // -1..255
     }
 
-    static int CompareDistance(UInt256 a, UInt256 b, UInt256 target)
-    {
-        var da = a ^ target;
-        var db = b ^ target;
-        return da.CompareTo(db);
-    }
 }
