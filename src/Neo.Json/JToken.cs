@@ -11,6 +11,7 @@
 
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Text.Json;
 using static Neo.Json.Utility;
 
@@ -132,6 +133,18 @@ namespace Neo.Json
         /// <returns>The parsed JSON token.</returns>
         public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest = 64)
         {
+            return Parse(value, max_nest, JsonNumberChecks.None);
+        }
+
+        /// <summary>
+        /// Parses a JSON token from a byte array.
+        /// </summary>
+        /// <param name="value">The byte array that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks)
+        {
             var reader = new Utf8JsonReader(value, new JsonReaderOptions
             {
                 AllowTrailingCommas = false,
@@ -140,7 +153,7 @@ namespace Neo.Json
             });
             try
             {
-                var json = Read(ref reader);
+                var json = Read(ref reader, checks);
                 if (reader.Read()) throw new FormatException("Read json token failed");
                 return json;
             }
@@ -158,26 +171,89 @@ namespace Neo.Json
         /// <returns>The parsed JSON token.</returns>
         public static JToken? Parse(string value, int max_nest = 64)
         {
-            return Parse(StrictUTF8.GetBytes(value), max_nest);
+            return Parse(value, max_nest, JsonNumberChecks.None);
         }
 
-        private static JToken? Read(ref Utf8JsonReader reader, bool skipReading = false)
+        /// <summary>
+        /// Parses a JSON token from a <see cref="string"/>.
+        /// </summary>
+        /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks)
+        {
+            return Parse(StrictUTF8.GetBytes(value), max_nest, checks);
+        }
+
+        private static JToken? Read(ref Utf8JsonReader reader, JsonNumberChecks checks, bool skipReading = false)
         {
             if (!skipReading && !reader.Read()) throw new FormatException("Read json token failed");
             return reader.TokenType switch
             {
                 JsonTokenType.False => false,
                 JsonTokenType.Null => Null,
-                JsonTokenType.Number => reader.GetDouble(),
-                JsonTokenType.StartArray => ReadArray(ref reader),
-                JsonTokenType.StartObject => ReadObject(ref reader),
+                JsonTokenType.Number => ReadNumber(ref reader, checks),
+                JsonTokenType.StartArray => ReadArray(ref reader, checks),
+                JsonTokenType.StartObject => ReadObject(ref reader, checks),
                 JsonTokenType.String => ReadString(ref reader),
                 JsonTokenType.True => true,
                 _ => throw new FormatException($"Unexpected token {reader.TokenType}"),
             };
         }
 
-        private static JArray ReadArray(ref Utf8JsonReader reader)
+        private static JNumber ReadNumber(ref Utf8JsonReader reader, JsonNumberChecks checks)
+        {
+            double value = reader.GetDouble();
+            if (checks.HasFlag(JsonNumberChecks.SafeIntegerRange))
+            {
+                double magnitude = Math.Abs(value);
+                if (magnitude > JNumber.MAX_SAFE_INTEGER ||
+                    (magnitude == JNumber.MAX_SAFE_INTEGER && ExceedsSafeIntegerBoundary(reader.ValueSpan)))
+                    throw new FormatException("JSON number is outside the safe integer range");
+            }
+
+            if (value == 0 && checks.HasFlag(JsonNumberChecks.RejectUnderflow))
+            {
+                foreach (byte digit in reader.ValueSpan)
+                {
+                    if (digit == 'e' || digit == 'E') break;
+                    if (digit >= '1' && digit <= '9')
+                        throw new FormatException("JSON number underflows to zero");
+                }
+            }
+            return new JNumber(value);
+        }
+
+        /// <summary>
+        /// Checks whether the exact magnitude exceeds the safe integer limit.
+        /// </summary>
+        /// <param name="number">A valid UTF-8 JSON number whose absolute value rounds to
+        /// <see cref="JNumber.MAX_SAFE_INTEGER"/> as a <see cref="double"/>.</param>
+        internal static bool ExceedsSafeIntegerBoundary(ReadOnlySpan<byte> number)
+        {
+            // Both magnitudes have the same decimal order, so only the significant digits matter.
+            ReadOnlySpan<byte> limit = "9007199254740991"u8;
+            int index = 0;
+            foreach (byte digit in number)
+            {
+                if (digit == 'e' || digit == 'E') break;
+                if (digit == '-' || digit == '.' || (index == 0 && digit == '0')) continue;
+
+                if (index < limit.Length)
+                {
+                    if (digit != limit[index]) return digit > limit[index];
+                    index++;
+                }
+                else if (digit != '0')
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static JArray ReadArray(ref Utf8JsonReader reader, JsonNumberChecks checks)
         {
             var array = new JArray();
             while (reader.Read())
@@ -187,14 +263,14 @@ namespace Neo.Json
                     case JsonTokenType.EndArray:
                         return array;
                     default:
-                        array.Add(Read(ref reader, skipReading: true));
+                        array.Add(Read(ref reader, checks, skipReading: true));
                         break;
                 }
             }
             throw new FormatException("Unterminated array");
         }
 
-        private static JObject ReadObject(ref Utf8JsonReader reader)
+        private static JObject ReadObject(ref Utf8JsonReader reader, JsonNumberChecks checks)
         {
             JObject obj = new();
             while (reader.Read())
@@ -208,7 +284,7 @@ namespace Neo.Json
                         if (obj.Properties.ContainsKey(name))
                             throw new FormatException($"Duplicate property name: {name}");
 
-                        var value = Read(ref reader);
+                        var value = Read(ref reader, checks);
                         obj.Properties.Add(name, value);
                         break;
                     default:
@@ -309,6 +385,11 @@ namespace Neo.Json
         }
 
         public static implicit operator JToken(double value)
+        {
+            return (JNumber)value;
+        }
+
+        public static implicit operator JToken(BigInteger value)
         {
             return (JNumber)value;
         }

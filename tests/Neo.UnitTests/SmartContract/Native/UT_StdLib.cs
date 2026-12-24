@@ -372,6 +372,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "null");
 
                 using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+                Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
                 engine.LoadScript(script.ToArray());
 
                 Assert.AreEqual(VMState.HALT, engine.Execute());
@@ -427,6 +428,56 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual(VMState.FAULT, engine.Execute());
                 Assert.IsEmpty(engine.ResultStack);
             }
+        }
+
+        [TestMethod]
+        [DataRow("1e-400")]
+        [DataRow("-1e-400")]
+        [DataRow("1e-100000")]
+        [DataRow("[{\"value\":-1E-400}]")]
+        public void Json_Deserialize_RejectsNonzeroUnderflowAtIara(string json)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
+
+            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+            Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
+            oldEngine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, oldEngine.Execute());
+
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsEmpty(engine.ResultStack);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Json_Deserialize_PreservesLargeNumbersAndZero(bool iara)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "0e-400");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "9.05E+28");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "1e16");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "-9007199254740992");
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", "{\"a\":1e20}");
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(iara, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(BigInteger.Pow(10, 20), engine.ResultStack.Pop<Map>()["a"].GetInteger());
+            Assert.AreEqual(-9007199254740992L, engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(BigInteger.Pow(10, 16), engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(905 * BigInteger.Pow(10, 26), engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(0, engine.ResultStack.Pop().GetInteger());
         }
 
         [TestMethod]
