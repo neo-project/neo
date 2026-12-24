@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
+using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
 using System.Linq;
@@ -121,6 +122,70 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(9u, false)]
+        [DataRow(10u, true)]
+        [DataRow(11u, true)]
+        public void GetDelete_KeyLengthLimitStartsAtIara(uint height, bool active)
+        {
+            _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(10u));
+            var block = TestUtils.MakeBlock(_snapshot, NativeContract.Ledger.CurrentHash(_snapshot), 0);
+            block.Header.Index = height;
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, block, TestProtocolSettings.Default);
+            Assert.AreEqual(active, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            var context = new StorageContext { Id = 1 };
+            var read = ApplicationEngine.AsReadOnly(context);
+            const int max = ApplicationEngine.MaxStorageKeySize;
+            foreach (int length in new[] { 0, max - 1, max, max + 1, 4096 })
+            {
+                var key = new byte[length];
+                var storageKey = new StorageKey { Id = context.Id, Key = key };
+                _snapshot.Add(storageKey, new StorageItem(new byte[] { 42 }));
+                Assert.AreEqual("context", Assert.ThrowsExactly<ArgumentException>(() => engine.Delete(read, key)).ParamName);
+                if (active && length > max)
+                {
+                    Assert.AreEqual("key", Assert.ThrowsExactly<ArgumentException>(() => engine.Get(read, key)).ParamName);
+                    Assert.AreEqual("key", Assert.ThrowsExactly<ArgumentException>(() => engine.Delete(context, key)).ParamName);
+                    Assert.AreEqual((byte)42, _snapshot[storageKey].Value.Span[0]);
+                }
+                else
+                {
+                    Assert.AreEqual((byte)42, engine.Get(read, key).Value.Span[0]);
+                    engine.Delete(context, key);
+                    Assert.IsNull(engine.Get(read, key));
+                    engine.Delete(context, key);
+                }
+            }
+        }
+
+        [TestMethod]
+        [DataRow(false, VMState.HALT)]
+        [DataRow(true, VMState.FAULT)]
+        public void GetDelete_OversizedMissingKeySyscalls(bool active, VMState expected)
+        {
+            if (active)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            foreach (var syscall in new[] { ApplicationEngine.System_Storage_Get, ApplicationEngine.System_Storage_Delete,
+                ApplicationEngine.System_Storage_Local_Get, ApplicationEngine.System_Storage_Local_Delete })
+            {
+                using var script = new ScriptBuilder();
+                if (syscall == ApplicationEngine.System_Storage_Get || syscall == ApplicationEngine.System_Storage_Delete)
+                    script.EmitSysCall(ApplicationEngine.System_Storage_GetContext);
+                script.EmitSysCall(syscall);
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+                engine.LoadScript(script.ToArray(), configureState: state => state.CallFlags = CallFlags.All);
+                _snapshot.AddContract(engine.CurrentScriptHash, TestUtils.GetContract());
+                engine.Push(new byte[ApplicationEngine.MaxStorageKeySize + 1]);
+
+                Assert.AreEqual(expected, engine.Execute(), syscall.Name);
+                if (active)
+                    Assert.AreEqual("key", ((ArgumentException)engine.FaultException.GetBaseException()).ParamName);
+                else if (syscall == ApplicationEngine.System_Storage_Get || syscall == ApplicationEngine.System_Storage_Local_Get)
+                    Assert.IsTrue(engine.ResultStack.Pop().IsNull);
+            }
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void Find_KeyLengthLimitStartsAtIara(bool iaraEnabled)
@@ -138,10 +203,12 @@ namespace Neo.UnitTests.SmartContract
 
             if (iaraEnabled)
             {
-                Assert.ThrowsExactly<ArgumentException>(() => engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], [], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None));
-                Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, [], new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None));
+                const string prefixError = "Prefix length 65 exceeds maximum allowed size of 64 bytes. (Parameter 'prefix')";
+                const string startError = "Combined prefix and start length 65 exceeds maximum allowed size of 64 bytes. (Parameter 'start')";
+                Assert.AreEqual(prefixError, Assert.ThrowsExactly<ArgumentException>(() => engine.Find(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None)).Message);
+                Assert.AreEqual(prefixError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize + 1], [], FindOptions.None)).Message);
+                Assert.AreEqual(startError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, new byte[ApplicationEngine.MaxStorageKeySize], [1], FindOptions.None)).Message);
+                Assert.AreEqual(startError, Assert.ThrowsExactly<ArgumentException>(() => engine.FindWithStart(context, [], new byte[ApplicationEngine.MaxStorageKeySize + 1], FindOptions.None)).Message);
             }
             else
             {

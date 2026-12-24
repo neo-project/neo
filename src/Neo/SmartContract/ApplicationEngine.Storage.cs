@@ -167,11 +167,18 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, ReadFromDiskPrice)]
         protected internal ReadOnlyMemory<byte>? Get(StorageContext context, byte[] key)
         {
+            ValidateStorageKeyLength(key.Length, "Key", nameof(key));
             return SnapshotCache.TryGet(new StorageKey
             {
                 Id = context.Id,
                 Key = key
             })?.Value;
+        }
+
+        private void ValidateStorageKeyLength(long length, string description, string paramName)
+        {
+            if (length > MaxStorageKeySize && IsHardforkEnabled(Hardfork.HF_Iara))
+                throw new ArgumentException($"{description} length {length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", paramName);
         }
 
         /// <summary>
@@ -198,7 +205,7 @@ namespace Neo.SmartContract
         protected internal IIterator Find(StorageContext context, byte[] prefix, FindOptions options)
         {
             var direction = ValidateFindOptions(options);
-            ValidateFindKeyLength(prefix);
+            ValidateStorageKeyLength(prefix.Length, "Prefix", nameof(prefix));
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             return new StorageIterator(SnapshotCache.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options);
         }
@@ -216,20 +223,14 @@ namespace Neo.SmartContract
         protected internal IIterator FindWithStart(StorageContext context, byte[] prefix, byte[] start, FindOptions options)
         {
             var direction = ValidateFindOptions(options);
-            ValidateFindKeyLength(prefix, start);
+            if (prefix.Length > MaxStorageKeySize)
+                ValidateStorageKeyLength(prefix.Length, "Prefix", nameof(prefix));
+            else
+                ValidateStorageKeyLength((long)prefix.Length + start.Length, "Combined prefix and start", nameof(start));
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             byte[] startKey = [.. prefixKey, .. start];
             var entries = SnapshotCache.Seek(startKey, direction).TakeWhile(p => p.Key.StartsWith(prefixKey));
             return new StorageIterator(entries.GetEnumerator(), prefix.Length, options);
-        }
-
-        private void ValidateFindKeyLength(byte[] prefix, byte[]? start = null)
-        {
-            if (prefix.Length > MaxStorageKeySize && IsHardforkEnabled(Hardfork.HF_Iara))
-                throw new ArgumentException($"Prefix length {prefix.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(prefix));
-            if (start is not null && prefix.Length <= MaxStorageKeySize &&
-                start.Length > MaxStorageKeySize - prefix.Length && IsHardforkEnabled(Hardfork.HF_Iara))
-                throw new ArgumentException($"Combined prefix and start length {prefix.Length + start.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(start));
         }
 
         /// <summary>
@@ -398,6 +399,7 @@ namespace Neo.SmartContract
         protected internal void Delete(StorageContext context, byte[] key)
         {
             if (context.IsReadOnly) throw new ArgumentException("StorageContext is read-only", nameof(context));
+            ValidateStorageKeyLength(key.Length, "Key", nameof(key));
             SnapshotCache.Delete(new StorageKey
             {
                 Id = context.Id,
