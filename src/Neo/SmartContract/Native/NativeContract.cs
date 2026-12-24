@@ -49,6 +49,8 @@ namespace Neo.SmartContract.Native
 
         private class NativeContractsCache
         {
+            // The outer key is the native contract ID. Each inner dictionary maps the byte offset
+            // of a System.Contract.CallNative SYSCALL in that contract's script to its method metadata.
             private readonly Dictionary<int, Dictionary<int, ContractMethodMetadata>> _methods = new();
 
             public Dictionary<int, ContractMethodMetadata> GetAllowedMethods(NativeContract native, ApplicationEngine engine)
