@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using static Neo.Json.Utility;
@@ -263,7 +264,15 @@ namespace Neo.Json
         /// <returns>The encoded JSON token.</returns>
         public string ToString(bool indented)
         {
-            return StrictUTF8.GetString(ToByteArray(indented));
+            ArrayBufferWriter<byte> buffer = new();
+            using Utf8JsonWriter writer = new(buffer, new JsonWriterOptions
+            {
+                Indented = indented,
+                SkipValidation = true
+            });
+            Write(writer);
+            writer.Flush();
+            return StrictUTF8.GetString(buffer.WrittenSpan);
         }
 
         internal abstract void Write(Utf8JsonWriter writer);
