@@ -176,9 +176,16 @@ namespace Neo.SmartContract
         {
             get
             {
-                if (_feeConsumed >= _feeAmount)
+                BigInteger left = _feeAmount - _feeConsumed;
+                for (var budget = CurrentContext?.GetState<ExecutionContextState>().ContractCallGasBudget; budget is not null; budget = budget.Parent)
+                {
+                    BigInteger budgetLeft = budget.Limit - budget.Consumed;
+                    if (budgetLeft < left)
+                        left = budgetLeft;
+                }
+                if (left <= 0)
                     return 0;
-                var left = (_feeAmount - _feeConsumed) / (FeeFactor * OpcodePriceMultiplier);
+                left /= FeeFactor * OpcodePriceMultiplier;
                 return left > long.MaxValue ? long.MaxValue : (long)left;
             }
         }

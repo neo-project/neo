@@ -26,6 +26,9 @@ the number of active bounded ancestors, itself bounded by VM invocation limits.
 Ordinary transaction fee accounting, call permissions, return values, and witness
 semantics are otherwise unchanged. In particular, dynamic scripts remain
 read-only and do not acquire a deployed contract's identity or additional flags.
+While a bounded call budget is active, `System.Runtime.GasLeft` reports the
+smallest remaining gas across the transaction budget and every active bounded
+call budget in the parent chain.
 
 Exhaustion faults the engine before the offending charge is applied. It is not a
 catchable, successful callback result, nor an isolated transaction. State effects

@@ -20,6 +20,7 @@ using Neo.VM;
 using System;
 using System.Numerics;
 using System.Text;
+using VMArray = Neo.VM.Types.Array;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -225,7 +226,7 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
             Assert.AreEqual(loop.ToScriptHash(), engine.CurrentScriptHash);
             Assert.IsLessThan(5_000_000L, engine.FeeConsumed);
-            Assert.IsGreaterThan(0L, engine.GasLeft);
+            Assert.IsLessThan(100L, engine.GasLeft);
         }
 
         [TestMethod]
@@ -296,7 +297,7 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(VMState.FAULT, engine.Execute());
             Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
             Assert.IsLessThan(5_000_000L, engine.FeeConsumed);
-            Assert.IsGreaterThan(0L, engine.GasLeft);
+            Assert.IsLessThan(100L, engine.GasLeft);
         }
 
         [TestMethod]
@@ -315,14 +316,284 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsGreaterThan(0L, engine.GasLeft);
         }
 
-        private static void EmitLoadedScript(ScriptBuilder script, byte[] loadedScript)
+        [TestMethod]
+        public void CallWithGasLimit_GasLeftReturnsBoundedBudgetRemaining()
+        {
+            const long txGas = 1000_00000000L;
+            const long budgetLimit = 1_000_000L;
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+            using var calleeScript = new ScriptBuilder();
+            calleeScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            calleeScript.Emit(OpCode.RET);
+            var callee = AddContract(snapshot, calleeScript.ToArray(), "left", ContractParameterType.Integer);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: txGas);
+            using var caller = new ScriptBuilder();
+            EmitBoundedCall(caller, callee.Hash, "left", CallFlags.ReadOnly, budgetLimit);
+            caller.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            engine.LoadScript(caller.ToArray());
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(2, engine.ResultStack.Count);
+            long callerGasLeft = (long)engine.ResultStack.Pop().GetInteger();
+            long calleeGasLeft = (long)engine.ResultStack.Pop().GetInteger();
+
+            Assert.IsGreaterThan(0L, calleeGasLeft);
+            Assert.IsLessThan(budgetLimit, calleeGasLeft);
+            Assert.IsGreaterThan(999_00000000L, callerGasLeft);
+        }
+
+        [TestMethod]
+        public void CallWithGasLimit_GasLeftNestedInnerLimitSmallerThanOuterRemaining()
+        {
+            const long txGas = 1000_00000000L;
+            const long outerBudget = 2_000_000L;
+            const long innerBudget = 500_000L;
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+
+            using var innerScript = new ScriptBuilder();
+            innerScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            innerScript.Emit(OpCode.RET);
+            var inner = AddContract(snapshot, innerScript.ToArray(), "left", ContractParameterType.Integer);
+
+            using var outerScript = new ScriptBuilder();
+            EmitBoundedCall(outerScript, inner.Hash, "left", CallFlags.ReadOnly, innerBudget);
+            outerScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            outerScript.EmitPush(2);
+            outerScript.Emit(OpCode.PACK);
+            outerScript.Emit(OpCode.RET);
+            var outer = AddContract(snapshot, outerScript.ToArray(), "nested", ContractParameterType.Array);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: txGas);
+            using var root = new ScriptBuilder();
+            EmitBoundedCall(root, outer.Hash, "nested", CallFlags.ReadOnly, outerBudget);
+            root.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            engine.LoadScript(root.ToArray());
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(2, engine.ResultStack.Count);
+            long rootGasLeft = (long)engine.ResultStack.Pop().GetInteger();
+            var nestedResults = (VMArray)engine.ResultStack.Pop();
+            Assert.AreEqual(2, nestedResults.Count);
+            // PACK pops LIFO: outerGasLeft is index 0, innerGasLeft is index 1.
+            long outerGasLeft = (long)nestedResults[0].GetInteger();
+            long innerGasLeft = (long)nestedResults[1].GetInteger();
+
+            Assert.IsGreaterThan(0L, innerGasLeft);
+            Assert.IsLessThan(innerBudget, innerGasLeft);
+            Assert.IsGreaterThan(innerBudget, outerGasLeft);
+            Assert.IsLessThan(outerBudget, outerGasLeft);
+            Assert.IsGreaterThan(999_00000000L, rootGasLeft);
+        }
+
+        [TestMethod]
+        public void CallWithGasLimit_GasLeftRespectsSmallestRemainingAcrossParentChainAndTransaction()
+        {
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+            BigInteger datoshiToFemto = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+
+            // Case 1: Outer remaining < inner limit (direct budget chain + GasLeft syscall).
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 1000_00000000L))
+            {
+                using var script = new ScriptBuilder();
+                script.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+                script.Emit(OpCode.RET);
+                engine.LoadScript(script.ToArray());
+
+                var outer = new ContractCallGasBudget(new BigInteger(500_000L) * datoshiToFemto, null)
+                {
+                    Consumed = new BigInteger(200_000L) * datoshiToFemto
+                };
+                var inner = new ContractCallGasBudget(new BigInteger(1_000_000L) * datoshiToFemto, outer);
+                engine.CurrentContext.GetState<ExecutionContextState>().ContractCallGasBudget = inner;
+
+                // Before executing anything: outer remaining (300_000) < inner remaining (1_000_000) < tx remaining.
+                Assert.AreEqual(300_000L, engine.GasLeft);
+
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                long observedGasLeft = (long)engine.ResultStack.Pop().GetInteger();
+                Assert.IsGreaterThan(0L, observedGasLeft);
+                Assert.IsLessThan(300_000L, observedGasLeft);
+            }
+
+            // Case 2: Inner remaining < outer remaining < tx remaining.
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 1000_00000000L))
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                var outer = new ContractCallGasBudget(new BigInteger(1_000_000L) * datoshiToFemto, null);
+                var inner = new ContractCallGasBudget(new BigInteger(250_000L) * datoshiToFemto, outer);
+                engine.CurrentContext.GetState<ExecutionContextState>().ContractCallGasBudget = inner;
+
+                Assert.AreEqual(250_000L, engine.GasLeft);
+            }
+
+            // Case 3: Transaction remaining < both outer and inner remaining.
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 50_000L))
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                var outer = new ContractCallGasBudget(new BigInteger(500_000L) * datoshiToFemto, null);
+                var inner = new ContractCallGasBudget(new BigInteger(250_000L) * datoshiToFemto, outer);
+                engine.CurrentContext.GetState<ExecutionContextState>().ContractCallGasBudget = inner;
+
+                Assert.AreEqual(50_000L, engine.GasLeft);
+            }
+
+            // Case 4: Sub-datoshi remainder floors to whole datoshi; exhausted ancestor clamps to 0.
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 1000_00000000L))
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                var outer = new ContractCallGasBudget(new BigInteger(10L) * datoshiToFemto, null)
+                {
+                    Consumed = BigInteger.One
+                };
+                var inner = new ContractCallGasBudget(new BigInteger(100L) * datoshiToFemto, outer);
+                engine.CurrentContext.GetState<ExecutionContextState>().ContractCallGasBudget = inner;
+
+                // 10 datoshi - 1 femtoGAS floors to 9 datoshi.
+                Assert.AreEqual(9L, engine.GasLeft);
+
+                outer.Consumed = outer.Limit - BigInteger.One;
+                Assert.AreEqual(0L, engine.GasLeft);
+
+                outer.Consumed = outer.Limit + BigInteger.One;
+                Assert.AreEqual(0L, engine.GasLeft);
+            }
+
+            // Case 5: Nested CallWithGasLimit rejects inner limit > outer remaining at syscall time.
+            var innerCallee = AddContract(snapshot, [(byte)OpCode.PUSH1, (byte)OpCode.RET], "value", ContractParameterType.Boolean);
+            using var outerCallerScript = new ScriptBuilder();
+            EmitBoundedCall(outerCallerScript, innerCallee.Hash, "value", CallFlags.ReadOnly, 900_000L);
+            var outerCaller = AddContract(snapshot, outerCallerScript.ToArray(), "call", ContractParameterType.Boolean);
+
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 1000_00000000L))
+            using (var root = new ScriptBuilder())
+            {
+                // Outer budget is 1_000_000; after outer pays CallWithGasLimit dispatch + disk read (~270k),
+                // remaining outer budget (~730k) is less than inner limit (900_000).
+                EmitBoundedCall(root, outerCaller.Hash, "call", CallFlags.ReadOnly, 1_000_000L);
+                engine.LoadScript(root.ToArray());
+
+                Assert.AreEqual(VMState.FAULT, engine.Execute());
+                Assert.Contains("The bounded contract call gas limit exceeds its parent gas limit.", engine.FaultException?.ToString() ?? string.Empty);
+            }
+        }
+
+        [TestMethod]
+        public void CallWithGasLimit_CalleeLoopingWhileGasLeftAboveReserveHaltsCleanly()
+        {
+            const long txGas = 1000_00000000L;
+            const long boundedBudget = 5_000_000L;
+            const long reserve = 100_000L;
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+
+            // Callee:
+            //   long iterations = 0;
+            //   while (Runtime.GasLeft >= reserve) iterations++;
+            //   return [Runtime.GasLeft, iterations];
+            using var calleeScript = new ScriptBuilder();
+            calleeScript.Emit(OpCode.INITSLOT, [1, 0]);
+            calleeScript.Emit(OpCode.PUSH0);
+            calleeScript.Emit(OpCode.STLOC0);
+            int loopStart = calleeScript.Length;
+            calleeScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            calleeScript.EmitPush(reserve);
+            calleeScript.Emit(OpCode.LT);
+            // Jump over: JMPIF (2) + LDLOC0 (1) + INC (1) + STLOC0 (1) + JMP (2) = 7 bytes.
+            calleeScript.Emit(OpCode.JMPIF, [7]);
+            calleeScript.Emit(OpCode.LDLOC0);
+            calleeScript.Emit(OpCode.INC);
+            calleeScript.Emit(OpCode.STLOC0);
+            sbyte backOffset = checked((sbyte)(loopStart - calleeScript.Length));
+            calleeScript.Emit(OpCode.JMP, [unchecked((byte)backOffset)]);
+            calleeScript.Emit(OpCode.LDLOC0);
+            calleeScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            calleeScript.EmitPush(2);
+            calleeScript.Emit(OpCode.PACK);
+            calleeScript.Emit(OpCode.RET);
+            var callee = AddContract(snapshot, calleeScript.ToArray(), "work", ContractParameterType.Array);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: txGas);
+            using var caller = new ScriptBuilder();
+            EmitBoundedCall(caller, callee.Hash, "work", CallFlags.ReadOnly, boundedBudget);
+            engine.LoadScript(caller.ToArray());
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            var results = (VMArray)engine.ResultStack.Pop();
+            Assert.AreEqual(2, results.Count);
+            // PACK pops LIFO: finalGasLeft is index 0, iterations is index 1.
+            long finalGasLeft = (long)results[0].GetInteger();
+            long iterations = (long)results[1].GetInteger();
+
+            Assert.IsGreaterThan(100L, iterations);
+            Assert.IsGreaterThanOrEqualTo(0L, finalGasLeft);
+            Assert.IsLessThan(reserve, finalGasLeft);
+            Assert.IsLessThan(boundedBudget + 1_000_000L, engine.FeeConsumed);
+        }
+
+        [TestMethod]
+        public void CallWithGasLimit_GasLeftPropagatesToOrdinaryChildAndLoadedScript()
+        {
+            const long txGas = 1000_00000000L;
+            const long boundedBudget = 2_000_000L;
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+
+            using var leafScript = new ScriptBuilder();
+            leafScript.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+            leafScript.Emit(OpCode.RET);
+            byte[] leafBytes = leafScript.ToArray();
+            var leaf = AddContract(snapshot, leafBytes, "left", ContractParameterType.Integer);
+
+            using var middleScript = new ScriptBuilder();
+            EmitOrdinaryCall(middleScript, leaf.Hash, "left", CallFlags.ReadOnly);
+            EmitLoadedScript(middleScript, leafBytes, emitRet: false);
+            middleScript.EmitPush(2);
+            middleScript.Emit(OpCode.PACK);
+            middleScript.Emit(OpCode.RET);
+            var middle = AddContract(snapshot, middleScript.ToArray(), "dispatch", ContractParameterType.Array);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: txGas);
+            using var caller = new ScriptBuilder();
+            EmitBoundedCall(caller, middle.Hash, "dispatch", CallFlags.ReadOnly, boundedBudget);
+            engine.LoadScript(caller.ToArray());
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            var results = (VMArray)engine.ResultStack.Pop();
+            Assert.AreEqual(2, results.Count);
+            long loadedScriptGasLeft = (long)results[0].GetInteger();
+            long ordinaryChildGasLeft = (long)results[1].GetInteger();
+
+            Assert.IsGreaterThan(0L, ordinaryChildGasLeft);
+            Assert.IsLessThan(boundedBudget, ordinaryChildGasLeft);
+            Assert.IsGreaterThan(0L, loadedScriptGasLeft);
+            Assert.IsLessThan(ordinaryChildGasLeft, loadedScriptGasLeft);
+        }
+
+        [TestMethod]
+        public void GasLeft_BeforeSmartAccountActivation_Unchanged()
+        {
+            const long txGas = 100_000_000L;
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_GasLeft);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: txGas);
+            engine.LoadScript(script.ToArray());
+
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_SmartAccountV1));
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            long observedGasLeft = (long)engine.ResultStack.Pop().GetInteger();
+            Assert.AreEqual(txGas - engine.FeeConsumed, observedGasLeft);
+        }
+
+        private static void EmitLoadedScript(ScriptBuilder script, byte[] loadedScript, bool emitRet = true)
         {
             script.Emit(OpCode.PUSH0);
             script.Emit(OpCode.PACK);
             script.EmitPush(CallFlags.ReadOnly);
             script.EmitPush(loadedScript);
             script.EmitSysCall(ApplicationEngine.System_Runtime_LoadScript);
-            script.Emit(OpCode.RET);
+            if (emitRet)
+                script.Emit(OpCode.RET);
         }
 
         private static DataCache ActivateSmartAccount(DataCache snapshot, uint height = 0)
