@@ -216,7 +216,7 @@ namespace Neo.UnitTests.SmartContract
                     }
                 }
             }
-            Assert.AreEqual(27, tested);
+            Assert.AreEqual(29, tested);
         }
     }
 }
