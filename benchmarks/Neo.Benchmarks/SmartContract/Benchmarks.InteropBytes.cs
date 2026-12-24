@@ -64,8 +64,12 @@ namespace Neo.Benchmark.SmartContract
             {
                 Header = new Header
                 {
-                    Index = 1, Timestamp = 1, PrevHash = NativeContract.Ledger.CurrentHash(_snapshot),
-                    MerkleRoot = UInt256.Zero, NextConsensus = UInt160.Zero, Witness = Witness.Empty
+                    Index = 1,
+                    Timestamp = 1,
+                    PrevHash = NativeContract.Ledger.CurrentHash(_snapshot),
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
                 },
                 Transactions = []
             };
