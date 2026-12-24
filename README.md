@@ -64,19 +64,6 @@
       src=".github/images/youtube-logo.png"
       width="32px">
   </a>
-  &nbsp;
-  <!--How to get a link? -->
-  <a href="https://neo.org/">
-      <img
-      src=".github/images/we-chat-logo.png"
-      width="25px">
-  </a>
-  &nbsp;
-  <a href="https://weibo.com/neosmarteconomy">
-      <img
-      src=".github/images/weibo-logo.png"
-      width="28px">
-  </a>
 </p>
 <p align="center">
   <a href="https://github.com/neo-project/neo/releases">
@@ -88,7 +75,7 @@
   <a href="https://deepwiki.com/neo-project/neo">
     <img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki.">
   </a>
-  <a href="https://github.com/neo-project/neo/blob/master/LICENSE">
+  <a href="https://github.com/neo-project/neo/blob/master-n4/LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License.">
   </a>
 </p>
@@ -159,17 +146,17 @@ An overview of the project folders can be seen below.
 
 |Folder|Content|
 |---|---|
-|[/src/neo/Cryptography/](https://github.com/neo-project/neo/tree/master/src/Neo/Cryptography)|General cryptography implementation, including ECC.|
-|[/src/neo/IO/](https://github.com/neo-project/neo/tree/master/src/Neo/IO)|Data structures used for caching and collection interaction.|
-|[/src/neo/Ledger/](https://github.com/neo-project/neo/tree/master/src/Neo/Ledger)|Classes responsible for the state control, including the `MemoryPool` and `Blockchain`.|
-|[/src/neo/Network/](https://github.com/neo-project/neo/tree/master/src/Neo/Network)|Peer-to-peer protocol implementation.|
-|[/src/neo/Persistence/](https://github.com/neo-project/neo/tree/master/src/Neo/Persistence)|Classes used to allow other classes to access application state.|
-|[/src/neo/Plugins/](https://github.com/neo-project/neo/tree/master/src/Neo/Plugins)|Interfaces used to extend Neo, including the storage interface.|
-|[/src/neo/SmartContract/](https://github.com/neo-project/neo/tree/master/src/Neo/SmartContract)|Native contracts, `ApplicationEngine`, `InteropService` and other smart-contract related classes.|
-|[/src/neo/Wallets/](https://github.com/neo-project/neo/tree/master/src/Neo/Wallets)|Wallet and account implementation.|
-|[/src/Neo.Extensions/](https://github.com/neo-project/neo/tree/master/src/Neo.Extensions)| Extensions to expand the existing functionality.|
-|[/src/Neo.Json/](https://github.com/neo-project/neo/tree/master/src/Neo.Json)| Neo's JSON specification.|
-|[/tests/](https://github.com/neo-project/neo/tree/master/tests)|All unit tests.|
+|[/src/neo/Cryptography/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Cryptography)|General cryptography implementation, including ECC.|
+|[/src/neo/IO/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/IO)|Data structures used for caching and collection interaction.|
+|[/src/neo/Ledger/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Ledger)|Classes responsible for the state control, including the `MemoryPool` and `Blockchain`.|
+|[/src/neo/Network/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Network)|Peer-to-peer protocol implementation.|
+|[/src/neo/Persistence/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Persistence)|Classes used to allow other classes to access application state.|
+|[/src/neo/Plugins/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Plugins)|Interfaces used to extend Neo, including the storage interface.|
+|[/src/neo/SmartContract/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/SmartContract)|Native contracts, `ApplicationEngine`, `InteropService` and other smart-contract related classes.|
+|[/src/neo/Wallets/](https://github.com/neo-project/neo/tree/master-n3/src/Neo/Wallets)|Wallet and account implementation.|
+|[/src/Neo.Extensions/](https://github.com/neo-project/neo/tree/master-n3/src/Neo.Extensions)| Extensions to expand the existing functionality.|
+|[/src/Neo.Json/](https://github.com/neo-project/neo/tree/master-n3/src/Neo.Json)| Neo's JSON specification.|
+|[/tests/](https://github.com/neo-project/neo/tree/master-n3/tests)|All unit tests.|
 
 ## Related projects
 Code references are provided for all platform building blocks. That includes the base library, the VM, a command line application and the compiler.
@@ -197,17 +184,17 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
 
 ### Branch Rules
 
-- **`master`** - The NEO-4 development branch.
+- **`master-n4`** - The NEO-4 development branch.
 - **`master-n3`** - The NEO-3 development branch.
 
 ### Pull Request Guidelines
 
-**Important**: All pull requests must be based on the `master` or/and `master-n3` branch.
+**Important**: All pull requests must be based on the `master-n4` or/and `master-n3` branch.
 
-1. **Fork the repository** and create your feature branch from `master` or/and `master-n3`:
+1. **Fork the repository** and create your feature branch from `master-n4` or/and `master-n3`:
    ```bash
-   git checkout master-n3 # or git checkout master
-   git pull origin master-n3 # or git pull origin master
+   git checkout master-n3 # or git checkout master-n4
+   git pull origin master-n3 # or git pull origin master-n4
    git checkout -b feature/your-feature-name # or bugfix/your-bugfix-name
    ```
 
@@ -220,12 +207,12 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
    git commit -m "feature: add new feature description" # or bugfix: fix bug description
    ```
 
-5. **Push to your fork** and create a pull request against the `master` or/and `master-n3` branch:
+5. **Push to your fork** and create a pull request against the `master-n4` or/and `master-n3` branch:
    ```bash
    git push origin feature/your-feature-name # or bugfix/your-bugfix-name
    ```
 
-6. **Create a Pull Request** targeting the `master` or/and `master-n3` branch with:
+6. **Create a Pull Request** targeting the `master-n4` or/and `master-n3` branch with:
    - Clear title and description
    - Reference to any related issues
    - Summary of changes made
@@ -233,12 +220,12 @@ We welcome contributions to the Neo project! To ensure a smooth collaboration pr
 ### Development Workflow
 
 ```
-feature, bugfix, etc. → master or/and master-n3 → release-vX.Y
+feature, bugfix, etc. → master-n4 or/and master-n3 → release-vX.Y
 hotfix → release-vX.Y
 ```
 
-- Feature branches are merged into `master` or/and `master-n3`.
-- Create a release branch from `master` or/and `master-n3` periodically.
+- Feature branches are merged into `master-n4` or/and `master-n3`.
+- Create a release branch from `master-n4` or/and `master-n3` periodically.
 - Only hotfix branches are merged into release branches.
 
 For more detailed contribution guidelines, please check our documentation or reach out to the maintainers.

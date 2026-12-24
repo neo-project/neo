@@ -73,12 +73,6 @@ namespace Neo.SmartContract
         public readonly IVerifiable Verifiable;
 
         /// <summary>
-        /// The snapshot used to read data.
-        /// </summary>
-        [Obsolete("Use SnapshotCache instead")]
-        public DataCache Snapshot => SnapshotCache;
-
-        /// <summary>
         /// The snapshotcache <see cref="SnapshotCache"/> used to read data.
         /// </summary>
         public readonly DataCache SnapshotCache;
@@ -303,7 +297,11 @@ namespace Neo.SmartContract
                 if (h256 != verifiable.Hash) throw new FormatException($"json['hash']({hash}) != {verifiable.Hash}");
             }
 
-            var context = new ContractParametersContext(snapshot, verifiable, (uint)json["network"]!.GetInt32());
+            var network = json["network"]!.GetNumber();
+            if (network % 1 != 0 || network < 0 || network > uint.MaxValue)
+                throw new FormatException($"json['network']({network}) is not a valid network magic");
+
+            var context = new ContractParametersContext(snapshot, verifiable, (uint)network);
             foreach (var (key, value) in ((JObject)json["items"]!).Properties)
             {
                 context.ContextItems.Add(UInt160.Parse(key), new ContextItem((JObject)value!));

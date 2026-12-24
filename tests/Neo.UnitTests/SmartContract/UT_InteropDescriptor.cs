@@ -32,7 +32,7 @@ namespace Neo.UnitTests.SmartContract
             {
                 Name = "System.Runtime.Log",
                 Handler = method,
-                FixedPrice = 1 << 15,
+                Prices = [new(null, (1 << 15) * ApplicationEngine.OpcodePriceMultiplier)],
                 RequiredCallFlags = CallFlags.AllowNotify
             };
 
@@ -50,17 +50,34 @@ namespace Neo.UnitTests.SmartContract
             {
                 Name = "Test.Method",
                 Handler = method,
-                FixedPrice = 0,
+                Prices = [new(null, 0)],
                 RequiredCallFlags = CallFlags.None,
                 Hardfork = Hardfork.HF_Aspidochelone
             };
 
             Assert.HasCount(1, descriptor.Parameters);
             Assert.AreEqual(typeof(int), descriptor.Parameters[0].Type);
-            Assert.AreEqual(0, descriptor.FixedPrice);
+            Assert.AreEqual(0, descriptor.Prices[^1].Value);
             Assert.AreEqual(CallFlags.None, descriptor.RequiredCallFlags);
             Assert.AreEqual(Hardfork.HF_Aspidochelone, descriptor.Hardfork);
             Assert.AreSame(method, descriptor.Handler);
+        }
+
+        [TestMethod]
+        public void GetPrice_SelectsLatestEnabledHardfork()
+        {
+            var method = typeof(UT_InteropDescriptor).GetMethod(nameof(SampleHandler), BindingFlags.Public | BindingFlags.Static)!;
+            var descriptor = new InteropDescriptor
+            {
+                Name = "Test.Method",
+                Handler = method,
+                Prices = [new(Hardfork.HF_Huyao, 3), new(Hardfork.HF_Faun, 2), new(null, 1)],
+                RequiredCallFlags = CallFlags.None
+            };
+
+            Assert.AreEqual(1, descriptor.GetPrice(_ => false));
+            Assert.AreEqual(2, descriptor.GetPrice(hardfork => hardfork == Hardfork.HF_Faun));
+            Assert.AreEqual(3, descriptor.GetPrice(_ => true));
         }
     }
 }

@@ -23,7 +23,6 @@ ancestor budgets after that dispatch cost. Limits are converted to the engine's
 internal units with exact integer arithmetic. Budget checks are proportional to
 the number of active bounded ancestors, itself bounded by VM invocation limits.
 
-Transaction fee whitelisting does not exempt execution from a callback budget.
 Ordinary transaction fee accounting, call permissions, return values, and witness
 semantics are otherwise unchanged. In particular, dynamic scripts remain
 read-only and do not acquire a deployed contract's identity or additional flags.

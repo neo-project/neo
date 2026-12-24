@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Json;
 using Neo.Wallets.NEP6;
+using System;
 
 namespace Neo.UnitTests.Wallets.NEP6
 {
@@ -57,6 +58,24 @@ namespace Neo.UnitTests.Wallets.NEP6
             Assert.AreEqual(ScryptParameters.Default.N, uut2.N);
             Assert.AreEqual(ScryptParameters.Default.R, uut2.R);
             Assert.AreEqual(ScryptParameters.Default.P, uut2.P);
+        }
+
+        [TestMethod]
+        [DataRow("n")]
+        [DataRow("r")]
+        [DataRow("p")]
+        public void Test_ScryptParameters_FromJson_MissingRequiredField(string field)
+        {
+            var json = new JObject()
+            {
+                ["n"] = 16384,
+                ["r"] = 8,
+                ["p"] = 8
+            };
+            json.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => ScryptParameters.FromJson(json));
+            Assert.Contains($"'{field}'", ex.Message);
         }
 
         [TestMethod]

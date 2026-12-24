@@ -217,6 +217,19 @@ namespace Neo.Ledger
             }
         }
 
+        internal UInt256[] GetVerifiedTransactionHashes()
+        {
+            _txRwLock.EnterReadLock();
+            try
+            {
+                return _unsortedTransactions.Keys.ToArray();
+            }
+            finally
+            {
+                _txRwLock.ExitReadLock();
+            }
+        }
+
         /// <summary>
         /// Gets both the verified and the unverified transactions in the <see cref="MemoryPool"/>.
         /// </summary>
@@ -228,8 +241,8 @@ namespace Neo.Ledger
             _txRwLock.EnterReadLock();
             try
             {
-                verifiedTransactions = _sortedTransactions.Reverse().Select(p => p.Tx).ToArray();
-                unverifiedTransactions = _unverifiedSortedTransactions.Reverse().Select(p => p.Tx).ToArray();
+                verifiedTransactions = GetSortedTransactions(_sortedTransactions);
+                unverifiedTransactions = GetSortedTransactions(_unverifiedSortedTransactions);
             }
             finally
             {
@@ -246,25 +259,27 @@ namespace Neo.Ledger
             _txRwLock.EnterReadLock();
             try
             {
-                if (count < 0)
-                {
-                    // Return all results
-                    return _sortedTransactions
-                        .Reverse()
-                        .Select(p => p.Tx)
-                        .ToArray();
-                }
-
-                return _sortedTransactions
-                    .Reverse()
-                    .Take(count)
-                    .Select(p => p.Tx)
-                    .ToArray();
+                return GetSortedTransactions(_sortedTransactions, count);
             }
             finally
             {
                 _txRwLock.ExitReadLock();
             }
+        }
+
+        private static Transaction[] GetSortedTransactions(SortedSet<PoolItem> pool, int count = -1)
+        {
+            var length = count < 0 ? pool.Count : Math.Min(count, pool.Count);
+            if (length == 0) return [];
+
+            var transactions = new Transaction[length];
+            var index = 0;
+            foreach (var item in pool.Reverse())
+            {
+                transactions[index++] = item.Tx;
+                if (index == length) break;
+            }
+            return transactions;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -400,8 +415,6 @@ namespace Neo.Ledger
         /// <returns>True if transaction fits the pool, otherwise false.</returns>
         private bool CheckConflicts(Transaction tx, out List<PoolItem> conflictsList)
         {
-            var payer = GetPayer(tx, out var isSponsored);
-            UInt160 author = isSponsored ? payer.Secondary! : payer.Primary;
             conflictsList = new();
             long conflictsFeeSum = 0;
             // Step 1: check if `tx` was in Conflicts attributes of unsorted transactions.
@@ -410,7 +423,7 @@ namespace Neo.Ledger
                 foreach (var hash in conflicting)
                 {
                     var unsortedTx = _unsortedTransactions[hash];
-                    if (ContainsAccount(unsortedTx.Tx.Signers, author))
+                    if (HasCommonSigner(tx.Signers, unsortedTx.Tx.Signers))
                         conflictsFeeSum += unsortedTx.Tx.NetworkFee;
                     conflictsList.Add(unsortedTx);
                 }
@@ -553,7 +566,7 @@ namespace Neo.Ledger
                 foreach (var t in block.Transactions)
                     persisted.Add(t.Hash);
                 var stale = new List<UInt256>();
-                foreach (var item in _sortedTransactions)
+                foreach (var item in _sortedTransactions.Concat(_unverifiedSortedTransactions))
                 {
                     if ((conflicts.TryGetValue(item.Tx.Hash, out var signersList) && HasCommonAccount(signersList, item.Tx.Signers)) || ContainsPersistedConflict(item.Tx, persisted))
                     {

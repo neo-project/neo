@@ -23,6 +23,7 @@ namespace Neo.SmartContract.Native
         public CallFlags RequiredCallFlags { get; init; }
         public long CpuFee { get; init; }
         public long StorageFee { get; init; }
+        public bool CommitteeOnly { get; init; }
         public Hardfork? ActiveIn { get; init; } = null;
         public Hardfork? DeprecatedIn { get; init; } = null;
 

@@ -9,7 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Newtonsoft.Json;
+using System.Text.Json;
 
 namespace Neo.Json.UnitTests
 {
@@ -71,8 +71,8 @@ namespace Neo.Json.UnitTests
         [TestMethod]
         public void TestSerializationAndDeserialization()
         {
-            string serialized = JsonConvert.SerializeObject(jTrue);
-            var deserialized = JsonConvert.DeserializeObject<JBoolean>(serialized);
+            string serialized = JsonSerializer.Serialize(jTrue);
+            var deserialized = JsonSerializer.Deserialize<JBoolean>(serialized);
             Assert.AreEqual(jTrue, deserialized);
         }
 
@@ -85,6 +85,14 @@ namespace Neo.Json.UnitTests
             Assert.IsTrue(jFalse.Equals(new JBoolean()));
             Assert.IsTrue(jFalse == new JBoolean());
             Assert.AreEqual(jFalse.ToString(), jFalse.GetBoolean().ToString().ToLowerInvariant());
+
+            JBoolean nullJBoolean = null;
+            Assert.IsFalse(jTrue == null);
+            Assert.IsTrue(jTrue != null);
+            Assert.IsFalse(null == jFalse);
+            Assert.IsTrue(null != jFalse);
+            Assert.IsTrue(nullJBoolean == null);
+            Assert.IsFalse(nullJBoolean != null);
         }
     }
 }

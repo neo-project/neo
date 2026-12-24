@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Network.P2P;
+using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
@@ -20,6 +21,7 @@ using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.Wallets;
 using System;
+using System.Buffers.Binary;
 using System.Linq;
 
 namespace Neo.UnitTests.SmartContract
@@ -58,8 +60,8 @@ namespace Neo.UnitTests.SmartContract
             var pubkey2 = key2.PublicKey;
             var signature2 = Crypto.Sign(message, key2);
 
-            var pubkeys = new[] { pubkey1.EncodePoint(false), pubkey2.EncodePoint(false) };
-            var signatures = new[] { signature1, signature2 };
+            ReadOnlyMemory<byte>[] pubkeys = [pubkey1.EncodePoint(false), pubkey2.EncodePoint(false)];
+            ReadOnlyMemory<byte>[] signatures = [signature1, signature2];
             Assert.IsTrue(engine.CheckMultisig(pubkeys, signatures));
 
             pubkeys = [];
@@ -76,6 +78,39 @@ namespace Neo.UnitTests.SmartContract
             pubkeys = [pubkey1.EncodePoint(false), new byte[70]];
             signatures = [signature1, signature2];
             Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig(pubkeys, signatures));
+        }
+
+        [TestMethod]
+        public void TestCrypto_CheckMultiSig_ValidatesAllKeysFromIara()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var message = tx.GetSignData(TestProtocolSettings.Default.Network);
+            var key1 = new KeyPair(Enumerable.Repeat((byte)0x01, 32).ToArray());
+            var key2 = new KeyPair(Enumerable.Repeat((byte)0x02, 32).ToArray());
+            var pubkey1 = key1.PublicKey.EncodePoint(true);
+            var pubkey2 = key2.PublicKey.EncodePoint(true);
+            var invalidPubkey = new byte[] { 0xff, 0x00, 0x11 };
+            var offCurvePubkey = new byte[65];
+            offCurvePubkey[0] = 0x04;
+            var signature1 = Crypto.Sign(message, key1);
+            var signature2 = Crypto.Sign(message, key2);
+
+            using var oldEngine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
+            Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [signature1, signature2]));
+            Assert.IsFalse(oldEngine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [new byte[64], new byte[64]]));
+
+            var snapshot = _snapshotCache.CloneCache();
+            var iaraKey = StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, "Iara"u8.ToArray());
+            snapshot.Add(iaraKey, new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: TestProtocolSettings.Default);
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(engine.CheckMultisig([pubkey1, pubkey2], [signature1, signature2]));
+            Assert.IsFalse(engine.CheckMultisig([pubkey1, pubkey2], [signature2, signature1]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, invalidPubkey, pubkey2], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, offCurvePubkey], [signature1, signature2]));
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig([pubkey1, pubkey2, invalidPubkey], [new byte[64], new byte[64]]));
         }
 
         [TestMethod]
@@ -126,6 +161,40 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(1u, VMState.HALT)]
+        [DataRow(2u, VMState.FAULT)]
+        public void TestContract_Create_CollidingPermissionsAtHuyao(uint huyaoHeight, VMState expectedState)
+        {
+            byte[] firstBytes = new byte[UInt160.Length];
+            BinaryPrimitives.WriteUInt64LittleEndian(firstBytes, 0x00000000_00000001UL);
+            byte[] secondBytes = new byte[UInt160.Length];
+            BinaryPrimitives.WriteUInt64LittleEndian(secondBytes, 0x00000001_00000000UL);
+
+            var manifest = TestUtils.CreateDefaultManifest();
+            manifest.Permissions =
+            [
+                new() { Contract = ContractPermissionDescriptor.Create(new UInt160(firstBytes)), Methods = WildcardContainer<string>.CreateWildcard() },
+                new() { Contract = ContractPermissionDescriptor.Create(new UInt160(secondBytes)), Methods = WildcardContainer<string>.CreateWildcard() }
+            ];
+
+            var nef = new NefFile { Script = new byte[] { (byte)OpCode.RET }, Source = string.Empty, Compiler = "", Tokens = [] };
+            nef.CheckSum = NefFile.ComputeChecksum(nef);
+
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.ContractManagement.Hash, "deploy", nef.ToArray(), manifest.ToJson().ToByteArray(false), null);
+            var tx = new Transaction { Signers = [new() { Account = UInt160.Zero }], Attributes = [], Witnesses = null! };
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyaoHeight)
+            };
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: settings, gas: 200_00000000);
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(expectedState, engine.Execute(), engine.FaultException?.ToString());
+        }
+
+        [TestMethod]
         public void TestContract_Update()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
@@ -167,7 +236,7 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(1, ret.UpdateCounter);
             Assert.AreEqual(state.Id, ret.Id);
             Assert.AreEqual(manifest.ToJson().ToString(), ret.Manifest.ToJson().ToString());
-            Assert.AreEqual(nef.Script.Span.ToHexString().ToString(), ret.Script.Span.ToHexString());
+            Assert.AreEqual(((ReadOnlyMemory<byte>)nef.Script).Span.ToHexString().ToString(), ((ReadOnlyMemory<byte>)ret.Script).Span.ToHexString());
         }
 
         [TestMethod]
@@ -227,7 +296,7 @@ namespace Neo.UnitTests.SmartContract
                 IsReadOnly = false
             }, [0x01], FindOptions.ValuesOnly);
             iterator.Next();
-            var ele = iterator.Value();
+            var ele = iterator.Value(out _);
             Assert.AreEqual(storageItem.Value.Span.ToHexString(), ele.GetSpan().ToHexString());
         }
     }

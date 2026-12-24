@@ -12,10 +12,13 @@
 using Akka.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
+using Neo.IO;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.VM;
 using System;
+using System.Buffers.Binary;
+using System.IO;
 using System.Linq;
 
 namespace Neo.UnitTests.Network.P2P
@@ -23,6 +26,13 @@ namespace Neo.UnitTests.Network.P2P
     [TestClass]
     public class UT_Message
     {
+        private sealed class EmptyPayload : ISerializable
+        {
+            public int Size => 0;
+            public void Deserialize(ref MemoryReader reader) { }
+            public void Serialize(BinaryWriter writer) { }
+        }
+
         [TestMethod]
         public void Serialize_Deserialize()
         {
@@ -185,6 +195,119 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void OversizedTransactionPayload_IsRejectedBeforeDeserialization()
+        {
+            var payload = new byte[Transaction.MaxTransactionSize + 1];
+            foreach (bool compressed in new[] { false, true })
+            {
+                ReadOnlyMemory<byte> encoded = compressed ? payload.AsSpan().CompressLz4() : payload;
+                var buffer = new byte[7 + encoded.Length];
+                buffer[0] = compressed ? (byte)MessageFlags.Compressed : (byte)MessageFlags.None;
+                buffer[1] = (byte)MessageCommand.Transaction;
+                buffer[2] = 0xFE;
+                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(3, 4), encoded.Length);
+                encoded.Span.CopyTo(buffer.AsSpan(7));
+
+                var exception = Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+                Assert.Contains(compressed ? "out of range" : "payload size exceeds the maximum", exception.Message);
+            }
+        }
+
+        [TestMethod]
+        public void ParsedPayloadWithTrailingBytes_IsRejected()
+        {
+            var raw = PingPayload.Create(uint.MaxValue).ToArray().Concat(new byte[128]).ToArray();
+            foreach (bool compressed in new[] { false, true })
+            {
+                ReadOnlyMemory<byte> encoded = compressed ? raw.AsSpan().CompressLz4() : raw;
+                var buffer = new byte[7 + encoded.Length];
+                buffer[0] = compressed ? (byte)MessageFlags.Compressed : (byte)MessageFlags.None;
+                buffer[1] = (byte)MessageCommand.Ping;
+                buffer[2] = 0xFE;
+                BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(3, 4), encoded.Length);
+                encoded.Span.CopyTo(buffer.AsSpan(7));
+
+                var exception = Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+                Assert.Contains("trailing bytes", exception.Message);
+            }
+        }
+
+        [TestMethod]
+        public void PayloadlessCommandWithData_IsRejected()
+        {
+            foreach (var command in new[]
+            {
+                MessageCommand.Verack,
+                MessageCommand.GetAddr,
+                MessageCommand.Mempool,
+                MessageCommand.Reject,
+                MessageCommand.FilterClear,
+                MessageCommand.Alert
+            })
+            {
+                Assert.ThrowsExactly<FormatException>(() =>
+                    Message.Create(command, PingPayload.Create(uint.MaxValue)));
+
+                var buffer = new byte[]
+                {
+                    (byte)MessageFlags.None,
+                    (byte)command,
+                    1,
+                    0
+                };
+
+                var exception = Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+                Assert.Contains("must not contain a payload", exception.Message);
+            }
+        }
+
+        [TestMethod]
+        public void PayloadlessCommandWithEmptySerializable_IsAccepted()
+        {
+            var message = Message.Create(MessageCommand.GetAddr, new EmptyPayload());
+            var buffer = message.ToArray();
+            var length = Message.TryDeserialize(ByteString.CopyFrom(buffer), out var copy);
+
+            Assert.AreEqual(buffer.Length, length);
+            Assert.IsNotNull(copy);
+            Assert.IsNull(copy.Payload);
+        }
+
+        [TestMethod]
+        public void CommandWithMissingPayload_IsRejected()
+        {
+            var buffer = new byte[]
+            {
+                (byte)MessageFlags.None,
+                (byte)MessageCommand.Ping,
+                0
+            };
+
+            Assert.ThrowsExactly<FormatException>(() =>
+                Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+        }
+
+        [TestMethod]
+        public void CompressedMessageWithoutData_IsRejected()
+        {
+            foreach (var command in new[] { MessageCommand.GetAddr, MessageCommand.Ping })
+            {
+                var buffer = new byte[]
+                {
+                    (byte)MessageFlags.Compressed,
+                    (byte)command,
+                    0
+                };
+
+                Assert.ThrowsExactly<FormatException>(() =>
+                    Message.TryDeserialize(ByteString.CopyFrom(buffer), out _));
+            }
+        }
+
+        [TestMethod]
         public void ToArray_RespectsAllowCompression()
         {
             // Build a payload large enough that Message.Create will compress it.
@@ -224,7 +347,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsFalse(copy.Flags.HasFlag(MessageFlags.Compressed));
             Assert.AreEqual(MessageCommand.Transaction, copy.Command);
             Assert.IsInstanceOfType<Transaction>(copy.Payload);
-            Assert.HasCount(100, ((Transaction)copy.Payload).Script.Span.ToArray());
+            Assert.AreEqual(100, ((Transaction)copy.Payload).Script.Length);
         }
 
         [TestMethod]

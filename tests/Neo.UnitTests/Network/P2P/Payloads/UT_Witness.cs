@@ -169,5 +169,42 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(0, w2.VerificationScript.Length);
             Assert.IsFalse(ReferenceEquals(w1, w2));
         }
+
+        [TestMethod]
+        public void TestEquals()
+        {
+            var witness = new Witness
+            {
+                InvocationScript = new byte[] { 0x01, 0x02 },
+                VerificationScript = new byte[] { 0x03, 0x04 }
+            };
+
+            // The same witness
+            Assert.IsTrue(witness.Equals(witness));
+
+            // Another witness with the same scripts
+            var copy = witness.ToArray().AsSerializable<Witness>();
+            Assert.IsFalse(ReferenceEquals(witness, copy));
+            Assert.IsTrue(witness.Equals(copy));
+            Assert.IsTrue(witness.Equals((object)copy));
+            Assert.AreEqual(witness.GetHashCode(), copy.GetHashCode());
+
+            // Another witness with another invocation script
+            Assert.IsFalse(witness.Equals(new Witness
+            {
+                InvocationScript = new byte[] { 0x01, 0x03 },
+                VerificationScript = witness.VerificationScript
+            }));
+
+            // Another witness with another verification script
+            Assert.IsFalse(witness.Equals(new Witness
+            {
+                InvocationScript = witness.InvocationScript,
+                VerificationScript = new byte[] { 0x05, 0x06 }
+            }));
+
+            // No witness
+            Assert.IsFalse(witness.Equals(null));
+        }
     }
 }

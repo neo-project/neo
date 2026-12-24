@@ -40,6 +40,9 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
+        // A block is expected again for each block the task management keeps track of for the node, which
+        // are as many as an inventory holds at most; the oldest are forgotten beyond that.
+        private readonly HashSetCache<UInt256> _expectedRepeats = new(InvPayload.MaxHashesCount);
         private bool _verack = false;
         private BloomFilter? _bloomFilter;
 
@@ -204,22 +207,24 @@ namespace Neo.Network.P2P
 
         private void OnGetBlockByIndexMessageReceived(GetBlockByIndexPayload payload)
         {
+            if (!CanQueueBulkMessage) return;
             var snapshot = _system.StoreView;
             uint count = payload.Count == -1 ? InvPayload.MaxHashesCount : Math.Min((uint)payload.Count, InvPayload.MaxHashesCount);
             for (uint i = payload.IndexStart, max = payload.IndexStart + count; i < max; i++)
             {
+                if (!CanQueueBulkMessage) return;
                 Block? block = NativeContract.Ledger.GetBlock(snapshot, i);
                 if (block == null)
                     break;
 
                 if (_bloomFilter == null)
                 {
-                    EnqueueMessage(Message.Create(MessageCommand.Block, block));
+                    if (!EnqueueMessage(Message.Create(MessageCommand.Block, block))) return;
                 }
                 else
                 {
                     BitArray flags = new(block.Transactions.Select(_bloomFilter.Test).ToArray());
-                    EnqueueMessage(Message.Create(MessageCommand.MerkleBlock, MerkleBlockPayload.Create(block, flags)));
+                    if (!EnqueueMessage(Message.Create(MessageCommand.MerkleBlock, MerkleBlockPayload.Create(block, flags)))) return;
                 }
             }
         }
@@ -233,15 +238,19 @@ namespace Neo.Network.P2P
         /// <param name="payload">The payload containing the requested information.</param>
         private void OnGetDataMessageReceived(InvPayload payload)
         {
+            if (!CanQueueBulkMessage) return;
             var snapshot = _system.StoreView;
             var notFound = new List<UInt256>();
-            foreach (var hash in payload.Hashes.Where(_sentHashes.TryAdd))
+            foreach (var hash in payload.Hashes.Distinct())
             {
+                if (!CanQueueBulkMessage) return;
+                if (_sentHashes.Contains(hash)) continue;
+                Message? response = null;
                 switch (payload.Type)
                 {
                     case InventoryType.TX:
                         if (_system.MemPool.TryGetValue(hash, out Transaction? tx))
-                            EnqueueMessage(Message.Create(MessageCommand.Transaction, tx));
+                            response = Message.Create(MessageCommand.Transaction, tx);
                         else
                             notFound.Add(hash);
                         break;
@@ -251,12 +260,12 @@ namespace Neo.Network.P2P
                         {
                             if (_bloomFilter == null)
                             {
-                                EnqueueMessage(Message.Create(MessageCommand.Block, block));
+                                response = Message.Create(MessageCommand.Block, block);
                             }
                             else
                             {
                                 BitArray flags = new(block.Transactions.Select(p => _bloomFilter.Test(p)).ToArray());
-                                EnqueueMessage(Message.Create(MessageCommand.MerkleBlock, MerkleBlockPayload.Create(block, flags)));
+                                response = Message.Create(MessageCommand.MerkleBlock, MerkleBlockPayload.Create(block, flags));
                             }
                         }
                         else
@@ -266,15 +275,25 @@ namespace Neo.Network.P2P
                         break;
                     default:
                         if (_system.RelayCache.TryGet(hash, out IInventory inventory))
-                            EnqueueMessage(Message.Create((MessageCommand)payload.Type, inventory));
+                            response = Message.Create((MessageCommand)payload.Type, inventory);
                         break;
+                }
+                if (response != null)
+                {
+                    if (!EnqueueMessage(response)) break;
+                    _sentHashes.TryAdd(hash);
                 }
             }
 
             if (notFound.Count > 0)
             {
                 foreach (InvPayload entry in InvPayload.CreateGroup(payload.Type, notFound))
-                    EnqueueMessage(Message.Create(MessageCommand.NotFound, entry));
+                {
+                    if (IsDisconnected) return;
+                    if (!EnqueueMessage(Message.Create(MessageCommand.NotFound, entry))) return;
+                    foreach (var hash in entry.Hashes)
+                        _sentHashes.TryAdd(hash);
+                }
             }
         }
 
@@ -313,7 +332,13 @@ namespace Neo.Network.P2P
 
         private void OnInventoryReceived(IInventory inventory)
         {
-            if (!_knownHashes.TryAdd(inventory.Hash)) return;
+            if (!_knownHashes.TryAdd(inventory.Hash))
+            {
+                // The hash of a block leaves its witness out, so a node can be asked for the same block
+                // again when the copy kept for the hash failed by its witness: one more copy of a block
+                // that was asked for again is accepted, and verified like any other one.
+                if (inventory is not Block || !_expectedRepeats.Remove(inventory.Hash)) return;
+            }
             _pendingKnownHashes.Remove(inventory.Hash);
             _system.TaskManager.Tell(inventory);
             switch (inventory)
@@ -335,7 +360,8 @@ namespace Neo.Network.P2P
                         break;
                     }
                     UpdateLastBlockIndex(block.Index);
-                    _system.Blockchain.Tell(block);
+                    // The node that sent the block is told with it, so that the result of a block invalid by its witness alone is applied to this node.
+                    _system.Blockchain.Tell(block, Self);
                     break;
                 default:
                     _system.Blockchain.Tell(inventory);
@@ -376,8 +402,11 @@ namespace Neo.Network.P2P
 
         private void OnMemPoolMessageReceived()
         {
-            foreach (InvPayload payload in InvPayload.CreateGroup(InventoryType.TX, _system.MemPool.GetVerifiedTransactions().Select(p => p.Hash).ToArray()))
-                EnqueueMessage(Message.Create(MessageCommand.Inv, payload));
+            foreach (InvPayload payload in InvPayload.CreateGroup(InventoryType.TX, _system.MemPool.GetVerifiedTransactionHashes()))
+            {
+                if (IsDisconnected) return;
+                if (!EnqueueMessage(Message.Create(MessageCommand.Inv, payload))) return;
+            }
         }
 
         private void OnPingMessageReceived(PingPayload payload)

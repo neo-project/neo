@@ -156,6 +156,24 @@ namespace Neo.UnitTests.Wallets.NEP6
         }
 
         [TestMethod]
+        [DataRow("version")]
+        [DataRow("scrypt")]
+        [DataRow("accounts")]
+        public void TestConstructorWithJObject_MissingRequiredField(string field)
+        {
+            JObject wallet = new();
+            wallet["name"] = "test";
+            wallet["version"] = Version.Parse("1.0").ToString();
+            wallet["scrypt"] = ScryptParameters.Default.ToJson();
+            wallet["accounts"] = new JArray();
+            wallet["extra"] = new JObject();
+            wallet.Properties.Remove(field);
+
+            var ex = Assert.ThrowsExactly<FormatException>(() => new NEP6Wallet(null, "123", TestProtocolSettings.Default, wallet));
+            Assert.Contains($"'{field}'", ex.Message);
+        }
+
+        [TestMethod]
         public void TestGetName()
         {
             Assert.AreEqual("noname", uut.Name);
@@ -375,6 +393,35 @@ namespace Neo.UnitTests.Wallets.NEP6
             uut.Import(nep2key, "123", 2, 1, 1);
             result = uut.Contains(testScriptHash);
             Assert.IsTrue(result);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestImportNep2UsesWalletPassword(bool defaultScrypt)
+        {
+            if (defaultScrypt) File.Delete(wPath);
+            var wallet = new NEP6Wallet(wPath, "wallet-password", TestProtocolSettings.Default);
+            var importedKey = keyPair.Export("import-passphrase", TestProtocolSettings.Default.AddressVersion, 2, 1, 1);
+
+            var account = wallet.Import(importedKey, "import-passphrase", 2, 1, 1);
+            wallet.Save();
+
+            var reopened = new NEP6Wallet(wPath, "wallet-password", TestProtocolSettings.Default);
+            Assert.AreSequenceEqual(keyPair.PrivateKey, reopened.GetAccount(account.ScriptHash).GetKey().PrivateKey);
+
+            var locked = new NEP6Wallet(wPath, null, TestProtocolSettings.Default);
+            Assert.IsFalse(locked.VerifyPassword("import-passphrase"));
+            Assert.IsTrue(locked.VerifyPassword("wallet-password"));
+        }
+
+        [TestMethod]
+        public void TestImportNep2RequiresWalletPassword()
+        {
+            var wallet = new NEP6Wallet(wPath, null, TestProtocolSettings.Default);
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => wallet.Import(nep2key, "123", 2, 1, 1));
+            Assert.IsFalse(wallet.Contains(testScriptHash));
         }
 
         [TestMethod]

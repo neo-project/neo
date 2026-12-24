@@ -31,12 +31,15 @@ namespace Neo.SmartContract.Native
         private const byte Prefix_CurrentBlock = 12;
         private const byte Prefix_Block = 5;
         private const byte Prefix_Transaction = 11;
+        private const byte Prefix_LastHeaderWithScript = 13;
 
         private readonly StorageKey _currentBlock;
+        private readonly StorageKey _lastHeaderWithScript;
 
         internal LedgerContract() : base()
         {
             _currentBlock = CreateStorageKey(Prefix_CurrentBlock);
+            _lastHeaderWithScript = CreateStorageKey(Prefix_LastHeaderWithScript);
         }
 
         internal override ContractTask OnPersistAsync(ApplicationEngine engine)
@@ -70,6 +73,11 @@ namespace Neo.SmartContract.Native
                 }
             }
 
+            // Header verification uses the block version even when the local Iara schedule differs.
+            // Keep the last v1 header with a script for subsequent scriptless headers.
+            if (engine.PersistingBlock.Version == 1 && !engine.PersistingBlock.Header.Witness.VerificationScript.IsEmpty)
+                engine.SnapshotCache.GetAndChange(_lastHeaderWithScript, () => new StorageItem())!.Value = engine.PersistingBlock.Hash.ToArray();
+
             engine.SetState(transactions);
             return ContractTask.CompletedTask;
         }
@@ -84,11 +92,30 @@ namespace Neo.SmartContract.Native
             return ContractTask.CompletedTask;
         }
 
+        internal void UpdateTransactionVMState(DataCache snapshot, UInt256 hash, VMState state)
+        {
+            var key = CreateStorageKey(Prefix_Transaction, hash);
+            snapshot.GetAndChange(key)!.GetInteroperable<TransactionState>().State = state;
+        }
+
         internal bool Initialized(DataCache snapshot)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
 
             return snapshot.Find(CreateStorageKey(Prefix_Block)).Any();
+        }
+
+        /// <summary>
+        /// Gets the last persisted version 1 header whose witness carries the verification script.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <returns>The header, or <see langword="null"/> when none is recorded.</returns>
+        public Header? GetLastHeaderWithScript(IReadOnlyStore snapshot)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            if (!snapshot.TryGet(_lastHeaderWithScript, out var item)) return null;
+            return GetTrimmedBlock(snapshot, new UInt256(item.Value.Span))?.Header;
         }
 
         /// <summary>
@@ -101,9 +128,7 @@ namespace Neo.SmartContract.Native
         /// <returns>Whether the block is traceable.</returns>
         private bool IsTraceableBlock(ApplicationEngine engine, uint index)
         {
-            var mtb = engine.ProtocolSettings.MaxTraceableBlocks;
-            if (engine.IsHardforkEnabled(Hardfork.HF_Echidna))
-                mtb = Policy.GetMaxTraceableBlocks(engine.SnapshotCache);
+            var mtb = Policy.GetMaxTraceableBlocksOrDefault(engine.SnapshotCache, engine.ProtocolSettings);
             return IsTraceableBlock(engine.SnapshotCache, index, mtb);
         }
 

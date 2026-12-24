@@ -18,6 +18,7 @@ using Neo.Json;
 using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
@@ -79,11 +80,16 @@ namespace Neo.UnitTests.SmartContract.Native
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             using ScriptBuilder script = new();
             script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", g1);
+            script.Emit(OpCode.DUP);
+            script.EmitPush(1);
+            script.Emit(OpCode.PACK);
+            EmitAppCallNoArgs(script, NativeContract.CryptoLib.Hash, "bls12381Serialize", CallFlags.ReadOnly);
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
                 settings: TestProtocolSettings.Default);
             engine.LoadScript(script.ToArray());
             Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreSequenceEqual(g1, engine.ResultStack.Pop().GetSpan().ToArray());
             var result = engine.ResultStack.Pop();
             Assert.AreEqual(s_g1Hex, result.GetInterface<G1Affine>().ToCompressed().ToHexString());
         }
@@ -101,6 +107,29 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(VMState.HALT, engine.Execute());
             var result = engine.ResultStack.Pop();
             Assert.AreEqual(s_g2Hex, result.GetInterface<G2Affine>().ToCompressed().ToHexString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestG2Identity(bool iara)
+        {
+            byte[] identity = new byte[96];
+            identity[0] = 0xc0;
+
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
+                    new StorageItem(0u));
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", identity);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(iara ? VMState.HALT : VMState.FAULT, engine.Execute());
+            if (iara)
+                Assert.AreSequenceEqual(identity, engine.ResultStack.Pop().GetInterface<G2Affine>().ToCompressed());
         }
 
         [TestMethod]
@@ -1077,6 +1106,134 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        [DataRow("sha256", "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")]
+        [DataRow("ripemd160", "108f07b8382412612c048d07d13f814118445acd")]
+        [DataRow("keccak256", "1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8")]
+        [DataRow("murmur32", "e1d2dbe2")]
+        public void HashThroughScript(string method, string expected)
+        {
+            var data = "hello"u8.ToArray();
+            object[] args = method == "murmur32" ? [data, 42] : [data];
+            var result = InvokeCryptoLib(Hardfork.HF_Huyao, method, args);
+            Assert.AreSequenceEqual(expected.HexToBytes(), result.GetSpan().ToArray());
+        }
+
+        [TestMethod]
+        [DataRow(Hardfork.HF_Echidna, "RecoverSecp256K1V0")]
+        [DataRow(Hardfork.HF_Huyao, "RecoverSecp256K1V1")]
+        public void RecoverSecp256K1ThroughScript(Hardfork fork, string handler)
+        {
+            var hash = "5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0".HexToBytes();
+            var signature = ("45c0b7f8c09a9e1f1cea0c25785594427b6bf8f9f878a8af0b1abbb48e16d092" +
+                "0d8becd0c220f67c51217eecfd7184ef0732481c843857e6bc7fc095c4f6b78801").HexToBytes();
+            var expected = "034a071e8a6e10aada2b8cf39fa3b5fb3400b04e99ea8ae64ceea1a977dbeaf5d5".HexToBytes();
+
+            var result = InvokeCryptoLib(fork, "recoverSecp256K1", [hash, signature], handler);
+            Assert.AreSequenceEqual(expected, result.GetSpan().ToArray());
+        }
+
+        [TestMethod]
+        [DataRow(Hardfork.HF_Basilisk, "VerifyWithECDsaV0")]
+        [DataRow(Hardfork.HF_Cockatrice, "VerifyWithECDsaV1")]
+        [DataRow(Hardfork.HF_Gorgon, "VerifyWithECDsaV2")]
+        public void VerifyWithECDsaThroughScript(Hardfork fork, string handler)
+        {
+            var message = "hello"u8.ToArray();
+            var key = new KeyPair(Enumerable.Repeat((byte)1, 32).ToArray());
+            object[] args = [message, key.PublicKey.EncodePoint(true), Crypto.Sign(message, key), (int)NamedCurveHash.secp256r1SHA256];
+            Assert.IsTrue(InvokeCryptoLib(fork, "verifyWithECDsa", args, handler).GetBoolean());
+            message[0] ^= 1;
+            Assert.IsFalse(InvokeCryptoLib(fork, "verifyWithECDsa", args, handler).GetBoolean());
+        }
+
+        [TestMethod]
+        [DataRow(Hardfork.HF_Echidna, "VerifyWithEd25519V0")]
+        [DataRow(Hardfork.HF_Gorgon, "VerifyWithEd25519V1")]
+        public void VerifyWithEd25519ThroughScript(Hardfork fork, string handler)
+        {
+            var message = "hello"u8.ToArray();
+            var seed = new byte[32];
+            object[] args = [message, Ed25519.GetPublicKey(seed), Ed25519.Sign(seed, message)];
+            Assert.IsTrue(InvokeCryptoLib(fork, "verifyWithEd25519", args, handler).GetBoolean());
+            message[0] ^= 1;
+            Assert.IsFalse(InvokeCryptoLib(fork, "verifyWithEd25519", args, handler).GetBoolean());
+        }
+
+        private static VM.Types.StackItem InvokeCryptoLib(Hardfork fork, string method, object[] args, string handler = null)
+        {
+            var settings = CreateProtocolSettingsUpTo(fork);
+            using var system = new TestBlockchain.TestNeoSystem(settings);
+            using var snapshot = system.GetSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, method, CallFlags.ReadOnly, args);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings);
+            engine.LoadScript(script.ToArray());
+            if (handler != null)
+                Assert.AreEqual(handler, NativeContract.CryptoLib.GetContractMethods(engine).Values.Single(m => m.Name == method).Handler.Name);
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.IsEmpty(snapshot.GetChangeSet());
+            Assert.IsEmpty(engine.Notifications);
+            return engine.ResultStack.Pop();
+        }
+
+        [TestMethod]
+        [DataRow("sha256", new[] { "data" })]
+        [DataRow("ripemd160", new[] { "data" })]
+        [DataRow("keccak256", new[] { "data" })]
+        [DataRow("murmur32", new[] { "data", null })]
+        [DataRow("bls12381Deserialize", new[] { "data" })]
+        [DataRow("bls12381Mul", new[] { null, "mul", null })]
+        [DataRow("recoverSecp256K1", new[] { "messageHash", "signature" })]
+        [DataRow("verifyWithECDsa", new[] { "message", "pubkey", "signature", null })]
+        [DataRow("verifyWithEd25519", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithUovIsPkc", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithSQIsignI", new[] { "message", "pubkey", "signature" })]
+        [DataRow("verifyWithFalconPadded1024", new[] { "message", "pubkey", "signature" })]
+        public void ByteArrayArgumentsReuseVmMemory(string methodName, string[] names)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            var method = NativeContract.CryptoLib.GetContractMethods(engine).Values.Single(m => m.Name == methodName);
+            Assert.HasCount(names.Length, method.Parameters);
+
+            var bytes = new VM.Types.ByteString(new byte[66578].AsMemory(1, 66576));
+            var buffer = new VM.Types.Buffer(bytes.GetSpan());
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (names[i] is null) continue; // Non-byte argument.
+                var parameter = method.Parameters[i];
+                Assert.AreEqual(names[i], parameter.Name);
+                Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
+                Assert.AreEqual(bytes.Memory, (ReadOnlyMemory<byte>)engine.Convert(bytes, parameter));
+                Assert.AreEqual((ReadOnlyMemory<byte>)buffer.InnerBuffer, (ReadOnlyMemory<byte>)engine.Convert(buffer, parameter));
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.Convert(VM.Types.StackItem.Null, parameter));
+            }
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void Sha256DistinguishesNullFromEmpty(bool isNull)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "sha256", isNull ? null : Array.Empty<byte>());
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(isNull ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (isNull)
+                Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException);
+            else
+                Assert.AreSequenceEqual(Array.Empty<byte>().Sha256(), engine.ResultStack.Pop().GetSpan().ToArray());
+            Assert.IsEmpty(snapshot.GetChangeSet());
+            Assert.IsEmpty(engine.Notifications);
+        }
+
+        [TestMethod]
         public void TestVerifyWithECDsa()
         {
             byte[] privR1 = "6e63fda41e9e3aba9bb5696d58a75731f044a9bdc48fe546da571543b2fa460e".HexToBytes();
@@ -1117,25 +1274,24 @@ namespace Neo.UnitTests.SmartContract.Native
 
             var sign = Crypto.Sign(message, key, HashAlgorithm.SHA256);
 
-            // IndexOutOfRangeException, but should be FormatException
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, null!, sign, NamedCurveHash.secp256r1SHA256));
+            // Empty public keys are invalid EC point encodings.
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, null!, sign, NamedCurveHash.secp256r1SHA256));
 
-            // IndexOutOfRangeException, but should be FormatException
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, ReadOnlyMemory<byte>.Empty, sign, NamedCurveHash.secp256r1SHA256));
 
             // KeyNotFoundException, but should be ArgumentException
-            Assert.ThrowsExactly<NotSupportedException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [], sign, (NamedCurveHash)99));
+            Assert.ThrowsExactly<NotSupportedException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, ReadOnlyMemory<byte>.Empty, sign, (NamedCurveHash)99));
 
             // FormatException if the signature is empty
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, [0x01], sign, NamedCurveHash.secp256r1SHA256));
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), [], NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, new byte[] { 0x01 }, sign, NamedCurveHash.secp256r1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), ReadOnlyMemory<byte>.Empty, NamedCurveHash.secp256r1SHA256));
             bool ok = Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(true), sign, NamedCurveHash.secp256r1SHA256);
             Assert.IsTrue(ok);
 
             ok = Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(false), sign, NamedCurveHash.secp256r1SHA256);
             Assert.IsTrue(ok);
 
-            Assert.ThrowsExactly<ArgumentException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(false), sign, NamedCurveHash.secp256k1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, key.PublicKey.EncodePoint(false), sign, NamedCurveHash.secp256k1SHA256));
             // ArithmeticException, but should be ArgumentException
             byte[] invalidPublicKey = [0x03, .. Enumerable.Repeat<byte>(0x03, 32)];
             Assert.ThrowsExactly<ArithmeticException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithECDsaV2(message, invalidPublicKey, sign, NamedCurveHash.secp256k1SHA256));
@@ -1289,8 +1445,8 @@ namespace Neo.UnitTests.SmartContract.Native
             var privateKey = Ed25519.GenerateKeyPair();
             var publicKey = Ed25519.GetPublicKey(privateKey);
             var sign = Ed25519.Sign(privateKey, message);
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, [], sign));
-            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, []));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, ReadOnlyMemory<byte>.Empty, sign));
+            Assert.ThrowsExactly<FormatException>(() => Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, ReadOnlyMemory<byte>.Empty));
             bool ok = Neo.SmartContract.Native.CryptoLib.VerifyWithEd25519V1(message, publicKey, sign);
         }
 

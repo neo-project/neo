@@ -64,19 +64,14 @@ namespace Neo.SmartContract
         /// </summary>
         public CallFlags CallFlags { get; set; } = CallFlags.All;
 
-        [Obsolete("Use SnapshotCache instead")]
-        public DataCache? Snapshot => SnapshotCache;
-
         public DataCache? SnapshotCache { get; set; }
 
         public int NotificationCount { get; set; }
 
-        public bool IsDynamicCall { get; set; }
-
         /// <summary>
-        /// True if the execution is whitelisted by committee
+        /// The kind of call that created this context.
         /// </summary>
-        public bool WhiteListed { get; set; } = false;
+        public ExecutionContextCallType CallType { get; set; }
 
         /// <summary>
         /// The gas budget inherited by this context, or owned by this context when it is

@@ -11,7 +11,6 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
-using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
@@ -19,9 +18,8 @@ using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
-using System.Collections.Immutable;
 using System.Numerics;
-using System.Reflection;
+using System.Text;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -29,29 +27,23 @@ namespace Neo.UnitTests.SmartContract
     public class UT_ApplicationEngine_BoundedCall
     {
         [TestMethod]
-        [DataRow(0, false, false)]
-        [DataRow(0, true, false)]
-        [DataRow(1, false, false)]
-        [DataRow(1, true, false)]
-        [DataRow(3, false, false)]
-        [DataRow(3, true, false)]
-        [DataRow(0, false, true)]
-        [DataRow(0, true, true)]
-        [DataRow(1, false, true)]
-        [DataRow(1, true, true)]
-        [DataRow(3, false, true)]
-        [DataRow(3, true, true)]
-        public void AddFemtoGas_DoesNotAllocateForBudgetTraversal(int depth, bool whitelisted, bool applyFactor)
+        [DataRow(0, false)]
+        [DataRow(1, false)]
+        [DataRow(3, false)]
+        [DataRow(0, true)]
+        [DataRow(1, true)]
+        [DataRow(3, true)]
+        public void AddFemtoGas_DoesNotAllocateForBudgetTraversal(int depth, bool applyFactor)
         {
             const int warmupCount = 256;
             const int chargeCount = 4096;
             // Keep all BigInteger arithmetic inline so this measures traversal allocation.
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: SmartAccountSettings(), gas: 100);
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 100);
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
             var state = engine.CurrentContext.GetState<ExecutionContextState>();
             for (int i = 0; i < depth; i++)
                 state.ContractCallGasBudget = new ContractCallGasBudget(int.MaxValue, state.ContractCallGasBudget);
-            typeof(ApplicationEngine).GetField("_whitelisted", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(engine, whitelisted);
 
             for (int i = 0; i < warmupCount; i++)
                 engine.AddFemtoGas(BigInteger.One, applyFactor);
@@ -64,21 +56,19 @@ namespace Neo.UnitTests.SmartContract
             BigInteger expected = (warmupCount + chargeCount) * (applyFactor ? ApplicationEngine.FeeFactor : BigInteger.One);
             for (var budget = state.ContractCallGasBudget; budget is not null; budget = budget.Parent)
                 Assert.AreEqual(expected, budget.Consumed);
-            long expectedFee = whitelisted ? 0L : (long)expected.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+            long expectedFee = (long)expected.DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
             Assert.AreEqual(expectedFee, engine.FeeConsumed);
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void AddFemtoGas_RejectsAncestorExhaustionBeforeChargingAnyBudget(bool whitelisted)
+        public void AddFemtoGas_RejectsAncestorExhaustionBeforeChargingAnyBudget()
         {
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: SmartAccountSettings(), gas: 100);
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 100);
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
             var parent = new ContractCallGasBudget(5, null);
             var child = new ContractCallGasBudget(10, parent);
             engine.CurrentContext.GetState<ExecutionContextState>().ContractCallGasBudget = child;
-            typeof(ApplicationEngine).GetField("_whitelisted", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(engine, whitelisted);
             engine.AddFemtoGas(5, false);
             long feeBefore = engine.FeeConsumed;
 
@@ -93,7 +83,8 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void AddFemtoGas_PreservesBudgetChargesWhenTransactionGasIsExhausted()
         {
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: SmartAccountSettings(), gas: 0);
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 0);
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
             var parent = new ContractCallGasBudget(10, null);
             var child = new ContractCallGasBudget(10, parent);
@@ -116,19 +107,19 @@ namespace Neo.UnitTests.SmartContract
             EmitBoundedCall(script, UInt160.Zero, "test", CallFlags.ReadOnly, 1L);
             engine.LoadScript(script.ToArray());
 
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_SmartAccountV1));
             Assert.AreEqual(VMState.FAULT, engine.Execute());
         }
 
         [TestMethod]
         public void CallWithGasLimit_RejectsNonPositiveAndExcessiveLimits()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.RET }, "value", ContractParameterType.Boolean);
 
             foreach (long limit in new[] { 0L, -1L })
             {
-                using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: settings, gas: 10_000_000);
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 10_000_000);
                 using var script = new ScriptBuilder();
                 EmitBoundedCall(script, callee.Hash, "value", CallFlags.ReadOnly, limit);
                 engine.LoadScript(script.ToArray());
@@ -137,7 +128,7 @@ namespace Neo.UnitTests.SmartContract
                 Assert.Contains("The gas limit must be positive.", engine.FaultException?.ToString() ?? string.Empty);
             }
 
-            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: settings, gas: 10_000_000))
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), settings: TestProtocolSettings.Default, gas: 10_000_000))
             using (var script = new ScriptBuilder())
             {
                 EmitBoundedCall(script, callee.Hash, "value", CallFlags.ReadOnly, 10_000_001L);
@@ -151,11 +142,10 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CallWithGasLimit_StopsAnUnboundedCalleeWithoutConsumingTransactionBudget()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, new byte[] { (byte)OpCode.JMP, 0 }, "loop", ContractParameterType.Void);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 1000_00000000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 1000_00000000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, callee.Hash, "loop", CallFlags.ReadOnly, 1000L);
             engine.LoadScript(script.ToArray());
@@ -168,14 +158,13 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CallWithGasLimit_PropagatesBudgetThroughAnOrdinaryNestedCall()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, new byte[] { (byte)OpCode.JMP, 0 }, "loop", ContractParameterType.Void);
             using var outerScript = new ScriptBuilder();
             EmitOrdinaryCall(outerScript, callee.Hash, "loop", CallFlags.ReadOnly);
             var outer = AddContract(snapshot, outerScript.ToArray(), "call", ContractParameterType.Void);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 1000_00000000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 1000_00000000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, outer.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
             engine.LoadScript(script.ToArray());
@@ -186,35 +175,12 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void CallWithGasLimit_WhitelistedCalleeStillConsumesItsBudget()
-        {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
-            var callee = AddContract(snapshot, new byte[] { (byte)OpCode.JMP, 0 }, "loop", ContractParameterType.Void);
-
-            using (var setupEngine = CreateEngineWithCommitteeSigner(snapshot))
-            {
-                NativeContract.Policy.SetWhitelistFeeContract(setupEngine, callee.Hash, "loop", 0, 0);
-                setupEngine.SnapshotCache.Commit();
-            }
-
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 1000_00000000);
-            using var script = new ScriptBuilder();
-            EmitBoundedCall(script, callee.Hash, "loop", CallFlags.ReadOnly, 1000L);
-            engine.LoadScript(script.ToArray());
-
-            Assert.AreEqual(VMState.FAULT, engine.Execute());
-            Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
-        }
-
-        [TestMethod]
         public void CallWithGasLimit_PreservesTheCalleeReturnValue()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.RET }, "value", ContractParameterType.Boolean);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 1000_00000000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 1000_00000000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, callee.Hash, "value", CallFlags.ReadOnly, 100L);
             engine.LoadScript(script.ToArray());
@@ -226,14 +192,13 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CallWithGasLimit_NestedBoundedCallCannotExceedParentBudget()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, new byte[] { (byte)OpCode.JMP, 0 }, "loop", ContractParameterType.Void);
             using var outerScript = new ScriptBuilder();
             EmitBoundedCall(outerScript, callee.Hash, "loop", CallFlags.ReadOnly, 2_000_000L);
             var outer = AddContract(snapshot, outerScript.ToArray(), "call", ContractParameterType.Void);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 1000_00000000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 1000_00000000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, outer.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
             engine.LoadScript(script.ToArray());
@@ -245,13 +210,13 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CallWithGasLimit_PropagatesBudgetThroughRuntimeLoadScript()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             byte[] loop = [(byte)OpCode.JMP, 0];
             using var outerScript = new ScriptBuilder();
             EmitLoadedScript(outerScript, loop);
             var outer = AddContract(snapshot, outerScript.ToArray(), "call", ContractParameterType.Void);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: SmartAccountSettings(), gas: 5_000_000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 5_000_000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, outer.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
             engine.LoadScript(script.ToArray());
@@ -259,19 +224,20 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(VMState.FAULT, engine.Execute());
             Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
             Assert.AreEqual(loop.ToScriptHash(), engine.CurrentScriptHash);
+            Assert.IsLessThan(5_000_000L, engine.FeeConsumed);
             Assert.IsGreaterThan(0L, engine.GasLeft);
         }
 
         [TestMethod]
         public void CallWithGasLimit_PreservesLoadedScriptReturnAndCallerBudget()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             using var outerScript = new ScriptBuilder();
             EmitLoadedScript(outerScript, [(byte)OpCode.PUSH1, (byte)OpCode.RET]);
             var outer = AddContract(snapshot, outerScript.ToArray(), "call", ContractParameterType.Boolean);
             var callee = AddContract(snapshot, [(byte)OpCode.PUSH1, (byte)OpCode.RET], "value", ContractParameterType.Boolean);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: SmartAccountSettings(), gas: 10_000_000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 10_000_000);
             using var script = new ScriptBuilder();
             EmitBoundedCall(script, outer.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
             EmitOrdinaryCall(script, callee.Hash, "value", CallFlags.ReadOnly);
@@ -286,7 +252,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void CallWithGasLimit_PropagatesBudgetThroughContractInitialization()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             byte[] script = [(byte)OpCode.JMP, 0, (byte)OpCode.PUSH1, (byte)OpCode.RET];
             var manifest = new ContractManifest
             {
@@ -322,57 +288,30 @@ namespace Neo.UnitTests.SmartContract
             };
             var callee = AddContract(snapshot, script, manifest);
 
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: SmartAccountSettings(), gas: 5_000_000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 5_000_000);
             using var caller = new ScriptBuilder();
             EmitBoundedCall(caller, callee.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
             engine.LoadScript(caller.ToArray());
 
             Assert.AreEqual(VMState.FAULT, engine.Execute());
             Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
-            Assert.IsGreaterThan(0L, engine.GasLeft);
-        }
-
-        [TestMethod]
-        public void CallWithGasLimit_WhitelistedCallerCannotEscapeViaRuntimeLoadScript()
-        {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            using var outerScript = new ScriptBuilder();
-            EmitLoadedScript(outerScript, [(byte)OpCode.JMP, 0]);
-            var outer = AddContract(snapshot, outerScript.ToArray(), "call", ContractParameterType.Void);
-
-            using (var setupEngine = CreateEngineWithCommitteeSigner(snapshot))
-            {
-                NativeContract.Policy.SetWhitelistFeeContract(setupEngine, outer.Hash, "call", 0, 0);
-                setupEngine.SnapshotCache.Commit();
-            }
-
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: SmartAccountSettings(), gas: 10_000_000);
-            using var caller = new ScriptBuilder();
-            EmitBoundedCall(caller, outer.Hash, "call", CallFlags.ReadOnly, 2_000_000L);
-            engine.LoadScript(caller.ToArray());
-
-            Assert.AreEqual(VMState.FAULT, engine.Execute());
-            Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
-            Assert.AreEqual(new byte[] { (byte)OpCode.JMP, 0 }.ToScriptHash(), engine.CurrentScriptHash);
+            Assert.IsLessThan(5_000_000L, engine.FeeConsumed);
             Assert.IsGreaterThan(0L, engine.GasLeft);
         }
 
         [TestMethod]
         public void CallWithGasLimit_BoundsReturnInstructionAfterContextSwitch()
         {
-            var snapshot = TestBlockchain.GetTestSnapshotCache();
-            var settings = SmartAccountSettings() with
-            {
-                Hardforks = SmartAccountSettings().Hardforks.SetItem(Hardfork.HF_Huyao, 0)
-            };
+            var snapshot = ActivateSmartAccount(TestBlockchain.GetTestSnapshotCache());
             var callee = AddContract(snapshot, [(byte)OpCode.RET], "return", ContractParameterType.Void);
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 10_000_000);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default, gas: 10_000_000);
             using var caller = new ScriptBuilder();
             EmitBoundedCall(caller, callee.Hash, "return", CallFlags.ReadOnly, 1L);
             engine.LoadScript(caller.ToArray());
 
             Assert.AreEqual(VMState.FAULT, engine.Execute());
             Assert.AreEqual("The bounded contract call gas limit has been exhausted.", engine.FaultException?.Message);
+            Assert.IsLessThan(10_000_000L, engine.FeeConsumed);
             Assert.IsGreaterThan(0L, engine.GasLeft);
         }
 
@@ -386,12 +325,14 @@ namespace Neo.UnitTests.SmartContract
             script.Emit(OpCode.RET);
         }
 
-        private static ProtocolSettings SmartAccountSettings()
+        private static DataCache ActivateSmartAccount(DataCache snapshot, uint height = 0)
         {
-            return TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_SmartAccountV1, 0)
-            };
+            var key = StorageKey.Create(
+                NativeContract.Policy.Id,
+                25 /* Prefix_Hardfork */,
+                Encoding.UTF8.GetBytes(Hardforks.GetName(Hardfork.HF_SmartAccountV1)));
+            snapshot.GetAndChange(key, () => new StorageItem()).Set(height);
+            return snapshot;
         }
 
         private static ContractState AddContract(DataCache snapshot, byte[] script, string method, ContractParameterType returnType)
@@ -429,31 +370,6 @@ namespace Neo.UnitTests.SmartContract
             script.EmitPush(method);
             script.EmitPush(contract);
             script.EmitSysCall(ApplicationEngine.System_Contract_Call);
-        }
-
-        private static ApplicationEngine CreateEngineWithCommitteeSigner(DataCache snapshot)
-        {
-            var committee = NativeContract.NEO.GetCommittee(snapshot);
-            var committeeContract = Contract.CreateMultiSigContract((committee.Length / 2) + 1, committee);
-            var tx = new Neo.Network.P2P.Payloads.Transaction
-            {
-                Version = 0,
-                Nonce = 1,
-                Signers = [new() { Account = committeeContract.ScriptHash, Scopes = WitnessScope.Global }],
-                Attributes = [],
-                Witnesses = [new Witness { InvocationScript = new byte[1], VerificationScript = committeeContract.Script }],
-                Script = new byte[] { (byte)OpCode.NOP },
-                NetworkFee = 0,
-                SystemFee = 0,
-                ValidUntilBlock = 0
-            };
-            var settings = TestProtocolSettings.Default with
-            {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Gorgon, 1).SetItem(Hardfork.HF_Huyao, uint.MaxValue)
-            };
-            var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: settings);
-            engine.LoadScript(tx.Script);
-            return engine;
         }
     }
 }

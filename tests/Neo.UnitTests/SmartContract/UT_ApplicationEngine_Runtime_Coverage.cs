@@ -15,6 +15,7 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
 using Array = Neo.VM.Types.Array;
@@ -103,8 +104,13 @@ namespace Neo.UnitTests.SmartContract
         public void GetRandom_IncreasesFeeConsumed()
         {
             // GetRandom returns an unsigned BigInteger, so non-negativity is not a useful assert.
-            // Observable behavior: each call charges fee via AddFee.
-            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP }, gas: 100_0000_0000);
+            // Observable behavior: before Huyao each call charges fee via AddFee.
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.Remove(Hardfork.HF_Huyao)
+            };
+            using var engine = TestEngineRunner.Create(_snapshot, gas: 100_0000_0000, settings: settings);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
             var fee0 = engine.FeeConsumed;
             _ = engine.GetRandom();
             var fee1 = engine.FeeConsumed;
@@ -126,6 +132,25 @@ namespace Neo.UnitTests.SmartContract
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
                 engine.RuntimeLoadScript([(byte)OpCode.RET], (CallFlags)0xFF, new Array()));
+        }
+
+        [TestMethod]
+        public void RuntimeLoadScript_SetsLoadedScriptCallType()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
+            engine.RuntimeLoadScript([(byte)OpCode.RET], CallFlags.ReadOnly, new Array());
+            var callType = engine.CurrentContext!.GetState<ExecutionContextState>().CallType;
+            Assert.AreEqual(ExecutionContextCallType.LoadedScript, callType);
+            Assert.IsTrue(callType.HasFlag(ExecutionContextCallType.Dynamic));
+        }
+
+        [TestMethod]
+        public void CallContract_SetsDynamicAndNativeCallTypes()
+        {
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
+            engine.CallContract(NativeContract.NEO.Hash, "symbol", CallFlags.ReadOnly, new Array());
+            Assert.AreEqual(ExecutionContextCallType.Dynamic | ExecutionContextCallType.NativeContract,
+                engine.CurrentContext!.GetState<ExecutionContextState>().CallType);
         }
 
         [TestMethod]

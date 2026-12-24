@@ -32,6 +32,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
     [TestClass]
     public class UT_Transaction
     {
+        // The fee tests below check the network fee calculated with the pre-Huyao opcode prices.
+        private static readonly ProtocolSettings PreHuyaoSettings = TestProtocolSettings.Default with
+        {
+            Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+        };
+
         Transaction _uut;
 
         [TestInitialize]
@@ -43,7 +49,66 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void Script_Get()
         {
-            Assert.IsTrue(_uut.Script.IsEmpty);
+            Assert.AreEqual(0, _uut.Script.Length);
+        }
+
+        [TestMethod]
+        [DataRow(-1, false)]
+        [DataRow(0, false)]
+        [DataRow(1, false)]
+        [DataRow(-1, true)]
+        [DataRow(0, true)]
+        [DataRow(1, true)]
+        public void Deserialize_TransactionSizeLimit(int offset, bool inBlock)
+        {
+            var accounts = Enumerable.Range(1, 16)
+                .Select(i => new UInt160(new byte[] { (byte)i }.Concat(new byte[19]).ToArray())).ToArray();
+            var tx = new Transaction
+            {
+                Signers = accounts.Select(account => new Signer
+                {
+                    Account = account,
+                    Scopes = WitnessScope.CustomContracts,
+                    AllowedContracts = accounts
+                }).ToArray(),
+                Attributes = [],
+                Script = new byte[ushort.MaxValue],
+                Witnesses = accounts.Select(_ => new Witness
+                {
+                    InvocationScript = new byte[Witness.MaxInvocationScript],
+                    VerificationScript = new byte[Witness.MaxVerificationScript]
+                }).ToArray()
+            };
+            tx.Script = new byte[tx.Script.Length + Transaction.MaxTransactionSize + offset - tx.Size];
+            Assert.AreEqual(Transaction.MaxTransactionSize + offset, tx.Size);
+
+            if (inBlock)
+            {
+                var block = new Block
+                {
+                    Header = new Header
+                    {
+                        PrevHash = UInt256.Zero,
+                        MerkleRoot = tx.Hash,
+                        NextConsensus = UInt160.Zero,
+                        Witness = Witness.Empty
+                    },
+                    Transactions = [tx]
+                };
+                var bytes = block.ToArray();
+                if (offset > 0)
+                    Assert.ThrowsExactly<FormatException>(() => bytes.AsSerializable<Block>());
+                else
+                    Assert.AreSequenceEqual(bytes, bytes.AsSerializable<Block>().ToArray());
+            }
+            else
+            {
+                var bytes = tx.ToArray();
+                if (offset > 0)
+                    Assert.ThrowsExactly<FormatException>(() => bytes.AsSerializable<Transaction>());
+                else
+                    Assert.AreSequenceEqual(bytes, bytes.AsSerializable<Transaction>().ToArray());
+            }
         }
 
         [TestMethod]
@@ -70,12 +135,58 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         {
             byte[] val = TestUtils.GetByteArray(32, 0x42);
             _uut.Script = val;
-            var span = _uut.Script.Span;
-            Assert.AreEqual(32, span.Length);
-            for (int i = 0; i < val.Length; i++)
+            Assert.AreEqual(32, _uut.Script.Length);
+            Assert.IsTrue(_uut.Script.SequenceEqual(val));
+        }
+
+        [TestMethod]
+        public void Script_DeserializesNonStrictAndReusesStrictInstance()
+        {
+            var original = new Transaction
             {
-                Assert.AreEqual(val[i], span[i]);
-            }
+                Signers = [new() { Account = UInt160.Zero }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Witnesses = [Witness.Empty]
+            };
+            byte[] serialized = original.ToArray();
+            var tx = serialized.AsSerializable<Transaction>();
+            Assert.IsFalse(tx.Script.IsStrictMode);
+
+            var nonStrictScript = tx.Script;
+            var hash = tx.Hash;
+            int size = tx.Size;
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            Assert.IsTrue(tx.Script.IsStrictMode);
+            Assert.AreNotSame(nonStrictScript, tx.Script);
+            Assert.AreSame(hash, tx.Hash);
+            Assert.AreEqual(size, tx.Size);
+            Assert.AreSequenceEqual(serialized, tx.ToArray());
+
+            var strictScript = tx.Script;
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            Assert.AreSame(strictScript, tx.Script);
+            using var engine = new ExecutionEngine();
+            Assert.AreSame(strictScript, engine.LoadScript(tx.Script).Script);
+        }
+
+        [TestMethod]
+        public void Script_InvalidStrictValidationKeepsOriginal()
+        {
+            var tx = new Transaction
+            {
+                Signers = [new() { Account = UInt160.Zero }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.PUSHDATA1 },
+                Witnesses = [Witness.Empty]
+            };
+            var script = tx.Script;
+            var hash = tx.Hash;
+
+            Assert.AreEqual(VerifyResult.InvalidScript, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            Assert.AreSame(script, tx.Script);
+            Assert.IsFalse(tx.Script.IsStrictMode);
+            Assert.AreSame(hash, tx.Hash);
         }
 
         [TestMethod]
@@ -133,8 +244,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsMultiSigContract()
         {
-            var walletA = TestUtils.GenerateTestWallet("123");
-            var walletB = TestUtils.GenerateTestWallet("123");
+            var walletA = TestUtils.GenerateTestWallet("123", PreHuyaoSettings);
+            var walletB = TestUtils.GenerateTestWallet("123", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
 
             var a = walletA.CreateAccount();
@@ -218,7 +329,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsSignatureContractDetailed()
         {
-            var wallet = TestUtils.GenerateTestWallet("123");
+            var wallet = TestUtils.GenerateTestWallet("123", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -327,7 +438,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsSignatureContract_TestScope_Global()
         {
-            var wallet = TestUtils.GenerateTestWallet("");
+            var wallet = TestUtils.GenerateTestWallet("", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -413,7 +524,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsSignatureContract_TestScope_CurrentHash_GAS()
         {
-            var wallet = TestUtils.GenerateTestWallet("");
+            var wallet = TestUtils.GenerateTestWallet("", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -499,7 +610,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsSignatureContract_TestScope_CalledByEntry_Plus_GAS()
         {
-            var wallet = TestUtils.GenerateTestWallet("");
+            var wallet = TestUtils.GenerateTestWallet("", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -636,7 +747,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void FeeIsSignatureContract_TestScope_CurrentHash_NEO_GAS()
         {
-            var wallet = TestUtils.GenerateTestWallet("");
+            var wallet = TestUtils.GenerateTestWallet("", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -901,7 +1012,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     Rules = [],
                 }
             }, tx2.Signers);
-            Assert.IsTrue(tx2.Script.Span.SequenceEqual([(byte)OpCode.PUSH1]));
+            Assert.IsTrue(tx2.Script.SequenceEqual([(byte)OpCode.PUSH1]));
             Assert.IsTrue(tx2.Witnesses[0].InvocationScript.Span.IsEmpty);
             Assert.IsTrue(tx2.Witnesses[0].VerificationScript.Span.IsEmpty);
         }
@@ -1031,7 +1142,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var signer = (Signer)RuntimeHelpers.GetUninitializedObject(typeof(Signer));
             Assert.AreEqual(WitnessScope.None, signer.Scopes);
 
-            var wallet = TestUtils.GenerateTestWallet("");
+            var wallet = TestUtils.GenerateTestWallet("", PreHuyaoSettings);
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
             var acc = wallet.CreateAccount();
 
@@ -1137,6 +1248,23 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void ToJsonPreservesOrderOfTransactionArrays()
+        {
+            _uut.Signers =
+            [
+                new Signer { Account = UInt160.Zero },
+                new Signer { Account = UInt160.Parse("0x0102030405060708090a0b0c0d0e0f1011121314") }
+            ];
+            _uut.Attributes = [new HighPriorityAttribute(), new Conflicts { Hash = UInt256.Zero }];
+            _uut.Witnesses = [Witness.Empty, new Witness { InvocationScript = new byte[] { 1 }, VerificationScript = new byte[] { 2 } }];
+
+            var json = _uut.ToJson(ProtocolSettings.Default);
+            Assert.AreSequenceEqual(_uut.Signers.Select(s => s.ToJson().ToString()), ((JArray)json["signers"]).Select(s => s.ToString()));
+            Assert.AreSequenceEqual(_uut.Attributes.Select(a => a.ToJson().ToString()), ((JArray)json["attributes"]).Select(a => a.ToString()));
+            Assert.AreSequenceEqual(_uut.Witnesses.Select(w => w.ToJson().ToString()), ((JArray)json["witnesses"]).Select(w => w.ToString()));
+        }
+
+        [TestMethod]
         public void Test_GetAttribute()
         {
             var tx = new Transaction
@@ -1159,6 +1287,72 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             Assert.IsNull(tx.GetAttribute<OracleResponse>());
             Assert.IsNotNull(tx.GetAttribute<HighPriorityAttribute>());
+            tx.Attributes = [];
+            Assert.IsEmpty(tx.GetAttributes<HighPriorityAttribute>());
+        }
+
+        [TestMethod]
+        public void ScriptHashesAreAnOrderedSnapshot()
+        {
+            var first = UInt160.Zero;
+            var second = UInt160.Parse("0x0102030405060708090a0b0c0d0e0f1011121314");
+            _uut.Signers = [new Signer { Account = first }, new Signer { Account = second }];
+            var hashes = _uut.GetScriptHashesForVerifying(null);
+            _uut.Signers[0].Account = second;
+            Assert.AreSequenceEqual(new[] { first, second }, hashes);
+            _uut.Signers = [];
+            Assert.IsEmpty(_uut.GetScriptHashesForVerifying(null));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Test_Verify_MalformedMultiSigWitness(bool matchingScriptHash)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var snapshot = system.GetSnapshotCache();
+            using var verification = new ScriptBuilder();
+            verification.EmitPush(1);
+            verification.EmitPush(new byte[33]);
+            verification.EmitPush(1);
+            verification.EmitSysCall(ApplicationEngine.System_Crypto_CheckMultisig);
+            var verificationScript = verification.ToArray();
+            var signer = matchingScriptHash
+                ? verificationScript.ToScriptHash()
+                : new UInt160(Neo.Cryptography.Crypto.Hash160([1, 2, 3]));
+
+            var balance = snapshot.GetAndChange(NativeContract.GAS.CreateStorageKey(20, signer),
+                () => new StorageItem(new AccountState()));
+            balance.GetInteroperable<AccountState>().Balance = 100_00000000;
+            snapshot.Commit();
+
+            using var invocation = new ScriptBuilder();
+            invocation.EmitPush(new byte[64]);
+            var tx = new Transaction
+            {
+                Version = 0,
+                Nonce = 123456,
+                SystemFee = 0,
+                NetworkFee = 1_00000000,
+                ValidUntilBlock = NativeContract.Ledger.CurrentIndex(snapshot) + 10,
+                Signers = [new Signer { Account = signer, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Witnesses = [new Witness
+                {
+                    InvocationScript = invocation.ToArray(),
+                    VerificationScript = verificationScript
+                }]
+            };
+            tx = tx.ToArray().AsSerializable<Transaction>();
+            Assert.AreEqual(matchingScriptHash, signer == tx.Witnesses[0].ScriptHash);
+
+            // Nonstandard witnesses are deferred to state-dependent verification.
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+            Assert.AreEqual(VerifyResult.Invalid, tx.Verify(TestProtocolSettings.Default, snapshot, new(), []));
+            Assert.AreEqual(VerifyResult.Invalid, system.MemPool.TryAdd(tx, snapshot));
+            Assert.AreEqual(0, system.MemPool.VerifiedCount);
         }
 
         [TestMethod]
@@ -1327,6 +1521,52 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             tx.Witnesses = data.GetWitnesses();
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Iara_RejectsBlockedTransactionScript()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var wallet = TestUtils.GenerateTestWallet("123");
+            var account = wallet.CreateAccount();
+            snapshot.Add(NativeContract.GAS.CreateStorageKey(20, account.ScriptHash),
+                new StorageItem(new AccountState { Balance = 10 * NativeContract.GAS.Factor }));
+            var tx = TestUtils.CreateValidTx(snapshot, wallet, account);
+
+            var blockedKey = NativeContract.Policy.CreateStorageKey(15, tx.Script.ToScriptHash());
+            snapshot.Add(blockedKey, new StorageItem([1]));
+            Assert.AreEqual(VerifyResult.Succeed,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height + 1));
+            Assert.AreEqual(VerifyResult.PolicyFail,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Delete(blockedKey);
+            Assert.AreEqual(VerifyResult.Succeed,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+        }
+
+        [TestMethod]
+        public void Iara_RejectsSystemFeeAboveUInt64GasLimit()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.SystemFee = ApplicationEngine.MaxGas + 1;
+            tx.ValidUntilBlock = height + 1;
+
+            Assert.AreEqual(VerifyResult.InsufficientFunds,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height + 1));
+            Assert.AreEqual(VerifyResult.Invalid,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+
+            tx.SystemFee = ApplicationEngine.MaxGas;
+            Assert.AreEqual(VerifyResult.InsufficientFunds,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
         }
 
         [TestMethod]

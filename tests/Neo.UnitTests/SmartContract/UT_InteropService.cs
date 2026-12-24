@@ -385,7 +385,7 @@ namespace Neo.UnitTests.SmartContract
             var message = "hello";
             engine.Log += LogEvent;
             engine.RuntimeLog(Encoding.UTF8.GetBytes(message));
-            Assert.AreEqual(new byte[] { 0x01, 0x02, 0x03 }.ToHexString(), ((Transaction)engine.ScriptContainer).Script.Span.ToHexString());
+            Assert.IsTrue(((Transaction)engine.ScriptContainer).Script.SequenceEqual(new byte[] { 0x01, 0x02, 0x03 }));
             engine.Log -= LogEvent;
         }
 
@@ -789,7 +789,7 @@ namespace Neo.UnitTests.SmartContract
         public void TestContract_CreateStandardAccount()
         {
             var pubkey = ECPoint.Parse("024b817ef37f2fc3d4a33fe36687e592d9f30fe24b3e28187dc8f12b3b3b2b839e", ECCurve.Secp256r1);
-            Assert.AreEqual("c44ea575c5f79638f0e73f39d7bd4b3337c81691", GetEngine().CreateStandardAccount(pubkey).ToArray().ToHexString());
+            Assert.AreEqual("c44ea575c5f79638f0e73f39d7bd4b3337c81691", GetEngine().CreateStandardAccount(pubkey.EncodePoint(true)).ToArray().ToHexString());
         }
 
         public static void LogEvent(object sender, LogEventArgs args)
@@ -828,7 +828,7 @@ namespace Neo.UnitTests.SmartContract
             Assert.IsTrue(result);
             result = CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), signatureK1, NamedCurveHash.secp256k1SHA256);
             Assert.IsTrue(result);
-            Assert.ThrowsExactly<FormatException>(() => CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), [], NamedCurveHash.secp256k1SHA256));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.VerifyWithECDsaV2(hexMessage, keyK1.PublicKey.EncodePoint(true), ReadOnlyMemory<byte>.Empty, NamedCurveHash.secp256k1SHA256));
         }
 
         [TestMethod]

@@ -13,6 +13,7 @@ using Akka.IO;
 using Neo.Extensions;
 using Neo.IO;
 using Neo.IO.Caching;
+using Neo.Network.P2P.Payloads;
 using System;
 using System.IO;
 
@@ -58,6 +59,20 @@ namespace Neo.Network.P2P
         public int Size => sizeof(MessageFlags) + sizeof(MessageCommand) + _payloadCompressed.GetVarSize();
 
         /// <summary>
+        /// Indicates whether the command may include a payload.
+        /// </summary>
+        protected virtual bool CanCarryPayload => Command switch
+        {
+            MessageCommand.Verack or MessageCommand.GetAddr or MessageCommand.Mempool or MessageCommand.Reject or MessageCommand.FilterClear or MessageCommand.Alert => false,
+            _ => true
+        };
+
+        // Budget both serialized buffers and the serialized size of the object graph.
+        // This is an accounting bound, not an estimate of exact CLR heap usage.
+        internal long QueueSize => (long)(Payload?.Size ?? 0) + _payloadRaw.Length +
+            (_payloadRaw.Equals(_payloadCompressed) ? 0 : _payloadCompressed.Length) + 3;
+
+        /// <summary>
         /// True if the message should be compressed
         /// </summary>
         /// <param name="command">Command</param>
@@ -93,6 +108,8 @@ namespace Neo.Network.P2P
                 _payloadRaw = payload?.ToArray() ?? Array.Empty<byte>()
             };
 
+            if (!message.CanCarryPayload && message._payloadRaw.Length != 0)
+                throw new FormatException($"The {command} message must not contain a payload.");
             message._payloadCompressed = message._payloadRaw;
 
             // Try compression
@@ -111,11 +128,29 @@ namespace Neo.Network.P2P
 
         private void DecompressPayload()
         {
-            if (_payloadCompressed.Length == 0) return;
-            var decompressed = Flags.HasFlag(MessageFlags.Compressed)
-                ? _payloadCompressed.Span.DecompressLz4(PayloadMaxSize)
-                : _payloadCompressed;
-            Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, decompressed);
+            if (!CanCarryPayload)
+            {
+                if (_payloadCompressed.Length != 0 || IsCompressed)
+                    throw new FormatException($"The {Command} message must not contain a payload.");
+                return;
+            }
+            var maxLength = PayloadMaxSize;
+            if (Command == MessageCommand.Transaction)
+                maxLength = Transaction.MaxTransactionSize;
+            ReadOnlyMemory<byte> decompressed;
+            if (IsCompressed)
+            {
+                if (_payloadCompressed.IsEmpty)
+                    throw new FormatException("Compressed payload is empty.");
+                decompressed = _payloadCompressed.Span.DecompressLz4(maxLength);
+            }
+            else
+            {
+                if (_payloadCompressed.Length > maxLength)
+                    throw new FormatException($"The {Command} payload size exceeds the maximum of {maxLength} bytes.");
+                decompressed = _payloadCompressed;
+            }
+            Payload = ReflectionCache<MessageCommand>.CreateSerializable(Command, decompressed, checkTrailingBytes: true);
         }
 
         void ISerializable.Deserialize(ref MemoryReader reader)

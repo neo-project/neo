@@ -79,6 +79,14 @@ namespace Neo.SmartContract
             [typeof(ulong)] = p => (ulong)p.GetInteger(),
             [typeof(BigInteger)] = p => p.GetInteger(),
             [typeof(byte[])] = p => p.IsNull ? null : p.GetSpan().ToArray(),
+            [typeof(ReadOnlyMemory<byte>)] = p => p switch
+            {
+                PrimitiveType primitive => primitive.Memory,
+                Neo.VM.Types.Buffer buffer => (ReadOnlyMemory<byte>)buffer.InnerBuffer,
+                // Use byte[]? for parameters that can receive a VM null.
+                Null or null => throw new NullReferenceException(),
+                _ => throw new InvalidCastException()
+            },
             [typeof(string)] = p => p.IsNull ? null : p.GetString(),
             [typeof(UInt160)] = p => p.IsNull ? null : new UInt160(p.GetSpan()),
             [typeof(UInt256)] = p => p.IsNull ? null : new UInt256(p.GetSpan()),

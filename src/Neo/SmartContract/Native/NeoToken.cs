@@ -85,7 +85,7 @@ namespace Neo.SmartContract.Native
 
         internal override void OnBalanceChanging(ApplicationEngine engine, UInt160 account, NeoAccountState state, BigInteger amount)
         {
-            GasDistribution? distribution = DistributeGas(engine, account, state);
+            GasDistribution? distribution = DistributeGas(engine, state, account);
             if (distribution is not null)
             {
                 var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
@@ -104,13 +104,22 @@ namespace Neo.SmartContract.Native
         {
             await base.PostTransferAsync(engine, from, to, amount, data, callOnPayment);
             var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
+            if (list.Count == 0) return;
+
+            var huyao = engine.IsHardforkEnabled(Hardfork.HF_Huyao);
+
             foreach (var distribution in list)
-                await GAS.Mint(engine, distribution.Account, distribution.Amount, callOnPayment);
+            {
+                // Payment callbacks may block or destroy an account after its reward was calculated.
+                var recipient = huyao && Policy.IsBlocked(engine.SnapshotCache, distribution.Account)
+                    ? Treasury.Hash : distribution.Account;
+                await GAS.Mint(engine, recipient, distribution.Amount, callOnPayment);
+            }
         }
 
-        protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, uint blockHeight, ContractManifest manifest)
+        protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)
         {
-            if (hfChecker(Hardfork.HF_Echidna, blockHeight))
+            if (hfChecker(settings, snapshot, Hardfork.HF_Echidna, blockHeight))
             {
                 manifest.SupportedStandards = ["NEP-17", "NEP-27"];
             }
@@ -120,7 +129,7 @@ namespace Neo.SmartContract.Native
             }
         }
 
-        private GasDistribution? DistributeGas(ApplicationEngine engine, UInt160 account, NeoAccountState state)
+        private GasDistribution? DistributeGas(ApplicationEngine engine, NeoAccountState state, UInt160 gasRecipient)
         {
             // PersistingBlock is null when running under the debugger
             if (engine.PersistingBlock is null) return null;
@@ -137,7 +146,7 @@ namespace Neo.SmartContract.Native
             if (datoshi == 0) return null;
             return new GasDistribution
             {
-                Account = account,
+                Account = gasRecipient,
                 Amount = datoshi
             };
         }
@@ -223,27 +232,39 @@ namespace Neo.SmartContract.Native
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
-                var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
-                var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
+                var committeeKey = CreateStorageKey(Prefix_Committee);
+                var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
+                var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
+                bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
+                bool votesChanged = false;
+                if (!membersChanged)
+                {
+                    for (int i = 0; i < cachedCommittee.Count; i++)
+                    {
+                        if (!cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey))
+                        {
+                            membersChanged = true;
+                            break;
+                        }
+                        votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                    }
+                }
+                if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
+                engine.SnapshotCache.GetAndChange(committeeKey);
                 cachedCommittee.Clear();
-                cachedCommittee.AddRange(ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings));
+                cachedCommittee.AddRange(computedCommittee);
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
-                if (engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
+                if (membersChanged && engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
                 {
                     var newCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
-                    if (!newCommittee.SequenceEqual(prevCommittee))
-                    {
-                        engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
-                            new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
-                            new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
-                        });
-                    }
+                    engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
+                        new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
+                        new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
+                    });
                 }
             }
             return ContractTask.CompletedTask;
@@ -270,6 +291,13 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
+                    // Note (#4815): forcing the post-Gorgon vote lookup changed
+                    // Mainnet state at block 37,317. Cached votes were 2,000,010
+                    // but live candidate votes were 2,000,000 for committee key
+                    // 02486fd15702c4490a26703112a5cc1d0923fd697a33406bd5a1c00e0013b09a70;
+                    // two voter-reward storage values differed. The changed
+                    // history later faulted in OnPersist at block 95,563.
+                    // This runs in PostPersist, not in an application transaction.
                     if (engine.IsHardforkEnabled(Hardfork.HF_Gorgon))
                     {
                         votes = GetCandidateVote(engine.SnapshotCache, publicKey);
@@ -291,12 +319,11 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="engine">The engine used to check committee witness and read data.</param>
         /// <param name="gasPerBlock">The amount of GAS generated in each block.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetGasPerBlock(ApplicationEngine engine, BigInteger gasPerBlock)
         {
             if (gasPerBlock < 0 || gasPerBlock > 10 * GAS.Factor)
                 throw new ArgumentOutOfRangeException(nameof(gasPerBlock), $"GasPerBlock must be between [0, {10 * GAS.Factor}]");
-            AssertCommittee(engine);
 
             var index = engine.PersistingBlock!.Index + 1;
             var entry = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_GasPerBlock, index), () => new StorageItem(gasPerBlock));
@@ -317,16 +344,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the fees to be paid to register as a candidate. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="registerPrice">The fees to be paid to register as a candidate.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetRegisterPrice(ApplicationEngine engine, long registerPrice)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetRegisterPrice(DataCache snapshot, long registerPrice)
         {
             if (registerPrice <= 0)
                 throw new ArgumentOutOfRangeException(nameof(registerPrice), "RegisterPrice must be positive");
-            AssertCommittee(engine);
 
-            engine.SnapshotCache.GetAndChange(_registerPrice)!.Set(registerPrice);
+            snapshot.GetAndChange(_registerPrice)!.Set(registerPrice);
         }
 
         /// <summary>
@@ -359,7 +385,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 17, RequiredCallFlags = CallFlags.ReadStates)]
         public BigInteger UnclaimedGas(ApplicationEngine engine, UInt160 account, uint end)
         {
-            var expectEnd = engine.PersistingBlock?.Index ?? Ledger.CurrentIndex(engine.SnapshotCache) + 1;
+            var expectEnd = engine.GetPersistingIndex();
             ArgumentOutOfRangeException.ThrowIfNotEqual(end, expectEnd);
             StorageItem? storage = engine.SnapshotCache.TryGet(CreateStorageKey(Prefix_Account, account));
             if (storage is null) return BigInteger.Zero;
@@ -401,8 +427,13 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Echidna, /* */ RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private bool RegisterCandidate(ApplicationEngine engine, ECPoint pubkey)
         {
-            // This check can be removed post-Echidna if compatible,
-            // RegisterInternal does this anyway.
+            // Note (#4815, #4895): Removing this pre-Echidna check matched Mainnet's
+            // 38 calls and persisted state, but changed three historical Testnet
+            // transactions from HALT to FAULT (with higher gas):
+            // Transactions: 0x76cfe795ccbb103522f947e5ec119d5e320e95f6bdab14534ae583a291e4c33e,
+            // 0x824abeeff349032d9b72af69c9bf585aab43704952db8bea601227a6cd504193,
+            // 0x9ba02e5aec7f7d316e92f39d3d6008754e8577442418d6c85ba51a74a93eae16.
+            // Keep the fork check for all networks while existing Testnet history is supported.
             if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
                 !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
                 return false;
@@ -464,7 +495,7 @@ namespace Neo.SmartContract.Native
             return await VoteInternal(engine, account, voteTo);
         }
 
-        internal async ContractTask<bool> VoteInternal(ApplicationEngine engine, UInt160 account, ECPoint? voteTo)
+        internal async ContractTask<bool> VoteInternal(ApplicationEngine engine, UInt160 account, ECPoint? voteTo, UInt160? gasRecipient = null)
         {
             NeoAccountState? stateAccount = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Account, account))?.GetInteroperable<NeoAccountState>();
             if (stateAccount is null) return false;
@@ -485,7 +516,7 @@ namespace Neo.SmartContract.Native
                 else
                     item.Add(-stateAccount.Balance);
             }
-            GasDistribution? gasDistribution = DistributeGas(engine, account, stateAccount);
+            GasDistribution? gasDistribution = DistributeGas(engine, stateAccount, gasRecipient ?? account);
             if (stateAccount.VoteTo != null)
             {
                 StorageKey key = CreateStorageKey(Prefix_Candidate, stateAccount.VoteTo);

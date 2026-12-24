@@ -101,10 +101,10 @@ namespace Neo.Wallets.NEP6
         [MemberNotNull(nameof(version))]
         private void LoadFromJson(JObject wallet, out ScryptParameters scrypt, out Dictionary<UInt160, NEP6Account> accounts, out JToken? extra)
         {
-            version = Version.Parse(wallet["version"]!.AsString());
+            version = Version.Parse(wallet.GetRequiredField("version", nameof(NEP6Wallet)).AsString());
             name = wallet["name"]?.AsString();
-            scrypt = ScryptParameters.FromJson((JObject)wallet["scrypt"]!);
-            accounts = ((JArray)wallet["accounts"]!).Select(p => NEP6Account.FromJson((JObject)p!, this)).ToDictionary(p => p.ScriptHash);
+            scrypt = ScryptParameters.FromJson((JObject)wallet.GetRequiredField("scrypt", nameof(NEP6Wallet)));
+            accounts = ((JArray)wallet.GetRequiredField("accounts", nameof(NEP6Wallet))).Select(p => NEP6Account.FromJson((JObject)p!, this)).ToDictionary(p => p.ScriptHash);
             extra = wallet["extra"];
             if (password != null)
                 if (!VerifyPasswordInternal(password.GetClearText()))
@@ -288,6 +288,7 @@ namespace Neo.Wallets.NEP6
 
         public override WalletAccount Import(string nep2, string passphrase, int N = 16384, int r = 8, int p = 8)
         {
+            if (password == null) throw new InvalidOperationException("Cannot import account: wallet password is not set.");
             KeyPair key = new(GetPrivateKeyFromNEP2(nep2, passphrase, ProtocolSettings.AddressVersion, N, r, p));
             NEP6Contract contract = new()
             {
@@ -296,12 +297,10 @@ namespace Neo.Wallets.NEP6
                 ParameterNames = new[] { "signature" },
                 Deployed = false
             };
-            NEP6Account account;
-            if (Scrypt.N == 16384 && Scrypt.R == 8 && Scrypt.P == 8)
-                account = new NEP6Account(this, contract.ScriptHash, nep2);
-            else
-                account = new NEP6Account(this, contract.ScriptHash, key, passphrase);
-            account.Contract = contract;
+            NEP6Account account = new(this, contract.ScriptHash, key, password.GetClearText())
+            {
+                Contract = contract
+            };
             AddAccount(account);
             return account;
         }

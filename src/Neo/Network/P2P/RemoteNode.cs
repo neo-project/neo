@@ -16,6 +16,7 @@ using Neo.Cryptography;
 using Neo.IO;
 using Neo.IO.Actors;
 using Neo.IO.Caching;
+using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using System;
 using System.Collections;
@@ -32,6 +33,17 @@ namespace Neo.Network.P2P
     {
         internal record StartProtocol;
         internal record Relay(IInventory Inventory);
+
+        /// <summary>
+        /// Sent to a <see cref="RemoteNode"/> when the node is asked for a block again. The hash of a block
+        /// leaves its witness out, so one more copy of it is accepted from that node.
+        /// </summary>
+        internal record ExpectRepeat(UInt256 Hash);
+
+        internal const int MaxQueuedMessages = 1024;
+        internal const long MaxQueuedBytes = 256L * 1024 * 1024; // 256 MiB per connection, shared by both queues.
+        private long _queuedBytes;
+        private bool _outboundQueueBlocked;
 
         private readonly NeoSystem _system;
         private readonly LocalNode _localNode;
@@ -96,27 +108,35 @@ namespace Neo.Network.P2P
         /// </summary>
         private void CheckMessageQueue()
         {
-            if (!_verack || !_ack) return;
+            if (IsDisconnected || !_verack || !_ack) return;
             Queue<Message> queue = _messageQueueHigh;
             if (queue.Count == 0)
             {
                 queue = _messageQueueLow;
                 if (queue.Count == 0) return;
             }
-            SendMessage(queue.Dequeue());
+            var message = queue.Dequeue();
+            _queuedBytes -= message.QueueSize;
+            _outboundQueueBlocked = false;
+            SendMessage(message);
         }
 
-        private void EnqueueMessage(MessageCommand command, ISerializable? payload = null)
+        private bool CanQueueBulkMessage => !IsDisconnected && !_outboundQueueBlocked &&
+            _messageQueueHigh.Count + _messageQueueLow.Count < MaxQueuedMessages && _queuedBytes < MaxQueuedBytes;
+
+        private bool EnqueueMessage(MessageCommand command, ISerializable? payload = null)
         {
-            EnqueueMessage(Message.Create(command, payload));
+            return EnqueueMessage(Message.Create(command, payload));
         }
 
         /// <summary>
         /// Add message to high priority queue or low priority queue depending on the message type.
         /// </summary>
         /// <param name="message">The message to be added.</param>
-        private void EnqueueMessage(Message message)
+        /// <returns>Whether the message was accepted or was already queued.</returns>
+        private bool EnqueueMessage(Message message)
         {
+            if (IsDisconnected) return false;
             bool is_single = message.Command switch
             {
                 MessageCommand.Addr or MessageCommand.GetAddr or MessageCommand.GetBlocks or MessageCommand.GetHeaders or MessageCommand.Mempool or MessageCommand.Ping or MessageCommand.Pong => true,
@@ -129,10 +149,31 @@ namespace Neo.Network.P2P
             };
             if (!is_single || message_queue.All(p => p.Command != message.Command))
             {
+                if (!is_single && (!CanQueueBulkMessage ||
+                    message.QueueSize > MaxQueuedBytes - _queuedBytes))
+                {
+                    // Keep accepted messages and the connection. Batch producers
+                    // stop here; the peer can retry the remainder after the queue drains.
+                    _outboundQueueBlocked = true;
+                    return false;
+                }
+                // Singleton control messages have a bounded reserve: one of each command.
                 message_queue.Enqueue(message);
+                _queuedBytes += message.QueueSize;
                 _lastSent = TimeProvider.Current.UtcNow;
             }
             CheckMessageQueue();
+            return true;
+        }
+
+        /// <inheritdoc/>
+        public override void Disconnect(bool abort = false)
+        {
+            _messageQueueHigh.Clear();
+            _messageQueueLow.Clear();
+            _queuedBytes = 0;
+            _messageBuffer = ByteString.Empty;
+            base.Disconnect(abort);
         }
 
         protected override void OnAck()
@@ -143,10 +184,15 @@ namespace Neo.Network.P2P
 
         protected override void OnData(ByteString data)
         {
+            if (IsDisconnected) return;
             _messageBuffer = _messageBuffer.Concat(data);
 
-            for (var message = TryParseMessage(); message != null; message = TryParseMessage())
+            while (!IsDisconnected)
+            {
+                var message = TryParseMessage();
+                if (message is null) break;
                 OnMessage(message);
+            }
         }
 
         protected override void OnReceive(object message)
@@ -172,6 +218,13 @@ namespace Neo.Network.P2P
                     break;
                 case Relay relay:
                     OnRelay(relay.Inventory);
+                    break;
+                case ExpectRepeat expectRepeat:
+                    _expectedRepeats.Add(expectRepeat.Hash);
+                    break;
+                case Blockchain.RelayResult _:
+                    // The chain answers a block this node sent it, so that a failure of its witness alone is
+                    // applied to this node; the task manager is the one that acts on the result.
                     break;
                 case StartProtocol _:
                     OnStartProtocol();

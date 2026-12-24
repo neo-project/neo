@@ -35,7 +35,32 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(hash, new UInt160(item[0].GetSpan()));
             Assert.AreEqual("Transfer", item[1].GetString());
             Assert.IsInstanceOfType<Array>(item[2]);
-            Assert.AreSame(state, item[2]);
+            Assert.AreNotSame(state, item[2]);
+            Assert.AreEqual("a", ((Array)item[2])[0].GetString());
+            Assert.AreEqual(1, (int)((Array)item[2])[1].GetInteger());
+        }
+
+        [TestMethod]
+        public void ToStackItem_DeepCopiesStateWithoutChangingOriginal()
+        {
+            var nested = new Array { 1 };
+            var state = new Array { nested };
+            var args = new NotifyEventArgs(null, UInt160.Zero, "evt", state);
+
+            var copiedState = (Array)((Array)args.ToStackItem())[2];
+            var copiedNested = (Array)copiedState[0];
+
+            Assert.AreNotSame(state, copiedState);
+            Assert.AreNotSame(nested, copiedNested);
+            Assert.IsFalse(state.IsReadOnly);
+            Assert.IsFalse(nested.IsReadOnly);
+            Assert.IsTrue(copiedState.IsReadOnly);
+            Assert.IsTrue(copiedNested.IsReadOnly);
+            Assert.ThrowsExactly<InvalidOperationException>(() => copiedNested.Add(2));
+
+            nested.Add(2);
+            Assert.HasCount(2, nested);
+            Assert.HasCount(1, copiedNested);
         }
 
         [TestMethod]

@@ -28,6 +28,12 @@ namespace Neo
         private static readonly IList<Hardfork> AllHardforks = Enum.GetValues(typeof(Hardfork)).Cast<Hardfork>().ToArray();
 
         /// <summary>
+        /// The last hardfork that is activated exclusively via <see cref="Hardforks"/> configuration.
+        /// Later hardforks are activated on-chain via Policy's `activateHardfork` call.
+        /// </summary>
+        public const Hardfork LastConfigManagedHardfork = Hardfork.HF_Huyao;
+
+        /// <summary>
         /// The magic number of the NEO network.
         /// </summary>
         public uint Network { get; init; }
@@ -97,14 +103,9 @@ namespace Neo
         public uint MaxTraceableBlocks { get; init; }
 
         /// <summary>
-        /// Denotes the initial maximum TTL value for key-value pairs stored in the TemporaryStorage
-        /// native contract. This value is stored in the native Policy and can further be changed by
-        /// the committee. Must be an integer number of milliseconds.
-        /// </summary>
-        public ulong TemporaryStorageMaxTTL { get; init; }
-
-        /// <summary>
         /// Sets the block height from which a hardfork is activated.
+        /// Entries after <see cref="LastConfigManagedHardfork"/> are not used at runtime;
+        /// those hardforks are activated on-chain via call to Policy's `activateHardfork`.
         /// </summary>
         public required ImmutableDictionary<Hardfork, uint> Hardforks { get; init; }
 
@@ -134,7 +135,6 @@ namespace Neo
             MaxValidUntilBlockIncrement = 86400000 / 15000,
             MemoryPoolMaxTransactions = 50_000,
             MaxTraceableBlocks = 2_102_400,
-            TemporaryStorageMaxTTL = 7 * 24 * 60 * 60 * 1000,
             InitialGasDistribution = 52_000_000_00000000,
             Hardforks = EnsureOmmitedHardforks(new Dictionary<Hardfork, uint>()).ToImmutableDictionary()
         };
@@ -229,7 +229,6 @@ namespace Neo
                 MemoryPoolMaxTransactions = section.GetValue("MemoryPoolMaxTransactions", Default.MemoryPoolMaxTransactions),
                 MaxTraceableBlocks = section.GetValue("MaxTraceableBlocks", Default.MaxTraceableBlocks),
                 MaxValidUntilBlockIncrement = section.GetValue("MaxValidUntilBlockIncrement", Default.MaxValidUntilBlockIncrement),
-                TemporaryStorageMaxTTL = section.GetValue("TemporaryStorageMaxTTL", Default.TemporaryStorageMaxTTL),
                 InitialGasDistribution = section.GetValue("InitialGasDistribution", Default.InitialGasDistribution),
                 Hardforks = section.GetSection("Hardforks").Exists()
                     ? EnsureOmmitedHardforks(section.GetSection("Hardforks").GetChildren().ToDictionary(p => Enum.Parse<Hardfork>(p.Key, true), p => uint.Parse(p.Value!))).ToImmutableDictionary()
@@ -248,10 +247,10 @@ namespace Neo
         {
             foreach (Hardfork hf in AllHardforks)
             {
-                // SmartAccount is an independently activated protocol profile. It must not
-                // become active merely because an older configuration omits its height.
-                if (hf == Hardfork.HF_SmartAccountV1)
-                    continue;
+                // Post-Huyao hardforks are Policy-activated and must not be back-filled from config.
+                if (hf > LastConfigManagedHardfork)
+                    break;
+
                 if (!hardForks.ContainsKey(hf))
                 {
                     hardForks[hf] = 0;
@@ -267,6 +266,10 @@ namespace Neo
 
         private static void CheckingHardfork(ProtocolSettings settings)
         {
+            foreach (var hf in settings.Hardforks.Keys)
+                if (hf > LastConfigManagedHardfork)
+                    throw new ArgumentException($"Hardfork {hf} cannot be configured in ProtocolSettings; activate it via Policy.activateHardfork.");
+
             var allHardforks = Enum.GetValues(typeof(Hardfork)).Cast<Hardfork>().ToList();
             // Check for continuity in configured hardforks
             var sortedHardforks = settings.Hardforks.Keys

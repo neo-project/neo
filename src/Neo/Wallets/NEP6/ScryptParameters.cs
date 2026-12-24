@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Extensions;
 using Neo.Json;
 
 namespace Neo.Wallets.NEP6
@@ -58,7 +59,10 @@ namespace Neo.Wallets.NEP6
         /// <returns>The converted parameters.</returns>
         public static ScryptParameters FromJson(JObject json)
         {
-            return new ScryptParameters((int)json["n"]!.AsNumber(), (int)json["r"]!.AsNumber(), (int)json["p"]!.AsNumber());
+            return new ScryptParameters(
+                (int)json.GetRequiredField("n", nameof(ScryptParameters)).AsNumber(),
+                (int)json.GetRequiredField("r", nameof(ScryptParameters)).AsNumber(),
+                (int)json.GetRequiredField("p", nameof(ScryptParameters)).AsNumber());
         }
 
         /// <summary>
