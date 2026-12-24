@@ -138,7 +138,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void FindWithStart_PickFieldCountsOnlySelectedBytesFromIara(bool iaraEnabled)
+        public void FindWithStart_PickFieldCountsSkippedAndSelectedBytesFromIara(bool iaraEnabled)
         {
             if (iaraEnabled)
                 _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
@@ -156,7 +156,33 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreSequenceEqual(new byte[] { 2 }, pair[0].GetSpan().ToArray());
             Assert.AreSequenceEqual(BinarySerializer.Serialize(second, ExecutionEngineLimits.Default),
                 BinarySerializer.Serialize(pair[1], ExecutionEngineLimits.Default));
-            Assert.AreEqual(iaraEnabled ? 5 : 23, bytes);
+            Assert.AreEqual(iaraEnabled ? 12 : 23, bytes);
+        }
+
+        [TestMethod]
+        public void IteratorValue_PickField1ChargesForSkippedPayloadFromIara()
+        {
+            _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(new byte[] { (byte)OpCode.RET });
+            var context = new StorageContext { Id = 123 };
+            const FindOptions options = FindOptions.DeserializeValues | FindOptions.ValuesOnly | FindOptions.PickField1;
+
+            long ReadFee(int firstSize, int lastSize)
+            {
+                var value = new Struct { new byte[firstSize], 42, new byte[lastSize] };
+                engine.Put(context, [1], BinarySerializer.Serialize(value, ExecutionEngineLimits.Default));
+                using var iterator = engine.Find(context, [1], options);
+                Assert.IsTrue(iterator.Next());
+                var before = engine.FeeConsumed;
+                engine.IteratorValue(iterator);
+                Assert.AreEqual(42, (int)engine.Pop().GetInteger());
+                return engine.FeeConsumed - before;
+            }
+
+            var baseline = ReadFee(0, 0);
+            Assert.AreEqual(baseline + 8 * engine.ExecFeeFactor, ReadFee(1000, 0));
+            Assert.AreEqual(baseline, ReadFee(0, 1000));
         }
 
         [TestMethod]

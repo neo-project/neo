@@ -30,7 +30,8 @@ namespace Neo.SmartContract.Iterators
         /// Gets the element in the collection at the current position of the iterator.
         /// </summary>
         /// <param name="bytesDeserialized">The total length of <see cref="ByteString"/> and <see cref="VM.Types.Buffer"/>
-        /// items deserialized to produce the element, 0 if no deserialization is performed.</param>
+        /// payloads read to produce the element, including those skipped to reach a selected field.
+        /// Returns 0 if no deserialization is performed.</param>
         /// <returns>The element in the collection at the current position of the iterator.</returns>
         StackItem Value(out int bytesDeserialized);
     }

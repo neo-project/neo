@@ -84,7 +84,7 @@ namespace Neo.UnitTests.SmartContract
             var limits = ExecutionEngineLimits.Default with { MaxStackSize = 5, MaxItemSize = 4 };
             var selected = (Array)BinarySerializer.DeserializeField(value, limits, 1, out var bytes);
             Assert.AreEqual(42, (int)selected[0].GetInteger());
-            Assert.AreEqual(0, bytes);
+            Assert.AreEqual(4, bytes);
             Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxStackSize = 4 }, 1, out _));
             Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxItemSize = 3 }, 1, out _));
         }
