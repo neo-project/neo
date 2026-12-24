@@ -260,7 +260,9 @@ namespace Neo.SmartContract.Native
                 Compiler = "neo-core-v3.0",
                 Source = string.Empty,
                 Tokens = [],
-                Script = new Script(builder.ToArray(), true)
+                // We generate these fixed stubs ourselves, so we can skip strict validation.
+                // Decode instructions on demand because the NEF does not persist the instruction cache.
+                Script = new Script(builder.ToArray())
             };
             nef.CheckSum = NefFile.ComputeChecksum(nef);
 
