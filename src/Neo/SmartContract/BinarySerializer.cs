@@ -72,6 +72,64 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Deserializes one field of an array or struct without reading subsequent fields.
+        /// Only the selected field contributes to the deserialized byte count.
+        /// </summary>
+        internal static StackItem DeserializeField(ReadOnlyMemory<byte> data, ExecutionEngineLimits limits, int index, out int bytesRead)
+        {
+            var reader = new MemoryReader(data);
+            if ((StackItemType)reader.ReadByte() is not (StackItemType.Array or StackItemType.Struct))
+                throw new InvalidCastException("Expected an array or struct.");
+
+            var count = reader.ReadVarInt(limits.MaxStackSize);
+            if ((uint)index >= count)
+                throw new ArgumentOutOfRangeException(nameof(index));
+
+            var maxSize = (uint)Math.Min(data.Length, limits.MaxItemSize);
+            var remaining = limits.MaxStackSize - 1u; // Count the outer container.
+            for (var i = 0; i < index; i++)
+                SkipItem(ref reader, maxSize, ref remaining);
+            return Deserialize(ref reader, maxSize, remaining, out bytesRead);
+        }
+
+        private static void SkipItem(ref MemoryReader reader, uint maxSize, ref uint remaining)
+        {
+            // Track pending children iteratively so nested values need no stack or VM objects.
+            var pending = 1;
+            while (pending-- > 0)
+            {
+                if (remaining == 0)
+                    throw new FormatException("Stack item limit exceeded.");
+                remaining--;
+                var type = (StackItemType)reader.ReadByte();
+                switch (type)
+                {
+                    case StackItemType.Any:
+                        break;
+                    case StackItemType.Boolean:
+                        reader.ReadBoolean();
+                        break;
+                    case StackItemType.Integer:
+                        reader.ReadVarMemory(Integer.MaxSize);
+                        break;
+                    case StackItemType.ByteString:
+                    case StackItemType.Buffer:
+                        reader.ReadVarMemory((int)maxSize);
+                        break;
+                    case StackItemType.Array:
+                    case StackItemType.Struct:
+                        pending += (int)reader.ReadVarInt(remaining);
+                        break;
+                    case StackItemType.Map:
+                        pending += (int)reader.ReadVarInt(remaining / 2) * 2;
+                        break;
+                    default:
+                        throw new FormatException($"Invalid StackItemType({type})");
+                }
+            }
+        }
+
+        /// <summary>
         /// Deserializes a <see cref="StackItem"/> from <see cref="MemoryReader"/>.
         /// </summary>
         /// <param name="reader">The <see cref="MemoryReader"/> for reading data.</param>

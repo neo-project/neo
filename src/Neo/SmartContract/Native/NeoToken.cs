@@ -566,16 +566,16 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Gets the registered candidates iterator.
         /// </summary>
-        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="engine">The current application engine.</param>
         /// <returns>All the registered candidates.</returns>
         [ContractMethod(CpuFee = 1 << 22, RequiredCallFlags = CallFlags.ReadStates)]
-        private IIterator GetAllCandidates(IReadOnlyStore snapshot)
+        private IIterator GetAllCandidates(ApplicationEngine engine)
         {
             const FindOptions options = FindOptions.RemovePrefix | FindOptions.DeserializeValues | FindOptions.PickField1;
-            var enumerator = GetCandidatesInternal(snapshot)
+            var enumerator = GetCandidatesInternal(engine.SnapshotCache)
                 .Select(p => (p.Key, p.Value))
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options);
+            return new StorageIterator(enumerator, 1, options, engine.IsHardforkEnabled);
         }
 
         internal IEnumerable<(StorageKey Key, StorageItem Value, ECPoint PublicKey, CandidateState State)> GetCandidatesInternal(IReadOnlyStore snapshot)

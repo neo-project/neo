@@ -62,6 +62,34 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void DeserializeFieldRejectsMissingOrMalformedFields()
+        {
+            var limits = ExecutionEngineLimits.Default;
+            var scalar = BinarySerializer.Serialize(1, limits);
+            var single = BinarySerializer.Serialize(new Struct { 1 }, limits);
+            var truncated = BinarySerializer.Serialize(new Array { true, new byte[3] }, limits)[..^1];
+            Assert.ThrowsExactly<InvalidCastException>(() => BinarySerializer.DeserializeField(scalar, limits, 0, out _));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => BinarySerializer.DeserializeField(single, limits, 1, out _));
+            Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(truncated, limits, 1, out _));
+
+            var invalidBoolean = new byte[] { (byte)StackItemType.Array, 2, (byte)StackItemType.Boolean, 2, (byte)StackItemType.Any };
+            Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(invalidBoolean, limits, 1, out _));
+        }
+
+        [TestMethod]
+        public void DeserializeFieldSharesLimitsAcrossSkippedAndSelectedItems()
+        {
+            var first = new Struct { new VM.Types.Buffer(new byte[4]) };
+            var value = BinarySerializer.Serialize(new Array { first, new Array { 42 } }, ExecutionEngineLimits.Default);
+            var limits = ExecutionEngineLimits.Default with { MaxStackSize = 5, MaxItemSize = 4 };
+            var selected = (Array)BinarySerializer.DeserializeField(value, limits, 1, out var bytes);
+            Assert.AreEqual(42, (int)selected[0].GetInteger());
+            Assert.AreEqual(0, bytes);
+            Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxStackSize = 4 }, 1, out _));
+            Assert.ThrowsExactly<FormatException>(() => BinarySerializer.DeserializeField(value, limits with { MaxItemSize = 3 }, 1, out _));
+        }
+
+        [TestMethod]
         public void TestSerialize()
         {
             byte[] result1 = BinarySerializer.Serialize(new byte[5], ExecutionEngineLimits.Default);
