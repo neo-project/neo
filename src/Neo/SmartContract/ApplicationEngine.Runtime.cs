@@ -430,15 +430,14 @@ namespace Neo.SmartContract
                 throw new ArgumentException($"Notification size {state.Length} exceeds maximum allowed size of {MaxNotificationSize} bytes", nameof(state));
             try
             {
-                var log = Log;
-                if (log is null)
+                if (Log is null)
                 {
                     // Invalid UTF-8 must still fault even when nobody consumes the message.
                     _ = Utility.StrictUTF8.GetCharCount(state);
                     return;
                 }
                 string message = state.ToStrictUtf8String();
-                log(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
+                Log(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
             }
             catch
             {
