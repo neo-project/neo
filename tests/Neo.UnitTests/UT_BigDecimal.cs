@@ -94,10 +94,10 @@ namespace Neo.UnitTests
             BigDecimal c = new(55M, 1);
             Assert.IsFalse(a.Equals(b));
             Assert.IsFalse(a.Equals(c));
-            Assert.IsTrue(b.Equals(c));
+            Assert.IsFalse(b.Equals(c));
             Assert.AreEqual(-1, a.CompareTo(b));
             Assert.AreEqual(-1, a.CompareTo(c));
-            Assert.AreEqual(0, b.CompareTo(c));
+            Assert.IsNegative(b.CompareTo(c));
         }
 
         [TestMethod]
@@ -280,16 +280,16 @@ namespace Neo.UnitTests
             var c = new BigDecimal(new BigInteger(10001), 2);
 
             // Check equal operator
-            Assert.IsTrue(a == b);
+            Assert.IsFalse(a == b);
             Assert.IsFalse(a == c);
 
             // Check different operator
-            Assert.IsFalse(a != b);
+            Assert.IsTrue(a != b);
             Assert.IsTrue(a != c);
 
             // Check less operator
             Assert.IsTrue(a < c);
-            Assert.IsFalse(a < b);
+            Assert.IsTrue(a < b);
 
             // Check less or equal operator
             Assert.IsTrue(a <= c);
@@ -303,7 +303,7 @@ namespace Neo.UnitTests
 
             // Check greater or equal operator
             Assert.IsFalse(a >= c);
-            Assert.IsTrue(a >= b);
+            Assert.IsFalse(a >= b);
             Assert.IsTrue(c >= a);
         }
 
@@ -314,36 +314,89 @@ namespace Neo.UnitTests
             var b = new BigDecimal(new BigInteger(123450), 3);
             var c = new BigDecimal(new BigInteger(12345), 2);
             var d = new BigDecimal(new BigInteger(123451), 3);
-            // Check hash codes are equal for identical decimals
+            // Check hash codes are equal for equivalent decimals
             Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
-            // Check hash codes are equal for equivalent decimals with different scales
-            Assert.AreEqual(a.GetHashCode(), c.GetHashCode());
+            // Check hash codes may differ for semantically equivalent values
+            Assert.AreNotEqual(a.GetHashCode(), c.GetHashCode());
             // Check hash codes are not equal for different values
             Assert.AreNotEqual(a.GetHashCode(), d.GetHashCode());
         }
 
         [TestMethod]
-        [DataRow(123450, (byte)3, 12345, (byte)2)]
-        [DataRow(-12300, (byte)4, -123, (byte)2)]
-        [DataRow(0, (byte)5, 0, (byte)0)]
-        [DataRow(0, byte.MaxValue, 0, (byte)2)]
-        [DataRow(10000, (byte)1, 1000, (byte)0)]
-        public void TestEquivalentValuesInHashSet(int value1, byte decimals1, int value2, byte decimals2)
+        [DataRow(12345, (byte)2)]
+        [DataRow(-123, (byte)2)]
+        [DataRow(0, byte.MaxValue)]
+        public void TestSameValueAndScale(int value, byte decimals)
+        {
+            var a = new BigDecimal(new BigInteger(value), decimals);
+            var b = new BigDecimal(new BigInteger(value), decimals);
+
+            Assert.IsTrue(a.Equals(b));
+            Assert.IsTrue(a.Equals((object)b));
+            Assert.AreEqual(0, a.CompareTo(b));
+            Assert.IsTrue(a == b);
+            Assert.IsFalse(a != b);
+            Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
+            Assert.HasCount(1, new HashSet<BigDecimal> { a, b });
+        }
+
+        [TestMethod]
+        [DataRow(12345, (byte)2, 123450, (byte)3)]
+        [DataRow(-123, (byte)2, -12300, (byte)4)]
+        [DataRow(0, (byte)0, 0, (byte)2)]
+        [DataRow(1000, (byte)0, 10000, (byte)1)]
+        [DataRow(0, (byte)0, 0, byte.MaxValue)]
+        public void TestEquivalentValuesWithDifferentScales(int value1, byte decimals1, int value2, byte decimals2)
         {
             var a = new BigDecimal(new BigInteger(value1), decimals1);
             var b = new BigDecimal(new BigInteger(value2), decimals2);
 
-            Assert.IsTrue(a.Equals(b));
-            Assert.IsTrue(a.Equals((object)b));
-            Assert.IsTrue(a == b);
-            Assert.AreEqual(0, a.CompareTo(b));
+            Assert.IsFalse(a.Equals(b));
+            Assert.IsFalse(a.Equals((object)b));
+            Assert.IsFalse(a == b);
+            Assert.IsTrue(a != b);
+            Assert.IsNegative(a.CompareTo(b));
+            Assert.IsPositive(b.CompareTo(a));
 
-            var set = new HashSet<BigDecimal>();
-            Assert.IsTrue(set.Add(a));
-            Assert.IsFalse(set.Add(b));
-            Assert.HasCount(1, set);
+            var dictionary = new Dictionary<BigDecimal, string> { [a] = "a", [b] = "b" };
+            Assert.AreEqual("a", dictionary[new BigDecimal(new BigInteger(value1), decimals1)]);
+            Assert.AreEqual("b", dictionary[new BigDecimal(new BigInteger(value2), decimals2)]);
 
-            Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
+            Assert.HasCount(2, new HashSet<BigDecimal> { a, b });
+            Assert.HasCount(2, new SortedSet<BigDecimal> { a, b });
+        }
+
+        [TestMethod]
+        public void TestOrdering()
+        {
+            // Strictly ascending: by numeric value, then by number of decimals
+            BigDecimal[] ordered =
+            [
+                new(new BigInteger(-200), 2), // -2.00
+                new(new BigInteger(-12), 1),  // -1.2
+                new(new BigInteger(-120), 2), // -1.20
+                new(new BigInteger(0), 0),    // 0
+                new(new BigInteger(0), 2),    // 0.00
+                new(new BigInteger(199), 2),  // 1.99
+                new(new BigInteger(20), 1),   // 2.0
+            ];
+
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                for (var j = 0; j < ordered.Length; j++)
+                {
+                    BigDecimal left = ordered[i], right = ordered[j];
+
+                    Assert.AreEqual(i.CompareTo(j), Math.Sign(left.CompareTo(right)));
+                    Assert.AreEqual(i == j, left.Equals(right));
+                    Assert.AreEqual(i == j, left == right);
+                    Assert.AreEqual(i != j, left != right);
+                    Assert.AreEqual(i < j, left < right);
+                    Assert.AreEqual(i <= j, left <= right);
+                    Assert.AreEqual(i > j, left > right);
+                    Assert.AreEqual(i >= j, left >= right);
+                }
+            }
         }
     }
 }
