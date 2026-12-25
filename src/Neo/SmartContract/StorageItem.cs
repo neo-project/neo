@@ -183,6 +183,11 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Returns the cached object for read-only access without changing the serialized value.
+        /// </summary>
+        internal T? GetCachedInteroperable<T>() where T : class, IInteroperable => _cache as T;
+
+        /// <summary>
         /// Gets an <see cref="IInteroperable"/> from the storage.
         /// </summary>
         /// <typeparam name="T">The type of the <see cref="IInteroperable"/>.</typeparam>

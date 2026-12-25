@@ -182,6 +182,32 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void GetContractId_DoesNotSealAnUpdateInProgress()
+        {
+            var contract = TestUtils.GetContract();
+            var item = new StorageItem(contract);
+            var management = NativeContract.ContractManagement;
+            _snapshot.Add(management.CreateStorageKey(8, contract.Hash), item);
+
+            using (item.GetInteroperable(out ContractState state, false))
+            {
+                Assert.AreEqual(contract.Id, management.GetContractId(_snapshot, contract.Hash));
+                state.UpdateCounter++;
+            }
+
+            // A lookup that serialized the state too early would leave the old counter in Value.
+            Assert.AreEqual(contract.UpdateCounter, item.GetInteroperableClone<ContractState>(false).UpdateCounter);
+        }
+
+        [TestMethod]
+        public void GetContractId_HandlesNativeAndMissingContracts()
+        {
+            var management = NativeContract.ContractManagement;
+            Assert.AreEqual(NativeContract.NEO.Id, management.GetContractId(_snapshot, NativeContract.NEO.Hash));
+            Assert.IsNull(management.GetContractId(_snapshot, UInt160.Zero));
+        }
+
+        [TestMethod]
         public void GetContractId()
         {
             var iter = NativeContract.ContractManagement.GetContractHashes(_snapshot);

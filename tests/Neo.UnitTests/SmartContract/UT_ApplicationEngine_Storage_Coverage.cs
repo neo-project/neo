@@ -41,6 +41,20 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void StorageContexts_ReadIdWithoutLoadingContractState()
+        {
+            var contract = TestUtils.GetContract();
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, contract.Script);
+            var key = NativeContract.ContractManagement.CreateStorageKey(8, contract.Hash);
+            var item = new StorageItem(BinarySerializer.Serialize(contract.ToStackItem(), ExecutionEngineLimits.Default));
+            engine.SnapshotCache.Add(key, item);
+
+            Assert.AreEqual(contract.Id, engine.GetStorageContext().Id);
+            Assert.AreEqual(contract.Id, engine.GetReadOnlyContext().Id);
+            Assert.IsNull(item.GetCachedInteroperable<ContractState>());
+        }
+
+        [TestMethod]
         public void AsReadOnly_MarksContextReadOnly()
         {
             var ctx = new StorageContext { Id = 1, IsReadOnly = false };

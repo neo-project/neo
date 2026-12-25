@@ -158,18 +158,24 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Gets ID of the contract with the specified hash. Does not perform full
-        /// contract state deserialization hence may be used as an optimized version
-        /// of GetContract is only ID is needed.
+        /// Gets the contract ID from the cached state or the first field of the serialized state.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="hash">The contract hash.</param>
-        /// <returns>ID of the contract (if exists).</returns>
+        /// <returns>The contract ID, or <see langword="null"/> if the contract does not exist.</returns>
         public int? GetContractId(IReadOnlyStore snapshot, UInt160 hash)
         {
-            var key = CreateStorageKey(Prefix_Contract, hash);
+            return GetContractId(snapshot, CreateStorageKey(Prefix_Contract, hash));
+        }
+
+        private static int? GetContractId(IReadOnlyStore snapshot, StorageKey key)
+        {
             if (!snapshot.TryGet(key, out var item))
                 return null;
+
+            // Reading Value would serialize the entire contract if only the object is cached.
+            if (item.GetCachedInteroperable<ContractState>() is { } contract)
+                return contract.Id;
 
             MemoryReader reader = new(item.Value);
             var type = (StackItemType)reader.ReadByte(); // ContractState container type.
@@ -445,8 +451,7 @@ namespace Neo.SmartContract.Native
         {
             UInt160 hash = engine.CallingScriptHash!;
             StorageKey ckey = CreateStorageKey(Prefix_Contract, hash);
-            ContractState? contract = engine.SnapshotCache.TryGet(ckey)?.GetInteroperable<ContractState>(false);
-            if (contract is null) return;
+            if (GetContractId(engine.SnapshotCache, ckey) is not int contractId) return;
 
             if (blockBeforeErase)
             {
@@ -456,8 +461,8 @@ namespace Neo.SmartContract.Native
             }
 
             engine.SnapshotCache.Delete(ckey);
-            engine.SnapshotCache.Delete(CreateStorageKey(Prefix_ContractHash, contract.Id));
-            foreach (var (key, _) in engine.SnapshotCache.Find(StorageKey.CreateSearchPrefix(contract.Id, ReadOnlySpan<byte>.Empty)))
+            engine.SnapshotCache.Delete(CreateStorageKey(Prefix_ContractHash, contractId));
+            foreach (var (key, _) in engine.SnapshotCache.Find(StorageKey.CreateSearchPrefix(contractId, ReadOnlySpan<byte>.Empty)))
                 engine.SnapshotCache.Delete(key);
 
             if (!blockBeforeErase)
