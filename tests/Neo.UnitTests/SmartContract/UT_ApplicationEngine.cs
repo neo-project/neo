@@ -32,6 +32,23 @@ namespace Neo.UnitTests.SmartContract
         private string eventName = null;
 
         [TestMethod]
+        public void HardforkChecksCanRecordHighestDefinedHardforkWithoutOverflow()
+        {
+            var latest = Enum.GetValues<Hardfork>()[^1];
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var index = NativeContract.Ledger.CurrentIndex(snapshot) + 1;
+            var enabled = PolicyContract.IsHardforkEnabled(settings, snapshot, latest, index);
+            var checks = new HardforkChecks { HuyaoEnabled = settings.IsHardforkEnabled(Hardfork.HF_Huyao, index) };
+            var opposite = checks;
+
+            checks.Record(latest, enabled);
+            opposite.Record(latest, !enabled);
+            Assert.IsTrue(checks.Matches(settings, snapshot, index), $"HardforkChecks cannot represent {latest} ({(int)latest}).");
+            Assert.IsFalse(opposite.Matches(settings, snapshot, index), $"HardforkChecks ignored {latest}.");
+        }
+
+        [TestMethod]
         [DataRow(TriggerType.Application)]
         [DataRow(TriggerType.Verification)]
         public void IsStatelessDoesNotRequireATransaction(TriggerType trigger)
