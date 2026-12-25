@@ -39,7 +39,7 @@ namespace Neo.UnitTests.SmartContract
             using var snapshot = TestBlockchain.GetTestSnapshotCache();
             var index = NativeContract.Ledger.CurrentIndex(snapshot) + 1;
             var enabled = PolicyContract.IsHardforkEnabled(settings, snapshot, latest, index);
-            var checks = new HardforkChecks { HuyaoEnabled = settings.IsHardforkEnabled(Hardfork.HF_Huyao, index) };
+            var checks = new HardforkChecks();
             var opposite = checks;
 
             checks.Record(latest, enabled);

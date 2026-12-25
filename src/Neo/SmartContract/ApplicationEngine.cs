@@ -280,12 +280,13 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
+            var huyao = settings?.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex) == true;
+            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao, fromSettings: true);
+            if (!huyao)
                 _preExecuteInstruction = instruction =>
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
             else
             {
-                _hardforkChecks.HuyaoEnabled = true;
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();

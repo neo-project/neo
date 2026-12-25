@@ -20,12 +20,12 @@ namespace Neo.SmartContract
     // Track protocol decisions separately from storage access by the script.
     internal struct HardforkChecks
     {
-        private HardforkMask _checked;
-        private HardforkMask _enabled;
+        // Opcode pricing and syscall pricing can consult different sources for the same fork.
+        private (HardforkMask Checked, HardforkMask Enabled) _settings;
+        private (HardforkMask Checked, HardforkMask Enabled) _policy;
         private bool _overflow;
-        public bool HuyaoEnabled { get; set; }
 
-        public void Record(Hardfork hardfork, bool enabled)
+        public void Record(Hardfork hardfork, bool enabled, bool fromSettings = false)
         {
             if ((int)hardfork >= sizeof(HardforkMask) * 8)
             {
@@ -34,20 +34,23 @@ namespace Neo.SmartContract
             }
 
             var bit = (HardforkMask)1 << (int)hardfork;
-            _checked |= bit;
-            if (enabled) _enabled |= bit;
+            ref var checks = ref (fromSettings ? ref _settings : ref _policy);
+            checks.Checked |= bit;
+            if (enabled) checks.Enabled |= bit;
         }
 
         public readonly bool Matches(ProtocolSettings settings, DataCache snapshot, uint index)
         {
-            // The VM selects its jump table and opcode prices directly from settings.
-            if (_overflow || settings.IsHardforkEnabled(Hardfork.HF_Huyao, index) != HuyaoEnabled)
-                return false;
-            for (var remaining = _checked; remaining != 0; remaining &= remaining - 1)
+            if (_overflow) return false;
+            for (var remaining = _settings.Checked | _policy.Checked; remaining != 0; remaining &= remaining - 1)
             {
                 var fork = BitOperations.TrailingZeroCount(remaining);
-                var enabled = (_enabled & ((HardforkMask)1 << fork)) != 0;
-                if (PolicyContract.IsHardforkEnabled(settings, snapshot, (Hardfork)fork, index) != enabled)
+                var bit = (HardforkMask)1 << fork;
+                if ((_settings.Checked & bit) != 0 &&
+                    settings.IsHardforkEnabled((Hardfork)fork, index) != ((_settings.Enabled & bit) != 0))
+                    return false;
+                if ((_policy.Checked & bit) != 0 &&
+                    PolicyContract.IsHardforkEnabled(settings, snapshot, (Hardfork)fork, index) != ((_policy.Enabled & bit) != 0))
                     return false;
             }
             return true;
