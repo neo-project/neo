@@ -15,6 +15,7 @@ using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
+using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.Wallets;
 using System;
@@ -161,6 +162,28 @@ namespace Neo.UnitTests.Wallets
             Assert.AreEqual(expected, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
             Assert.ThrowsExactly<InvalidOperationException>(() =>
                 tx.CalculateNetworkFee(_snapshot, settings, _ => verification, maxExecutionCost: 1));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void CalculateNetworkFee_AllowsExactExecutionCost(bool deployed)
+        {
+            var settings = TestProtocolSettings.Default;
+            byte[] script = [(byte)OpCode.PUSH1, (byte)OpCode.RET];
+            var tx = MakeTx(script.ToScriptHash());
+            if (deployed)
+            {
+                var contract = TestUtils.GetContract(script, TestUtils.CreateManifest(ContractBasicMethod.Verify, ContractParameterType.Boolean));
+                _snapshot.AddContract(contract.Hash, contract);
+            }
+            tx.Witnesses = [deployed ? Witness.Empty : new Witness { VerificationScript = script }];
+
+            var expected = tx.CalculateNetworkFee(_snapshot, settings);
+            var executionCost = expected - tx.Size * NativeContract.Policy.GetFeePerByte(_snapshot);
+            Assert.AreEqual(expected, tx.CalculateNetworkFee(_snapshot, settings, maxExecutionCost: executionCost));
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                tx.CalculateNetworkFee(_snapshot, settings, maxExecutionCost: executionCost - 1));
         }
 
         [TestMethod]
