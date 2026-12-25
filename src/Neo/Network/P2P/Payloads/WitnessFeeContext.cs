@@ -20,6 +20,7 @@ namespace Neo.Network.P2P.Payloads
     internal ref struct WitnessFeeContext(ProtocolSettings settings, DataCache snapshot, uint height)
     {
         public HardforkChecks Hardforks;
+        public long? SignatureFee;
         private BigInteger? _standardFactor;
         private BigInteger? _vmFactor;
 

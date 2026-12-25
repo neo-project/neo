@@ -70,6 +70,9 @@ namespace Neo.Network.P2P.Payloads
 
         internal sealed class Signature(UInt160 account, Witness witness) : Standard(account, witness)
         {
+            public override long? GetFee(ref WitnessFeeContext context) =>
+                context.SignatureFee ??= base.GetFee(ref context);
+
             protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
                 (prices[(byte)OpCode.PUSHDATA1] * 2 + prices[(byte)OpCode.SYSCALL], 1);
         }

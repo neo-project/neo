@@ -113,6 +113,58 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void SignatureFeeIsSharedOnlyBySingleSignaturesWithinOneVerification()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            var (_, _, signature) = CreateStandardTransaction(settings, 0, 0);
+            var (_, _, multisig) = CreateStandardTransaction(settings, 2, 3);
+
+            Assert.IsNull(fees.SignatureFee);
+            var fee = signature.GetFee(ref fees);
+            Assert.IsNotNull(fee);
+            Assert.AreEqual(fee, fees.SignatureFee);
+            Assert.AreNotEqual(fee, multisig.GetFee(ref fees));
+            Assert.AreEqual(fee, signature.GetFee(ref fees));
+
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(fees.StandardFactor * 2);
+            var next = new WitnessFeeContext(settings, snapshot, height);
+            Assert.IsNull(next.SignatureFee);
+            Assert.AreNotEqual(fee, signature.GetFee(ref next));
+        }
+
+        [TestMethod]
+        public void SharedSignatureFeeIsChargedForEachSigner()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var keys = new[] { CreateKey(1), CreateKey(2) };
+            var scripts = keys.Select(k => Contract.CreateSignatureRedeemScript(k.PublicKey)).ToArray();
+            var tx = new Transaction
+            {
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Signers = scripts.Select(s => new Signer { Account = s.ToScriptHash() }).ToArray(),
+                ValidUntilBlock = 100,
+                Witnesses = scripts.Select(s => new Witness { VerificationScript = s }).ToArray()
+            };
+            tx.NetworkFee = tx.CalculateNetworkFee(snapshot, settings);
+            tx.Witnesses = keys.Select((key, i) =>
+            {
+                using var invocation = new ScriptBuilder();
+                invocation.EmitPush(tx.Sign(key, settings.Network));
+                return new Witness { VerificationScript = scripts[i], InvocationScript = invocation.ToArray() };
+            }).ToArray();
+
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(settings, snapshot, null, []));
+            var perByte = NativeContract.Policy.GetFeePerByte(snapshot);
+            snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(10))!.Set(perByte + 1);
+            Assert.AreEqual(VerifyResult.InsufficientFunds, tx.VerifyStateDependent(settings, snapshot, null, []));
+        }
+
+        [TestMethod]
         public void WitnessFeeContextSharesDecisionsOnlyWithinOneVerification()
         {
             var settings = TestProtocolSettings.Default;
