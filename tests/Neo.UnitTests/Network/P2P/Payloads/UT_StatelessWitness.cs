@@ -81,11 +81,15 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             var otherNetwork = _settings with { Network = _settings.Network + 1 };
             Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(otherNetwork, _snapshot, null, []));
+
             bytes[^1] ^= 1;
+            tx.InvalidateCaches();
             Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(_settings, _snapshot, null, []));
             Assert.AreEqual(3, counter.Count);
 
             bytes[^1] ^= 1;
+            tx.InvalidateCaches();
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             tx.Nonce++;
             Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(_settings, _snapshot, null, []));
         }

@@ -18,12 +18,12 @@ namespace Neo.Network.P2P.Payloads
 {
     internal sealed class StatelessWitness(UInt160 account, Witness witness, ApplicationEngine engine, long fee) : IPreverifiedWitness
     {
-        private readonly Witness _witness = witness.Clone();
         private readonly BigInteger _factor = engine.ExecFeePicoFactor;
         private readonly HardforkChecks _hardforkChecks = engine.HardforkChecks;
 
+        // Call Transaction.InvalidateCaches() after modifying a witness in place.
         public bool Matches(UInt160 hash, Witness? candidate) =>
-            ApplicationEngine.Provider is null && account == hash && _witness.Equals(candidate);
+            ApplicationEngine.Provider is null && account == hash && witness.Equals(candidate);
 
         public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
         {
