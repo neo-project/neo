@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
@@ -108,79 +109,185 @@ namespace Neo
         }
 
         /// <summary>
-        /// Parses a <see cref="BigDecimal"/> from the specified <see cref="string"/>.
+        /// Parses a number using the invariant culture and <see cref="NumberStyles.Float"/>.
         /// </summary>
-        /// <param name="s">A number represented by a <see cref="string"/>.</param>
-        /// <param name="decimals">The number of decimal places for this number.</param>
+        /// <param name="s">The number to parse.</param>
+        /// <param name="decimals">The number of decimal places in the result.</param>
         /// <returns>The parsed <see cref="BigDecimal"/>.</returns>
-        /// <exception cref="FormatException"><paramref name="s"/> is not in the correct format.</exception>
+        /// <exception cref="ArgumentNullException"><paramref name="s"/> is <see langword="null"/>.</exception>
+        /// <exception cref="FormatException">The input is invalid or would require rounding.</exception>
         public static BigDecimal Parse(string s, byte decimals)
+            => Parse(s, decimals, NumberStyles.Float, CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Parses a number using <see cref="NumberStyles.Float"/> and the specified provider,
+        /// or the current culture if <paramref name="provider"/> is <see langword="null"/>.
+        /// </summary>
+        public static BigDecimal Parse(string s, byte decimals, IFormatProvider? provider)
+            => Parse(s, decimals, NumberStyles.Float, provider);
+
+        /// <summary>
+        /// Parses a number that can be represented exactly at the specified precision.
+        /// </summary>
+        /// <param name="s">The number to parse.</param>
+        /// <param name="decimals">The number of decimal places in the result.</param>
+        /// <param name="style">Any subset of <see cref="NumberStyles.Float"/>. Exponents range from -128 to 127.</param>
+        /// <param name="provider">The number format provider, or <see langword="null"/> for the current culture.</param>
+        /// <returns>The parsed <see cref="BigDecimal"/>.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="s"/> is <see langword="null"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="style"/> contains unsupported flags.</exception>
+        /// <exception cref="FormatException">The input is invalid or would require rounding.</exception>
+        public static BigDecimal Parse(string s, byte decimals, NumberStyles style, IFormatProvider? provider)
         {
-            if (!TryParse(s, decimals, out var result))
-                throw new FormatException($"Failed to parse BigDecimal from string '{s}' with {decimals} decimal places. Please ensure the string represents a valid number in the correct format.");
+            ArgumentNullException.ThrowIfNull(s);
+            if (!TryParse(s, decimals, style, provider, out var result))
+                throw new FormatException($"Cannot parse the input as a BigDecimal with {decimals} decimal places.");
             return result;
         }
 
         /// <summary>
-        /// Gets a <see cref="string"/> representing the number.
+        /// Formats the number using the invariant culture.
         /// </summary>
-        /// <returns>The <see cref="string"/> representing the number.</returns>
         public override readonly string ToString()
+            => ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Formats the number without grouping or trailing fractional zeros.
+        /// </summary>
+        /// <param name="provider">The number format provider, or <see langword="null"/> for the current culture.</param>
+        public readonly string ToString(IFormatProvider? provider)
         {
-            var divisor = BigInteger.Pow(10, _decimals);
-            var result = BigInteger.DivRem(_value, divisor, out var remainder);
-            if (remainder == 0) return result.ToString();
-            // DivRem remainder has the sign of the dividend, so format the
-            // fractional part from |remainder| and restore the sign for (-1, 0).
-            var fraction = BigInteger.Abs(remainder).ToString("d" + _decimals);
-            if (result.IsZero && _value.Sign < 0)
-                return $"-0.{fraction}".TrimEnd('0');
-            return $"{result}.{fraction}".TrimEnd('0');
+            var info = NumberFormatInfo.GetInstance(provider);
+            if (_decimals == 0 || _value.IsZero) return _value.ToString(info);
+
+            // Keep at least one digit before the separator, even for values between -1 and 1.
+            var digits = _value.ToString($"D{_decimals + 1}", info).AsSpan();
+            var integer = digits[..^_decimals];
+            var fraction = digits[^_decimals..].TrimEnd('0');
+            return fraction.IsEmpty
+                ? integer.ToString()
+                : string.Concat(integer, info.NumberDecimalSeparator, fraction);
         }
 
         /// <summary>
-        /// Parses a <see cref="BigDecimal"/> from the specified <see cref="string"/>.
+        /// Tries to parse a number using the invariant culture and <see cref="NumberStyles.Float"/>.
         /// </summary>
-        /// <param name="s">A number represented by a <see cref="string"/>.</param>
-        /// <param name="decimals">The number of decimal places for this number.</param>
-        /// <param name="result">The parsed <see cref="BigDecimal"/>.</param>
-        /// <returns><see langword="true"/> if a number is successfully parsed; otherwise, <see langword="false"/>.</returns>
-        public static bool TryParse(string s, byte decimals, out BigDecimal result)
+        /// <param name="s">The number to parse.</param>
+        /// <param name="decimals">The number of decimal places in the result.</param>
+        /// <param name="result">The parsed number on success, or the default value on failure.</param>
+        /// <returns><see langword="true"/> if the input represents an exact value at the requested precision.</returns>
+        public static bool TryParse(string? s, byte decimals, out BigDecimal result)
+            => TryParse(s, decimals, NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+
+        /// <summary>
+        /// Tries to parse a number using <see cref="NumberStyles.Float"/> and the specified provider,
+        /// or the current culture if <paramref name="provider"/> is <see langword="null"/>.
+        /// </summary>
+        public static bool TryParse(string? s, byte decimals, IFormatProvider? provider, out BigDecimal result)
+            => TryParse(s, decimals, NumberStyles.Float, provider, out result);
+
+        /// <summary>
+        /// Tries to parse a number without rounding or discarding significant digits.
+        /// </summary>
+        /// <remarks>
+        /// The number and its exponent use the longest matching sign. Parsing fails if a sign
+        /// in the input matches both the positive and negative signs at the same length.
+        /// </remarks>
+        /// <param name="s">The number to parse.</param>
+        /// <param name="decimals">The number of decimal places in the result.</param>
+        /// <param name="style">Any subset of <see cref="NumberStyles.Float"/>. Exponents range from -128 to 127.</param>
+        /// <param name="provider">The number format provider, or <see langword="null"/> for the current culture.</param>
+        /// <param name="result">The parsed number on success, or the default value on failure.</param>
+        /// <returns><see langword="true"/> if the input represents an exact value at the requested precision.</returns>
+        /// <exception cref="ArgumentException"><paramref name="style"/> contains unsupported flags.</exception>
+        public static bool TryParse(string? s, byte decimals, NumberStyles style, IFormatProvider? provider, out BigDecimal result)
         {
-            var e = 0;
-            var index = s.IndexOfAny(['e', 'E']);
-            if (index >= 0)
+            if ((style & ~NumberStyles.Float) != 0)
+                throw new ArgumentException("Only flags included in NumberStyles.Float are supported.", nameof(style));
+
+            result = default;
+            var info = NumberFormatInfo.GetInstance(provider);
+            var text = s.AsSpan();
+            const string WhiteSpace = " \t\n\v\f\r";
+            if (style.HasFlag(NumberStyles.AllowLeadingWhite)) text = text.TrimStart(WhiteSpace);
+            if (style.HasFlag(NumberStyles.AllowTrailingWhite)) text = text.TrimEnd(WhiteSpace);
+
+            bool negative = false;
+            if (style.HasFlag(NumberStyles.AllowLeadingSign) && !TryReadSign(ref text, info, out negative))
+                return false;
+            var integer = ReadDigits(ref text);
+            ReadOnlySpan<char> fraction = default;
+            if (style.HasFlag(NumberStyles.AllowDecimalPoint) &&
+                text.StartsWith(info.NumberDecimalSeparator, StringComparison.Ordinal))
             {
-                if (!sbyte.TryParse(s[(index + 1)..], out var eTemp))
-                {
-                    result = default;
+                text = text[info.NumberDecimalSeparator.Length..];
+                fraction = ReadDigits(ref text);
+            }
+            if (integer.IsEmpty && fraction.IsEmpty) return false;
+
+            int exponent = 0;
+            if (!text.IsEmpty)
+            {
+                // Numeric TryParse accepts trailing null characters, which are not part of an amount.
+                if (!style.HasFlag(NumberStyles.AllowExponent) || text[0] is not ('e' or 'E') || !char.IsAsciiDigit(text[^1]))
                     return false;
-                }
-                e = eTemp;
-                s = s[..index];
+                text = text[1..];
+                if (!TryReadSign(ref text, info, out var negativeExponent)) return false;
+                if (!byte.TryParse(text, NumberStyles.None, info, out var magnitude)) return false;
+                exponent = negativeExponent ? -magnitude : magnitude;
+                if (exponent is < sbyte.MinValue or > sbyte.MaxValue) return false;
             }
-            index = s.IndexOf('.');
-            if (index >= 0)
+
+            // Check precision before converting potentially long digit sequences to BigInteger.
+            integer = integer.TrimStart('0');
+            fraction = fraction.TrimEnd('0');
+            int scale = decimals + exponent;
+            if (scale < 0)
             {
-                s = s.TrimEnd('0');
-                e -= s.Length - index - 1;
-                s = s.Remove(index, 1);
+                // A negative scale can only remove trailing zeros from the integer part.
+                int end = Math.Max(0, integer.Length + scale);
+                if (integer[end..].ContainsAnyExcept('0')) return false;
+                integer = integer[..end];
+                scale = 0;
             }
-            var ds = e + decimals;
-            if (ds < 0)
-            {
-                result = default;
+            if (fraction.Length > scale) return false;
+
+            var value = BigInteger.Zero;
+            if (!integer.IsEmpty && !BigInteger.TryParse(integer, NumberStyles.None, info, out value))
                 return false;
-            }
-            if (ds > 0)
-                s += new string('0', ds);
-            if (!BigInteger.TryParse(s, out var value))
-            {
-                result = default;
-                return false;
-            }
-            result = new BigDecimal(value, decimals);
+            if (!value.IsZero && scale > 0)
+                value *= BigInteger.Pow(10, scale);
+            if (!fraction.IsEmpty)
+                value += BigInteger.Parse(fraction, NumberStyles.None, info) * BigInteger.Pow(10, scale - fraction.Length);
+            result = new BigDecimal(negative ? -value : value, decimals);
             return true;
+        }
+
+        private static bool TryReadSign(ref ReadOnlySpan<char> text, NumberFormatInfo info, out bool negative)
+        {
+            int positiveLength = text.StartsWith(info.PositiveSign, StringComparison.Ordinal) ? info.PositiveSign.Length : 0;
+            int negativeLength = text.StartsWith(info.NegativeSign, StringComparison.Ordinal) ? info.NegativeSign.Length : 0;
+
+            // .NET also accepts ASCII '-' for some localized minus signs, such as U+2212.
+            // NumberFormatInfo has no public API for this rule, so parse "-1" and check
+            // that the result is negative. A bare "-" is invalid and "-0" loses its sign.
+            if (positiveLength == 0 && negativeLength == 0 && text.StartsWith('-') &&
+                sbyte.TryParse("-1", NumberStyles.AllowLeadingSign, info, out var sign) && sign < 0)
+                negativeLength = 1;
+
+            negative = negativeLength > positiveLength;
+            if (positiveLength > 0 && positiveLength == negativeLength) return false;
+            text = text[Math.Max(positiveLength, negativeLength)..];
+            return true;
+        }
+
+        private static ReadOnlySpan<char> ReadDigits(scoped ref ReadOnlySpan<char> text)
+        {
+            int length = text.IndexOfAnyExceptInRange('0', '9');
+            if (length < 0) length = text.Length;
+            var digits = text[..length];
+            text = text[length..];
+            return digits;
         }
 
         public readonly int CompareTo(BigDecimal other)
