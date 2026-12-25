@@ -60,6 +60,21 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void VerifyWitnessReturnsStatelessEntryForExtensiblePayloadWhenRequested()
+        {
+            var witness = new Witness { VerificationScript = new byte[] { (byte)OpCode.PUSH1 } };
+            var payload = new ExtensiblePayload { Category = "dBFT", Sender = witness.ScriptHash, Witness = witness };
+
+            Assert.IsTrue(payload.VerifyWitness(_settings, _snapshot, payload.Sender, witness,
+                ApplicationEngine.TestModeGas, out var fee, out var verified));
+            Assert.IsNotNull(verified);
+            Assert.IsTrue(payload.VerifyWitness(_settings, _snapshot, payload.Sender, witness,
+                ApplicationEngine.TestModeGas, out var uncachedFee, out var uncached, cache: false));
+            Assert.IsNull(uncached);
+            Assert.AreEqual(fee, uncachedFee);
+        }
+
+        [TestMethod]
         public void ReusesNonstandardSignatureAcrossBlocks()
         {
             var privateKey = new byte[32];
