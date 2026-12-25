@@ -421,12 +421,22 @@ namespace Neo.Network.P2P.Payloads
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
-                if (cached is not null && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
+                if (cached?.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]) &&
+                    verified.GetFee(settings, snapshot, height, netFeeDatoshi) is long cachedFee)
                 {
-                    fee = verified.GetFee(settings, snapshot, height);
+                    fee = cachedFee;
                 }
-                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee))
-                    return VerifyResult.Invalid;
+                else
+                {
+                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry))
+                        return VerifyResult.Invalid;
+                    if (entry is not null)
+                    {
+                        cached ??= new PreverifiedWitnessCache(settings.Network, new IPreverifiedWitness?[hashes.Length]);
+                        cached.Entries[i] = entry;
+                        _preverifiedWitnesses = cached;
+                    }
+                }
                 netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
@@ -461,7 +471,8 @@ namespace Neo.Network.P2P.Payloads
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
-                if (cached is not null && cached.Entries[i] is { } previous && previous.Matches(hashes[i], witness))
+                var previous = cached?.Entries[i];
+                if (previous is PreverifiedWitness && previous.Matches(hashes[i], witness))
                 {
                     verified[i] = previous;
                     continue;
@@ -502,6 +513,11 @@ namespace Neo.Network.P2P.Payloads
                     {
                         return VerifyResult.Invalid;
                     }
+                }
+                else if (previous is StatelessWitness && previous.Matches(hashes[i], witness))
+                {
+                    // VM results are only reusable after checking their dependencies in VerifyStateDependent.
+                    verified[i] = previous;
                 }
             }
             _preverifiedWitnesses = new PreverifiedWitnessCache(settings.Network, verified);

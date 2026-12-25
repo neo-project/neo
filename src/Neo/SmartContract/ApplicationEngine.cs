@@ -103,6 +103,12 @@ namespace Neo.SmartContract
         /// </summary>
         public static IApplicationEngineProvider? Provider { get; set; }
 
+        // Track the executed path across both invocation and verification scripts.
+        internal bool CanCacheWitness { get; private set; }
+        internal bool UsesHuyaoPricing => _postExecuteInstruction is not null;
+        internal uint CheckedHardforks { get; private set; }
+        internal uint EnabledHardforks { get; private set; }
+
         /// <summary>
         /// Gets the descriptors of all interoperable services available in NEO.
         /// </summary>
@@ -244,6 +250,7 @@ namespace Neo.SmartContract
             : base(jumpTable ?? DefaultJumpTable, GetExecutionEngineLimits(settings, snapshotCache, persistingBlock))
         {
             Trigger = trigger;
+            CanCacheWitness = trigger == TriggerType.Verification && container is Transaction && Provider is null;
             ScriptContainer = container;
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
@@ -424,6 +431,7 @@ namespace Neo.SmartContract
             {
                 uint tokenId = instruction.TokenU16;
 
+                app.CanCacheWitness = false;
                 app.ValidateCallFlags(CallFlags.ReadStates | CallFlags.AllowCall);
                 ContractState? contract = app.CurrentContext!.GetState<ExecutionContextState>().Contract;
                 if (contract is null || tokenId >= contract.Nef.Tokens.Length)
@@ -447,6 +455,8 @@ namespace Neo.SmartContract
             if (engine is ApplicationEngine app)
             {
                 var interop = GetInteropDescriptor(instruction.TokenU32);
+                if (app.CanCacheWitness && !interop.IsStateless)
+                    app.CanCacheWitness = false;
 
                 if (interop.Hardfork != null && !app.IsHardforkEnabled(interop.Hardfork.Value))
                 {
@@ -680,6 +690,7 @@ namespace Neo.SmartContract
         /// <returns>The loaded context.</returns>
         public ExecutionContext LoadContract(ContractState contract, ContractMethodDescriptor method, CallFlags callFlags)
         {
+            CanCacheWitness = false;
             ExecutionContext context = LoadScript(contract.Script,
                 rvcount: method.ReturnType == ContractParameterType.Void ? 0 : 1,
                 initialPosition: method.Offset,
@@ -925,7 +936,15 @@ namespace Neo.SmartContract
                 Handler = method,
                 Hardfork = hardfork,
                 Prices = prices,
-                RequiredCallFlags = requiredCallFlags
+                RequiredCallFlags = requiredCallFlags,
+                // CallFlags.None alone is insufficient. CheckWitness can read the ledger and
+                // GasLeft depends on the remaining budget. New syscalls must opt in.
+                IsStateless = (requiredCallFlags & CallFlags.States) == 0 && handler is
+                    nameof(CheckSig) or nameof(CheckMultisig) or nameof(GetCallFlags) or
+                    nameof(GetPlatform) or nameof(GetNetwork) or nameof(Trigger) or nameof(BurnGas) or
+                    nameof(GetScriptContainer) or nameof(CurrentScriptHash) or nameof(CallingScriptHash) or
+                    nameof(EntryScriptHash) or nameof(GetInvocationCounter) or nameof(RuntimeCurrentSigners) or
+                    nameof(CreateStandardAccount) or nameof(CreateMultisigAccount) or nameof(RuntimeLoadScript)
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);
@@ -1002,7 +1021,19 @@ namespace Neo.SmartContract
                 return false;
 
             var persistingIndex = GetPersistingIndex();
-            return PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+            var enabled = PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+            // Policy reads for VM rules are dependencies, not storage accesses by the script.
+            if (CanCacheWitness)
+            {
+                if ((int)hardfork >= 32) CanCacheWitness = false;
+                else
+                {
+                    var bit = 1u << (int)hardfork;
+                    CheckedHardforks |= bit;
+                    if (enabled) EnabledHardforks |= bit;
+                }
+            }
+            return enabled;
         }
 
         /// <summary>
