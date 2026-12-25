@@ -189,7 +189,10 @@ namespace Neo
         /// <summary>
         /// Tries to parse a number without rounding or discarding significant digits.
         /// </summary>
-        /// <remarks>If one sign is a prefix of the other, the longest matching sign is used for both the number and its exponent.</remarks>
+        /// <remarks>
+        /// The number and its exponent use the longest matching sign. Parsing fails if a sign
+        /// in the input matches both the positive and negative signs at the same length.
+        /// </remarks>
         /// <param name="s">The number to parse.</param>
         /// <param name="decimals">The number of decimal places in the result.</param>
         /// <param name="style">Any subset of <see cref="NumberStyles.Float"/>. Exponents range from -128 to 127.</param>
@@ -209,7 +212,9 @@ namespace Neo
             if (style.HasFlag(NumberStyles.AllowLeadingWhite)) text = text.TrimStart(WhiteSpace);
             if (style.HasFlag(NumberStyles.AllowTrailingWhite)) text = text.TrimEnd(WhiteSpace);
 
-            bool negative = style.HasFlag(NumberStyles.AllowLeadingSign) && ReadSign(ref text, info);
+            bool negative = false;
+            if (style.HasFlag(NumberStyles.AllowLeadingSign) && !TryReadSign(ref text, info, out negative))
+                return false;
             var integer = ReadDigits(ref text);
             ReadOnlySpan<char> fraction = default;
             if (style.HasFlag(NumberStyles.AllowDecimalPoint) &&
@@ -227,7 +232,7 @@ namespace Neo
                 if (!style.HasFlag(NumberStyles.AllowExponent) || text[0] is not ('e' or 'E') || !char.IsAsciiDigit(text[^1]))
                     return false;
                 text = text[1..];
-                bool negativeExponent = ReadSign(ref text, info);
+                if (!TryReadSign(ref text, info, out var negativeExponent)) return false;
                 if (!byte.TryParse(text, NumberStyles.None, info, out var magnitude)) return false;
                 exponent = negativeExponent ? -magnitude : magnitude;
                 if (exponent is < sbyte.MinValue or > sbyte.MaxValue) return false;
@@ -258,7 +263,7 @@ namespace Neo
             return true;
         }
 
-        private static bool ReadSign(ref ReadOnlySpan<char> text, NumberFormatInfo info)
+        private static bool TryReadSign(ref ReadOnlySpan<char> text, NumberFormatInfo info, out bool negative)
         {
             int positiveLength = text.StartsWith(info.PositiveSign, StringComparison.Ordinal) ? info.PositiveSign.Length : 0;
             int negativeLength = text.StartsWith(info.NegativeSign, StringComparison.Ordinal) ? info.NegativeSign.Length : 0;
@@ -270,8 +275,10 @@ namespace Neo
                 sbyte.TryParse("-1", NumberStyles.AllowLeadingSign, info, out var sign) && sign < 0)
                 negativeLength = 1;
 
+            negative = negativeLength > positiveLength;
+            if (positiveLength > 0 && positiveLength == negativeLength) return false;
             text = text[Math.Max(positiveLength, negativeLength)..];
-            return negativeLength > positiveLength;
+            return true;
         }
 
         private static ReadOnlySpan<char> ReadDigits(scoped ref ReadOnlySpan<char> text)

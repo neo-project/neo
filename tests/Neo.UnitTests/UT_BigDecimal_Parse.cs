@@ -114,6 +114,24 @@ namespace Neo.UnitTests
         }
 
         [TestMethod]
+        [DataRow("-")]
+        [DataRow("~~")]
+        public void Parse_RejectsIdenticalSignsOnlyWhenPresent(string sign)
+        {
+            var info = new NumberFormatInfo { PositiveSign = sign, NegativeSign = sign };
+            var amount = new BigDecimal(new BigInteger(-125), 2);
+            foreach (var text in new[] { amount.ToString(info), $"1e{sign}2" })
+            {
+                Assert.IsFalse(BigDecimal.TryParse(text, 2, info, out var result), text);
+                Assert.AreEqual(default(BigDecimal), result);
+                Assert.ThrowsExactly<FormatException>(() => BigDecimal.Parse(text, 2, info));
+            }
+
+            Assert.AreEqual(new BigInteger(125), BigDecimal.Parse("1.25", 2, info).Value);
+            Assert.AreEqual(new BigInteger(100), BigDecimal.Parse("1e2", 0, info).Value);
+        }
+
+        [TestMethod]
         [DataRow((byte)0)]
         [DataRow((byte)1)]
         [DataRow((byte)8)]
