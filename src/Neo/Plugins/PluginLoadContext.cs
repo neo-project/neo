@@ -22,7 +22,12 @@ namespace Neo.Plugins;
 
 internal sealed class PluginLoadContext : AssemblyLoadContext
 {
-    private static readonly ConcurrentDictionary<string, PluginLoadContext> s_contexts = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly StringComparer DirectoryPathComparer =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+    private static readonly ConcurrentDictionary<string, PluginLoadContext> s_contexts = new(DirectoryPathComparer);
 
     private static readonly HashSet<string> s_sharedAssemblies = new(StringComparer.OrdinalIgnoreCase)
     {

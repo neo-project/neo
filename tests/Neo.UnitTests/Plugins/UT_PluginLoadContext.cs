@@ -153,4 +153,41 @@ public class UT_PluginLoadContext
             root.Delete(recursive: true);
         }
     }
+
+    [TestMethod]
+    public void TestDirectoryPathComparerMatchesPlatform()
+    {
+        var expected = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        Assert.AreSame(expected, PluginLoadContext.DirectoryPathComparer);
+
+        var root = Directory.CreateTempSubdirectory("neo-plugin-case-");
+        var fixture = Path.Combine(AppContext.BaseDirectory, FixtureAssemblyName + ".dll");
+        try
+        {
+            var upperDir = Path.Combine(root.FullName, "PluginA");
+            var lowerDir = Path.Combine(root.FullName, "plugina");
+            Directory.CreateDirectory(upperDir);
+            Directory.CreateDirectory(lowerDir);
+
+            var upperPath = Path.Combine(upperDir, FixtureAssemblyName + ".dll");
+            var lowerPath = Path.Combine(lowerDir, FixtureAssemblyName + ".dll");
+            File.Copy(fixture, upperPath);
+            if (!File.Exists(lowerPath))
+                File.Copy(fixture, lowerPath);
+
+            var upperContext = PluginLoadContext.GetOrCreate(upperPath);
+            var lowerContext = PluginLoadContext.GetOrCreate(lowerPath);
+
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                Assert.AreSame(upperContext, lowerContext);
+            else
+                Assert.AreNotSame(upperContext, lowerContext);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
 }
