@@ -329,7 +329,11 @@ namespace Neo.SmartContract.Native
 
             if (!contract.Manifest.IsValid(engine.Limits, hash)) throw new InvalidOperationException($"Invalid Manifest: {hash}");
 
-            engine.SnapshotCache.Add(key, StorageItem.CreateSealed(contract));
+            // From Iara, keep only the serialized copy. CreateSealed also retains the deployment object.
+            var item = engine.IsHardforkEnabled(Hardfork.HF_Iara)
+                ? new StorageItem(BinarySerializer.Serialize(contract.ToStackItem(), ExecutionEngineLimits.Default))
+                : StorageItem.CreateSealed(contract);
+            engine.SnapshotCache.Add(key, item);
             engine.SnapshotCache.Add(CreateStorageKey(Prefix_ContractHash, contract.Id), new StorageItem(hash.ToArray()));
 
             await OnDeployAsync(engine, contract, data, false);
