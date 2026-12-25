@@ -189,8 +189,7 @@ namespace Neo.UnitTests.SmartContract.Native
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.GAS.Hash, "transfer", from, NativeContract.Notary.Hash.ToArray(), amount, data);
             engine.LoadScript(script.ToArray());
-            bool valid = length == -1 || length == UInt160.Length
-                || (activationHeight > persistingBlock.Index && length > UInt160.Length);
+            bool valid = length == -1 || length == UInt160.Length;
             Assert.AreEqual(valid ? VMState.HALT : VMState.FAULT, engine.Execute(), engine.FaultException?.ToString());
             if (valid)
             {
