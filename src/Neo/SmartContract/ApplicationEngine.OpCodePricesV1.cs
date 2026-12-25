@@ -79,6 +79,7 @@ namespace Neo.SmartContract
 
         /// <summary>
         /// The <see cref="SmartContract.DynamicPriceTable"/> used by this instance to price opcodes since Huyao hardfork.
+        /// Verification engines use a read-only table.
         /// </summary>
         public DynamicPriceTable DynamicPriceTable { get; }
 
@@ -153,6 +154,7 @@ namespace Neo.SmartContract
             table[OpCode.VALUES] = ValuesGas;
             table[OpCode.XDROP] = XDropGas;
 
+            table.MakeReadOnly();
             return table;
         }
 
