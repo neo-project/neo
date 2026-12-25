@@ -314,7 +314,7 @@ namespace Neo.SmartContract
             => verifiable.VerifyWitness(settings, snapshot, hash, witness, datoshi, out fee, out _, cache: false);
 
         internal static bool VerifyWitness(this IVerifiable verifiable, ProtocolSettings settings, DataCache snapshot, UInt160 hash,
-            Witness witness, long datoshi, out long fee, out StatelessWitness? verified, bool cache = true)
+            Witness witness, long datoshi, out long fee, out PreverifiedWitness.Stateless? verified, bool cache = true)
         {
             verified = null;
             fee = 0;
@@ -374,7 +374,7 @@ namespace Neo.SmartContract
                 fee = engine.FeeConsumed;
                 if (cache && verifiable is Transaction && ApplicationEngine.Provider is null &&
                     engine.State == VMState.HALT && engine.IsStateless && engine.HardforkChecks.IsValid)
-                    verified = new StatelessWitness(hash, witness, engine, fee);
+                    verified = new PreverifiedWitness.Stateless(hash, witness, engine, fee);
             }
             return true;
         }

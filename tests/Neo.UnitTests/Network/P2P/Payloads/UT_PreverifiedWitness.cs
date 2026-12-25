@@ -55,7 +55,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     : ReadOnlyMemory<byte>.Empty
             };
             var account = new UInt160(Enumerable.Repeat((byte)1, UInt160.Length).ToArray());
-            IPreverifiedWitness entry = multisig
+            PreverifiedWitness entry = multisig
                 ? new PreverifiedWitness.MultiSignature(account, witness, 1, 1)
                 : new PreverifiedWitness.Signature(account, witness);
 
@@ -153,7 +153,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(30 * 32784, entry.GetFee(ref fees));
         }
 
-        private static (Transaction Tx, UInt160 Account, IPreverifiedWitness Entry) CreateStandardTransaction(
+        private static (Transaction Tx, UInt160 Account, PreverifiedWitness Entry) CreateStandardTransaction(
             ProtocolSettings settings, int m, int n)
         {
             var keys = Enumerable.Range(1, n == 0 ? 1 : n)
@@ -179,7 +179,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 VerificationScript = verificationScript
             };
             tx.Witnesses = [witness];
-            IPreverifiedWitness entry = n == 0
+            PreverifiedWitness entry = n == 0
                 ? new PreverifiedWitness.Signature(account, witness)
                 : new PreverifiedWitness.MultiSignature(account, witness, m, n);
             return (tx, account, entry);

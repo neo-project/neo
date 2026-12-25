@@ -426,7 +426,7 @@ namespace Neo.Network.P2P.Payloads
                     verified.GetFee(ref fees) is long cachedFee)
                 {
                     // An out-of-gas VM execution would fault and fail witness verification.
-                    if (cachedFee > netFeeDatoshi && verified is StatelessWitness)
+                    if (cachedFee > netFeeDatoshi && verified is PreverifiedWitness.Stateless)
                         return VerifyResult.Invalid;
                     fee = cachedFee;
                 }
@@ -436,7 +436,7 @@ namespace Neo.Network.P2P.Payloads
                         return VerifyResult.Invalid;
                     if (entry is not null)
                     {
-                        cached ??= new PreverifiedWitnessCache(settings.Network, new IPreverifiedWitness?[hashes.Length]);
+                        cached ??= new PreverifiedWitnessCache(settings.Network, new PreverifiedWitness?[hashes.Length]);
                         cached.Entries[i] = entry;
                         _preverifiedWitnesses = cached;
                     }
@@ -471,12 +471,12 @@ namespace Neo.Network.P2P.Payloads
             }
             var hashes = GetScriptHashesForVerifying(null!);
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
-            var verified = new IPreverifiedWitness?[hashes.Length];
+            var verified = new PreverifiedWitness?[hashes.Length];
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
                 var previous = cached?.Entries[i];
-                if (previous is PreverifiedWitness && previous.Matches(hashes[i], witness))
+                if (previous is PreverifiedWitness.Standard && previous.Matches(hashes[i], witness))
                 {
                     verified[i] = previous;
                     continue;
@@ -518,7 +518,7 @@ namespace Neo.Network.P2P.Payloads
                         return VerifyResult.Invalid;
                     }
                 }
-                else if (previous is StatelessWitness && previous.Matches(hashes[i], witness))
+                else if (previous is PreverifiedWitness.Stateless && previous.Matches(hashes[i], witness))
                 {
                     // VM results are only reusable after checking their dependencies in VerifyStateDependent.
                     verified[i] = previous;
