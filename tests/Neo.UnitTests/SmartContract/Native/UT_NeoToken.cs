@@ -59,7 +59,7 @@ namespace Neo.UnitTests.SmartContract.Native
         public void Check_Decimals() => Assert.AreEqual(0, NativeContract.NEO.Decimals(_snapshotCache));
 
         [TestMethod]
-        public void Test_OnPersist_OnlyWritesChangedCommittee()
+        public void Test_OnPersist_TracksCommitteeOnEveryRefresh()
         {
             var committeeKey = new KeyBuilder(NativeContract.NEO.Id, 14);
             var persistingBlock = new Block
@@ -76,8 +76,11 @@ namespace Neo.UnitTests.SmartContract.Native
             };
 
             var unchangedCache = _snapshotCache.CloneCache();
+            var originalValue = _snapshotCache[committeeKey].Value.ToArray();
             Assert.IsEmpty(PersistCommittee(unchangedCache, persistingBlock));
-            Assert.IsFalse(unchangedCache.GetChangeSet().Any(p => p.Key.Equals(committeeKey)));
+            var change = unchangedCache.GetChangeSet().Single(p => p.Key.Equals(committeeKey)).Value;
+            Assert.AreEqual(TrackState.Changed, change.State);
+            Assert.AreSequenceEqual(originalValue, change.Item.Value.ToArray());
 
             var voteInput = _snapshotCache.CloneCache();
             var member = TestProtocolSettings.Default.StandbyCommittee[0];

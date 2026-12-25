@@ -232,8 +232,9 @@ namespace Neo.SmartContract.Native
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
-                var committeeKey = CreateStorageKey(Prefix_Committee);
-                var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
+                // Storage dumps include the committee on every refresh, even when its value is unchanged.
+                var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
+                var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
                 var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
                 bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
                 bool votesChanged = false;
@@ -252,7 +253,6 @@ namespace Neo.SmartContract.Native
                 if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-                engine.SnapshotCache.GetAndChange(committeeKey);
                 cachedCommittee.Clear();
                 cachedCommittee.AddRange(computedCommittee);
 
