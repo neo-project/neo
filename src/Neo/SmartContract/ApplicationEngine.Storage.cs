@@ -124,11 +124,11 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 12200)]
         protected internal StorageContext GetStorageContext()
         {
-            ContractState contract = NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!)
+            int contractId = NativeContract.ContractManagement.GetContractId(SnapshotCache, CurrentScriptHash!)
                 ?? throw new InvalidOperationException("This method can only be called by a deployed contract.");
             return new StorageContext
             {
-                Id = contract.Id,
+                Id = contractId,
                 IsReadOnly = false
             };
         }
@@ -141,11 +141,11 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 11933)]
         protected internal StorageContext GetReadOnlyContext()
         {
-            ContractState contract = NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!)
+            int contractId = NativeContract.ContractManagement.GetContractId(SnapshotCache, CurrentScriptHash!)
                 ?? throw new InvalidOperationException("This method can only be called by a deployed contract.");
             return new StorageContext
             {
-                Id = contract.Id,
+                Id = contractId,
                 IsReadOnly = true
             };
         }
