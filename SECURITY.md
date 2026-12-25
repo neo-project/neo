@@ -20,10 +20,11 @@ The program covers security vulnerabilities affecting supported and actively mai
 - [neo-node](https://github.com/neo-project/neo-node)
 - [neo-devpack-dotnet](https://github.com/neo-project/neo-devpack-dotnet)
 
-Only vulnerabilities with a demonstrable security impact on Neo N3 are eligible for monetary rewards.
+To qualify for a monetary reward, a vulnerability must have a demonstrable security impact on Neo N3 and be rated Medium, High, or Critical.
 
 ### Out of Scope
 
+- Low-severity findings.
 - Neo.GUI, websites, third-party applications, smart contracts, and repositories not explicitly listed above.
 - Unsupported, deprecated, or unmaintained versions.
 - Theoretical vulnerabilities, speculative attacks, and findings without a reproducible security impact are not eligible for rewards.
@@ -59,8 +60,7 @@ Eligible vulnerabilities are evaluated by the Neo security team according to the
 | Critical | $5,000 | Severe loss of assets |
 | High | $2,500 | Network-wide failure |
 | Medium | $1,000 | Single-node failure |
-| Low | $100 | Other valid security issues |
-| Info | Public Acknowledgment | Findings with no significant security impact |
+| Info / Low | Public Acknowledgment | Findings with no significant security impact |
 
 Reward amounts are denominated in USD and paid in the equivalent amount of NEO or GAS.
 

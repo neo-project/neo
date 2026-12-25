@@ -55,7 +55,10 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = 1 << 14)]
         private static StackItem JsonDeserialize(ApplicationEngine engine, ReadOnlyMemory<byte> json)
         {
-            JToken? token = JToken.Parse(json.Span, 10);
+            var checks = engine.IsHardforkEnabled(Hardfork.HF_Iara)
+                ? JsonNumberChecks.RejectUnderflow
+                : JsonNumberChecks.None;
+            JToken? token = JToken.Parse(json.Span, 10, checks);
             if (token is null) return StackItem.Null;
             return JsonSerializer.Deserialize(engine, token, engine.Limits);
         }

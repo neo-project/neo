@@ -23,12 +23,21 @@ namespace Neo.Network.P2P.Payloads
     /// </summary>
     public class Witness : ISerializable, IEquatable<Witness>
     {
-        // This is designed to allow a MultiSig 21/11 (committee)
-        // Invocation = 11 * (64 + 2) = 726
-        public const int MaxInvocationScript = 1024;
+        // The invocation and verification scripts of every witness, whether it belongs to a transaction, a
+        // block header or an extensible payload, are bounded by these limits from HF_Iara. 2 KiB holds the
+        // 1,283-byte push of a Falcon-padded-1024 signature and the roughly 1,879-byte Falcon verification
+        // script that embeds the public key, so a Falcon account needs no deployed contract. A key too large
+        // for the verification script, such as the 66,576-byte UOV-Is-pkc public key, is registered on-chain
+        // instead and the account is a deployed contract used as the signer.
+        public const int MaxInvocationScript = 2048;
+        public const int MaxVerificationScript = 2048;
 
-        // Verification = m + (PUSH_PubKey * 21) + length + null + syscall = 1 + ((2 + 33) * 21) + 2 + 1 + 5 = 744
-        public const int MaxVerificationScript = 1024;
+        // Before HF_Iara every witness stays within the limits an unupgraded node deserializes, so that an
+        // upgraded node never accepts a witness that an unupgraded node could not even have deserialized.
+        // These are the former limits: Invocation = 11 * (64 + 2) = 726 for a MultiSig 21/11 (committee),
+        // Verification = 1 + ((2 + 33) * 21) + 2 + 1 + 5 = 744.
+        public const int MaxLegacyInvocationScript = 1024;
+        public const int MaxLegacyVerificationScript = 1024;
 
         /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
@@ -64,6 +73,31 @@ namespace Neo.Network.P2P.Payloads
         {
             InvocationScript = reader.ReadVarMemory(MaxInvocationScript);
             VerificationScript = reader.ReadVarMemory(MaxVerificationScript);
+        }
+
+        /// <summary>
+        /// Determines whether this witness exceeds the legacy script limits, which every witness has to stay
+        /// within before <see cref="Hardfork.HF_Iara"/> so that an unupgraded node can deserialize it.
+        /// </summary>
+        /// <returns>
+        /// <see langword="true"/> if the invocation script is longer than <see cref="MaxLegacyInvocationScript"/> or
+        /// the verification script is longer than <see cref="MaxLegacyVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal bool ExceedsLegacyScriptLimits()
+        {
+            return InvocationScript.Length > MaxLegacyInvocationScript || VerificationScript.Length > MaxLegacyVerificationScript;
+        }
+
+        /// <summary>
+        /// Determines whether this witness exceeds the script limits, which apply from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        /// <returns>
+        /// <see langword="true"/> if the invocation script is longer than <see cref="MaxInvocationScript"/>
+        /// or the verification script is longer than <see cref="MaxVerificationScript"/>; otherwise, <see langword="false"/>.
+        /// </returns>
+        internal bool ExceedsScriptLimits()
+        {
+            return InvocationScript.Length > MaxInvocationScript || VerificationScript.Length > MaxVerificationScript;
         }
 
         void ISerializable.Serialize(BinaryWriter writer)

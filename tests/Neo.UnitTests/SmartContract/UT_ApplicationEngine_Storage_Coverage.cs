@@ -17,6 +17,7 @@ using Neo.UnitTests.Extensions;
 using Neo.VM;
 using System;
 using System.Linq;
+using System.Text;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -69,6 +70,32 @@ namespace Neo.UnitTests.SmartContract
 
             var bigValue = new byte[ApplicationEngine.MaxStorageValueSize + 1];
             Assert.ThrowsExactly<ArgumentException>(() => engine.Put(ctx, [1], bigValue));
+        }
+
+        [TestMethod]
+        public void Put_ValueSizeLimit_FollowsIara()
+        {
+            // Before Iara a value may not exceed MaxStorageValueSize.
+            using (var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP }, gas: 1000_0000_0000))
+            {
+                var ctx = new StorageContext { Id = -1, IsReadOnly = false };
+                Assert.ThrowsExactly<ArgumentException>(() =>
+                    engine.Put(ctx, [1], new byte[ApplicationEngine.MaxStorageValueSize + 1]));
+            }
+
+            // From Iara a value may be as large as MaxStorageValueSizeFromIara, and one byte more is rejected.
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(0u));
+            using (var engine = TestEngineRunner.Create(snapshot, gas: 1000_0000_0000))
+            {
+                var ctx = new StorageContext { Id = -1, IsReadOnly = false };
+                Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+                engine.Put(ctx, [1], new byte[ApplicationEngine.MaxStorageValueSizeFromIara]);
+                Assert.ThrowsExactly<ArgumentException>(() =>
+                    engine.Put(ctx, [2], new byte[ApplicationEngine.MaxStorageValueSizeFromIara + 1]));
+            }
         }
 
         [TestMethod]

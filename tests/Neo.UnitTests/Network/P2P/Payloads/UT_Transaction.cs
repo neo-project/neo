@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Array = System.Array;
 
 namespace Neo.UnitTests.Network.P2P.Payloads
@@ -115,6 +116,32 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         public void FromStackItem()
         {
             Assert.ThrowsExactly<NotSupportedException>(() => ((IInteroperable)_uut).FromStackItem(StackItem.Null));
+        }
+
+        [TestMethod]
+        public void Deserialize_WitnessInvocationScriptLimit()
+        {
+            var tx = new Transaction
+            {
+                Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.None }],
+                Attributes = [],
+                Script = new byte[] { 0x01 },
+                Witnesses = [new Witness
+                {
+                    InvocationScript = new byte[Witness.MaxInvocationScript],
+                    VerificationScript = new byte[10]
+                }]
+            };
+            Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
+
+            // A witness may carry an invocation script of up to MaxInvocationScript.
+            var bytes = tx.ToArray();
+            var copy = bytes.AsSerializable<Transaction>();
+            Assert.AreEqual(Witness.MaxInvocationScript, copy.Witnesses[0].InvocationScript.Length);
+
+            // One byte more is rejected.
+            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript + 1];
+            Assert.ThrowsExactly<FormatException>(() => _ = tx.ToArray().AsSerializable<Transaction>());
         }
 
         [TestMethod]
@@ -960,6 +987,225 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.HasCount(1, hashes);
             Assert.AreNotEqual(VerifyResult.Succeed,
                 txSimple.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Transaction_WitnessOverTheLegacyLimit_IsRejectedBeforeIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            Assert.IsFalse(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshotCache, Hardfork.HF_Iara, height));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1], VerificationScript = new byte[10] }],
+            };
+
+            // The wider witness limits only apply from Iara.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxLegacyVerificationScript + 1] }];
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // The limits are those of the block the transaction goes into, the next one.
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1], VerificationScript = new byte[10] }];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Transaction_WitnessOverTheScriptLimit_IsRejectedFromIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            Assert.IsTrue(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshotCache, Hardfork.HF_Iara, height + 1));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript + 1], VerificationScript = new byte[10] }],
+            };
+
+            // This transaction was built in memory and never went through deserialization, so the wider
+            // limits still have to be enforced as a ceiling.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // One byte over the verification ceiling is rejected as well.
+            tx.Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[Witness.MaxVerificationScript + 1] }];
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // Exactly at the ceiling is allowed.
+            tx.Witnesses = [new Witness { InvocationScript = new byte[Witness.MaxInvocationScript], VerificationScript = new byte[Witness.MaxVerificationScript] }];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Transaction_WitnessesFilledInPlaceAreStillBoundedByTheTotalSize()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[100_000],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Read the size once, as fee estimation does, then fill the witness scripts in place the way
+            // signing does. Neither witness exceeds its own limit, but together they push the transaction
+            // over MaxTransactionSize, and the cached size no longer reflects it.
+            Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
+            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript];
+            tx.Witnesses[0].VerificationScript = new byte[Witness.MaxVerificationScript];
+            // VerifyStateDependent is judged on its own first: callers may invoke it without
+            // VerifyStateIndependent, so it must not rely on a size another method refreshed.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+            Assert.AreEqual(VerifyResult.OverSize, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+        }
+
+        [TestMethod]
+        public void Transaction_ScriptOverTheLegacyLimit_IsRejectedBeforeIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[ushort.MaxValue + 1],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Before Iara the script has to stay within the limit an unupgraded node deserializes, even
+            // though this transaction was built in memory.
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // Exactly at the legacy limit is allowed.
+            tx.Script = new byte[ushort.MaxValue];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // From Iara the script may be as large as MaxTransactionSize, enough to push a UOV-Is-pkc
+            // public key (66,581 bytes) to register it on-chain.
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+            tx.Script = new byte[66581];
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+            var copy = tx.ToArray().AsSerializable<Transaction>();
+            Assert.AreEqual(66581, copy.Script.Length);
+        }
+
+        [TestMethod]
+        public void Transaction_OverMaxTransactionSize_IsRejectedByStateDependentVerification()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            uint height = NativeContract.Ledger.CurrentIndex(snapshotCache);
+            snapshotCache.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(height + 1));
+
+            Transaction tx = new()
+            {
+                Version = 0x00,
+                Nonce = 0x01020304,
+                SystemFee = (long)BigInteger.Pow(10, 8), // 1 GAS
+                NetworkFee = 0x0000000000000001,
+                ValidUntilBlock = height + 1,
+                Attributes = [],
+                Signers = [
+                    new()
+                    {
+                        Account = UInt160.Parse("0x0001020304050607080900010203040506070809"),
+                        Scopes = WitnessScope.Global
+                    }
+                ],
+                Script = new byte[66581],
+                Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
+            };
+
+            // Grow the script until the whole transaction is exactly MaxTransactionSize bytes. The script
+            // itself stays within its own limit, so only the total size check can reject one byte more.
+            int overhead = tx.Size - 66581;
+            tx.Script = new byte[Transaction.MaxTransactionSize - overhead];
+            Assert.AreEqual(Transaction.MaxTransactionSize, tx.Size);
+            Assert.AreNotEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+
+            // Callers may invoke VerifyStateDependent without VerifyStateIndependent, so the total size
+            // limit has to be enforced here as well.
+            tx.Script = new byte[Transaction.MaxTransactionSize - overhead + 1];
+            Assert.AreEqual(VerifyResult.OverSize,
+                tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
         }
 
         [TestMethod]

@@ -226,6 +226,49 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RuntimeLogAcceptsUtf8WithOrWithoutSubscriber(bool subscribe)
+        {
+            const string text = "Neo \u20ac \U0001F680";
+            using var script = new ScriptBuilder();
+            script.EmitPush(text).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            string message = null;
+            if (subscribe)
+                engine.Log += (_, args) => message = args.Message;
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(subscribe ? text : null, message);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RuntimeLogRejectsTruncatedUtf8(bool subscribe)
+        {
+            using var script = new ScriptBuilder();
+            script.EmitPush(new byte[] { 0xe2, 0x82 }).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            bool delivered = false;
+            if (subscribe)
+                engine.Log += (_, _) => delivered = true;
+
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsFalse(delivered);
+            Assert.Contains("Invalid UTF-8 sequence", engine.FaultException.GetBaseException().Message);
+        }
+
+        [TestMethod]
+        public void RuntimeLogWithoutSubscriberAcceptsMaximumSize()
+        {
+            using var script = new ScriptBuilder();
+            script.EmitPush(new byte[ApplicationEngine.MaxNotificationSize]).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+        }
+
+        [TestMethod]
         public void TestInvalidUtf8LogMessage()
         {
             var tx_1 = TestUtils.GetTransaction(UInt160.Zero);
