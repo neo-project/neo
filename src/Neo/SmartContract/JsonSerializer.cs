@@ -118,17 +118,17 @@ namespace Neo.SmartContract
         /// <summary>
         /// Deserializes a <see cref="StackItem"/> from <see cref="JToken"/>.
         /// </summary>
-        /// <param name="engine">The <see cref="ApplicationEngine"/> used.</param>
+        /// <param name="engine">Unused. Retained for API compatibility.</param>
         /// <param name="json">The <see cref="JToken"/> to deserialize.</param>
         /// <param name="limits">The limits for the deserialization.</param>
         /// <returns>The deserialized <see cref="StackItem"/>.</returns>
         public static StackItem Deserialize(ApplicationEngine engine, JToken json, ExecutionEngineLimits limits)
         {
             uint maxStackSize = limits.MaxStackSize;
-            return Deserialize(engine, json, ref maxStackSize);
+            return Deserialize(json, ref maxStackSize);
         }
 
-        private static StackItem Deserialize(ApplicationEngine engine, JToken? json, ref uint maxStackSize)
+        private static StackItem Deserialize(JToken? json, ref uint maxStackSize)
         {
             if (maxStackSize-- == 0) throw new FormatException("Max stack size reached");
             switch (json)
@@ -141,7 +141,7 @@ namespace Neo.SmartContract
                     {
                         List<StackItem> list = new(array.Count);
                         foreach (JToken? obj in array)
-                            list.Add(Deserialize(engine, obj, ref maxStackSize));
+                            list.Add(Deserialize(obj, ref maxStackSize));
                         return new Array(list);
                     }
                 case JString str:
@@ -166,7 +166,7 @@ namespace Neo.SmartContract
                             if (maxStackSize-- == 0) throw new FormatException("Max stack size reached");
 
                             var key = entry.Key;
-                            var value = Deserialize(engine, entry.Value, ref maxStackSize);
+                            var value = Deserialize(entry.Value, ref maxStackSize);
 
                             item[key] = value;
                         }
