@@ -140,7 +140,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(Witness.MaxInvocationScript, copy.Witnesses[0].InvocationScript.Length);
 
             // One byte more is rejected.
-            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript + 1];
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = new byte[Witness.MaxInvocationScript + 1],
+                VerificationScript = tx.Witnesses[0].VerificationScript
+            };
             Assert.ThrowsExactly<FormatException>(() => _ = tx.ToArray().AsSerializable<Transaction>());
         }
 
@@ -1105,12 +1109,15 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Witnesses = [new Witness { InvocationScript = new byte[10], VerificationScript = new byte[10] }],
             };
 
-            // Read the size once, as fee estimation does, then fill the witness scripts in place the way
-            // signing does. Neither witness exceeds its own limit, but together they push the transaction
+            // Read the size once, as fee estimation does, then replace the witness in the array.
+            // Neither script exceeds its own limit, but together they push the transaction
             // over MaxTransactionSize, and the cached size no longer reflects it.
             Assert.IsTrue(tx.Size <= Transaction.MaxTransactionSize);
-            tx.Witnesses[0].InvocationScript = new byte[Witness.MaxInvocationScript];
-            tx.Witnesses[0].VerificationScript = new byte[Witness.MaxVerificationScript];
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = new byte[Witness.MaxInvocationScript],
+                VerificationScript = new byte[Witness.MaxVerificationScript]
+            };
             // VerifyStateDependent is judged on its own first: callers may invoke it without
             // VerifyStateIndependent, so it must not rely on a size another method refreshed.
             Assert.AreEqual(VerifyResult.OverSize,
@@ -1676,6 +1683,19 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             tx.Witnesses = data.GetWitnesses();
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
 
+            // Replacing a witness bypasses the setter, but a different instance must miss the cache.
+            var originalWitness = tx.Witnesses[0];
+            var invalidInvocation = originalWitness.InvocationScript.ToArray();
+            invalidInvocation[^1] ^= 1;
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = invalidInvocation,
+                VerificationScript = originalWitness.VerificationScript
+            };
+            Assert.AreEqual(VerifyResult.InvalidSignature, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            tx.Witnesses[0] = originalWitness;
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+
             // Different invocation script (contains signatures of A&C whereas originally signatures
             // from A&B are required).
             tx.Signers[0].Account = wrongAcc.ScriptHash; // temporary replace Sender's scripthash to be able to construct A&C signature.
@@ -1685,7 +1705,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(wrongData.Completed);
 
             tx.Signers[0].Account = acc.ScriptHash; // get back the original value of Sender's scripthash.
-            tx.Witnesses[0].InvocationScript = wrongData.GetWitnesses()[0].InvocationScript.ToArray();
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = wrongData.GetWitnesses()[0].InvocationScript.ToArray(),
+                VerificationScript = originalWitness.VerificationScript
+            };
+            tx.InvalidateCaches();
             Assert.AreEqual(VerifyResult.InvalidSignature, tx.VerifyStateIndependent(TestProtocolSettings.Default));
         }
 
@@ -1767,6 +1792,33 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             tx.Witnesses = data.GetWitnesses();
             Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshotCache, new(), []));
+        }
+
+        [TestMethod]
+        public void Test_VerifyStateDependent_LimitsUncachedWitnessToRemainingNetworkFee()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var verificationScript = new byte[] { (byte)OpCode.PUSH1 };
+            var account = verificationScript.ToScriptHash();
+            var tx = new Transaction
+            {
+                Attributes = [],
+                NetworkFee = 0,
+                Nonce = 1,
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Signers = [new Signer { Account = account }],
+                SystemFee = 0,
+                ValidUntilBlock = NativeContract.Ledger.CurrentIndex(snapshot) + 1,
+                Version = 0,
+                Witnesses = [new Witness { VerificationScript = verificationScript }]
+            };
+            tx.NetworkFee = tx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
+            var balance = snapshot.GetAndChange(NativeContract.GAS.CreateStorageKey(20, account),
+                () => new StorageItem(new AccountState()));
+            balance.GetInteroperable<AccountState>().Balance = tx.NetworkFee;
+
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateIndependent(TestProtocolSettings.Default));
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
         }
 
         [TestMethod]

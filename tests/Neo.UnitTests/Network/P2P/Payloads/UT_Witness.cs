@@ -110,8 +110,11 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
             // Check max size
 
-            witness.InvocationScript = new byte[10];
-            witness.VerificationScript = new byte[Witness.MaxVerificationScript + 1];
+            witness = new Witness
+            {
+                InvocationScript = new byte[10],
+                VerificationScript = new byte[Witness.MaxVerificationScript + 1]
+            };
             Assert.ThrowsExactly<FormatException>(() => _ = witness.ToArray().AsSerializable<Witness>());
         }
 

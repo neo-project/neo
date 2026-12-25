@@ -14,6 +14,7 @@ using Neo.Cryptography.ECC;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using System;
@@ -96,12 +97,70 @@ namespace Neo.UnitTests.Wallets
         {
             var account = UInt160.Parse("0x0101010101010101010101010101010101010101");
             var tx = MakeTx(account);
-            // Provide a witness slot so fee calc reaches the missing-contract path
-            // instead of indexing an empty Witnesses array.
-            tx.Witnesses = [new Witness { InvocationScript = Array.Empty<byte>(), VerificationScript = Array.Empty<byte>() }];
+            foreach (var witnesses in new Witness[][] { null, [], [null], [new Witness()] })
+            {
+                tx.Witnesses = witnesses;
+                var exception = Assert.ThrowsExactly<ArgumentException>(() =>
+                    tx.CalculateNetworkFee(_snapshot, TestProtocolSettings.Default, _ => null));
+                Assert.Contains(account.ToString(), exception.Message);
+            }
+        }
 
-            Assert.ThrowsExactly<ArgumentException>(() =>
-                tx.CalculateNetworkFee(_snapshot, TestProtocolSettings.Default, _ => null));
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void CalculateNetworkFee_MissingWitness_UsesWalletScript(bool standard)
+        {
+            var settings = TestProtocolSettings.Default;
+            var verification = standard
+                ? Contract.CreateSignatureRedeemScript(settings.StandbyCommittee[0])
+                : [(byte)OpCode.PUSH1];
+            var account = verification.ToScriptHash();
+            var tx = MakeTx(account);
+            tx.Witnesses = [new Witness { VerificationScript = verification }];
+            var expected = tx.CalculateNetworkFee(_snapshot, settings, (Func<UInt160, byte[]>)null);
+
+            foreach (var witnesses in new Witness[][] { null, [], [null], [new Witness()] })
+            {
+                tx.Witnesses = witnesses;
+                Assert.AreEqual(expected, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+            }
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void CalculateNetworkFee_NonstandardWitness_UsesActualInvocation(bool result)
+        {
+            var settings = TestProtocolSettings.Default;
+            // DROP needs an invocation argument. Fee estimation still accounts for the consumed GAS on FAULT.
+            byte[] verification = [(byte)OpCode.DROP, (byte)(result ? OpCode.PUSH1 : OpCode.PUSH0)];
+            var account = verification.ToScriptHash();
+            var tx = MakeTx(account);
+            tx.Witnesses = [new Witness { VerificationScript = verification }];
+
+            using var faultEngine = ApplicationEngine.Create(TriggerType.Verification, tx, _snapshot.CloneCache(), settings: settings);
+            faultEngine.LoadScript(verification, configureState: p => { p.CallFlags = CallFlags.ReadOnly; p.ScriptHash = account; });
+            faultEngine.LoadScript(ReadOnlyMemory<byte>.Empty, configureState: p => p.CallFlags = CallFlags.None);
+            Assert.AreEqual(VMState.FAULT, faultEngine.Execute());
+            var faultFee = faultEngine.FeeConsumed + tx.Size * NativeContract.Policy.GetFeePerByte(_snapshot);
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, (Func<UInt160, byte[]>)null));
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+            tx.Witnesses = [null];
+            Assert.AreEqual(faultFee, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+
+            // Even a verification script that returns false must be priced if it executes successfully.
+            tx.Witnesses = [new Witness { InvocationScript = new byte[] { (byte)OpCode.PUSH1 }, VerificationScript = verification }];
+            using var engine = ApplicationEngine.Create(TriggerType.Verification, tx, _snapshot.CloneCache(), settings: settings);
+            engine.LoadScript(verification, configureState: p => { p.CallFlags = CallFlags.ReadOnly; p.ScriptHash = account; });
+            engine.LoadScript(tx.Witnesses[0].InvocationScript, configureState: p => p.CallFlags = CallFlags.None);
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(result, engine.ResultStack.Pop().GetBoolean());
+            var expected = engine.FeeConsumed + tx.Size * NativeContract.Policy.GetFeePerByte(_snapshot);
+            Assert.AreEqual(expected, tx.CalculateNetworkFee(_snapshot, settings, (Func<UInt160, byte[]>)null));
+            Assert.AreEqual(expected, tx.CalculateNetworkFee(_snapshot, settings, _ => verification));
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                tx.CalculateNetworkFee(_snapshot, settings, _ => verification, maxExecutionCost: 1));
         }
 
         [TestMethod]

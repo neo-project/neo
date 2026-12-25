@@ -39,15 +39,18 @@ namespace Neo.Network.P2P.Payloads
         public const int MaxLegacyInvocationScript = 1024;
         public const int MaxLegacyVerificationScript = 1024;
 
+        private ReadOnlyMemory<byte> _invocationScript;
+        private ReadOnlyMemory<byte> _verificationScript;
+
         /// <summary>
         /// The invocation script of the witness. Used to pass arguments for <see cref="VerificationScript"/>.
         /// </summary>
-        public ReadOnlyMemory<byte> InvocationScript;
+        public ReadOnlyMemory<byte> InvocationScript { get => _invocationScript; init => _invocationScript = value; }
 
         /// <summary>
         /// The verification script of the witness. It can be empty if the contract is deployed.
         /// </summary>
-        public ReadOnlyMemory<byte> VerificationScript;
+        public ReadOnlyMemory<byte> VerificationScript { get => _verificationScript; init => _verificationScript = value; }
 
         /// <summary>
         /// The hash of the <see cref="VerificationScript"/>.
@@ -71,8 +74,8 @@ namespace Neo.Network.P2P.Payloads
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            InvocationScript = reader.ReadVarMemory(MaxInvocationScript);
-            VerificationScript = reader.ReadVarMemory(MaxVerificationScript);
+            _invocationScript = reader.ReadVarMemory(MaxInvocationScript);
+            _verificationScript = reader.ReadVarMemory(MaxVerificationScript);
         }
 
         /// <summary>
