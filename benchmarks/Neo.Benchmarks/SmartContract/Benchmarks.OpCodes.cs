@@ -31,6 +31,19 @@ namespace Neo.SmartContract.Benchmark
         private const long GasLimit = 50_0000_0000;
         private const long OldModPowPrice = 12300;
 
+        private sealed class LegacyModPowEngine : ApplicationEngine
+        {
+            private static readonly DynamicPriceTable Prices = new(new Dictionary<OpCode, DynamicPriceTable.PriceFunc>
+            {
+                [OpCode.MODPOW] = _ => OldModPowPrice
+            }, DefaultDynamicPriceTable);
+
+            public LegacyModPowEngine(Transaction tx, DataCache snapshot, ProtocolSettings settings)
+                : base(TriggerType.Application, tx, snapshot, null, settings, GasLimit, dynamicPriceTable: Prices)
+            {
+            }
+        }
+
         private static readonly byte[] nopScript = CreateNopScript(100);
         private static readonly byte[] modPowBestScript = CreateModPowScript(2, 2, 3);
         private static readonly byte[] modPowWorstScript = CreateModPowWorstScript();
@@ -65,11 +78,7 @@ namespace Neo.SmartContract.Benchmark
         public void SetupMODPOWWorst() => LoadScript(modPowWorstScript);
 
         [IterationSetup(Target = nameof(MODPOW_Worst_OldPrice))]
-        public void SetupMODPOWWorstOldPrice()
-        {
-            LoadScript(modPowWorstScript);
-            engine.DynamicPriceTable[OpCode.MODPOW] = _ => OldModPowPrice;
-        }
+        public void SetupMODPOWWorstOldPrice() => LoadScript(modPowWorstScript, legacyModPow: true);
 
         [IterationCleanup]
         public void IterationCleanup() => engine.Dispose();
@@ -86,7 +95,7 @@ namespace Neo.SmartContract.Benchmark
         [Benchmark]
         public void MODPOW_Worst_OldPrice() => Run();
 
-        private void LoadScript(byte[] script)
+        private void LoadScript(byte[] script, bool legacyModPow = false)
         {
             Transaction tx = new()
             {
@@ -95,7 +104,9 @@ namespace Neo.SmartContract.Benchmark
                 Attributes = [],
                 Witnesses = []
             };
-            engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: system.Settings, gas: GasLimit);
+            engine = legacyModPow
+                ? new LegacyModPowEngine(tx, snapshot, system.Settings)
+                : ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: system.Settings, gas: GasLimit);
             engine.LoadScript(script);
         }
 
