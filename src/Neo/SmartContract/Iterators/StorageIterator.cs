@@ -25,19 +25,24 @@ namespace Neo.SmartContract.Iterators
         private readonly int fieldIndex;
         private readonly bool deserializeField;
 
-        public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options,
-            bool deserializeField = false)
+        public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options)
         {
             this.enumerator = enumerator;
             this.prefixLength = prefixLength;
             this.options = options;
-            this.deserializeField = deserializeField;
             fieldIndex = (options & (FindOptions.PickField0 | FindOptions.PickField1)) switch
             {
                 FindOptions.PickField0 => 0,
                 FindOptions.PickField1 => 1,
                 _ => -1
             };
+        }
+
+        public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options,
+            Func<Hardfork, bool> isHardforkEnabled) : this(enumerator, prefixLength, options)
+        {
+            // Stopping early changes both malformed-value handling and the Iterator.Value fee.
+            deserializeField = fieldIndex >= 0 && isHardforkEnabled(Hardfork.HF_Iara);
         }
 
         public void Dispose()
