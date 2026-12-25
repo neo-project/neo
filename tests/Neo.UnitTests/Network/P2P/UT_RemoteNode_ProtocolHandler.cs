@@ -339,6 +339,163 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void AfterHandshake_GetHeaders_PrefersPersistedOverCachedHeader()
+        {
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var connection = CreateTestProbe("conn");
+            var sender = CreateTestProbe();
+            var remote = ActorOfAsTestActorRef(() =>
+                new RemoteNode(
+                    system,
+                    new LocalNode(system),
+                    connection,
+                    new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333),
+                    new IPEndPoint(IPAddress.Loopback, 20334),
+                    new ChannelsConfig()));
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var persistedGenesis = NativeContract.Ledger.GetHeader(system.StoreView, 0)!;
+            var cachedAtPersistedHeight = new Header
+            {
+                Version = persistedGenesis.Version,
+                PrevHash = persistedGenesis.PrevHash,
+                MerkleRoot = persistedGenesis.MerkleRoot,
+                Timestamp = persistedGenesis.Timestamp,
+                Nonce = persistedGenesis.Nonce,
+                Index = persistedGenesis.Index,
+                PrimaryIndex = persistedGenesis.PrimaryIndex,
+                NextConsensus = persistedGenesis.NextConsensus,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            var validCachedAhead = new Header
+            {
+                Index = 1,
+                PrevHash = persistedGenesis.Hash,
+                Timestamp = persistedGenesis.Timestamp + 1000,
+                Nonce = 1,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript] }
+            };
+            var oversizedCachedAhead = new Header
+            {
+                Index = 2,
+                PrevHash = validCachedAhead.Hash,
+                Timestamp = persistedGenesis.Timestamp + 2000,
+                Nonce = 2,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            system.HeaderCache.Add(cachedAtPersistedHeight);
+            system.HeaderCache.Add(validCachedAhead);
+            system.HeaderCache.Add(oversizedCachedAhead);
+            Assert.IsTrue(system.HeaderCache[0]!.Witness.ExceedsLegacyScriptLimits());
+
+            sender.Send(remote, AsReceived(Message.Create(
+                MessageCommand.GetHeaders,
+                GetBlockByIndexPayload.Create(0, 5))));
+
+            var msg = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Headers);
+            var headers = (HeadersPayload)msg.Payload;
+            Assert.HasCount(2, headers.Headers);
+            Assert.AreEqual(0u, headers.Headers[0].Index);
+            Assert.AreEqual(persistedGenesis.Hash, headers.Headers[0].Hash);
+            Assert.AreEqual(persistedGenesis.Witness, headers.Headers[0].Witness);
+            Assert.IsFalse(headers.Headers[0].Witness.ExceedsLegacyScriptLimits());
+            Assert.AreEqual(1u, headers.Headers[1].Index);
+            Assert.AreEqual(validCachedAhead.Hash, headers.Headers[1].Hash);
+            Assert.AreEqual(validCachedAhead.Witness, headers.Headers[1].Witness);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_GetHeaders_OmitsCachedHeaderOverLegacyLimitsBeforeIara()
+        {
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            var connection = CreateTestProbe("conn");
+            var sender = CreateTestProbe();
+            var remote = ActorOfAsTestActorRef(() =>
+                new RemoteNode(
+                    system,
+                    new LocalNode(system),
+                    connection,
+                    new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333),
+                    new IPEndPoint(IPAddress.Loopback, 20334),
+                    new ChannelsConfig()));
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var genesis = system.GenesisBlock;
+            var cached = new Header
+            {
+                Index = 1,
+                PrevHash = genesis.Hash,
+                Timestamp = genesis.Timestamp + 1000,
+                Nonce = 1,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            system.HeaderCache.Add(cached);
+
+            sender.Send(remote, AsReceived(Message.Create(
+                MessageCommand.GetHeaders,
+                GetBlockByIndexPayload.Create(0, 5))));
+
+            var msg = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Headers);
+            var headers = (HeadersPayload)msg.Payload;
+            Assert.HasCount(1, headers.Headers);
+            Assert.AreEqual(0u, headers.Headers[0].Index);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_GetHeaders_ServesCachedHeaderOverLegacyLimitsWhenIaraActive()
+        {
+            using var system = new TestBlockchain.TestNeoSystem(TestProtocolSettings.Default);
+            using (var snapshot = system.GetSnapshotCache())
+            {
+                snapshot.Add(
+                    Neo.SmartContract.StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                    new Neo.SmartContract.StorageItem(0u));
+                snapshot.Commit();
+            }
+
+            var connection = CreateTestProbe("conn");
+            var sender = CreateTestProbe();
+            var remote = ActorOfAsTestActorRef(() =>
+                new RemoteNode(
+                    system,
+                    new LocalNode(system),
+                    connection,
+                    new IPEndPoint(IPAddress.Parse("192.0.2.10"), 20333),
+                    new IPEndPoint(IPAddress.Loopback, 20334),
+                    new ChannelsConfig()));
+            CompleteHandshake(remote, connection, sender: sender);
+
+            var genesis = system.GenesisBlock;
+            var cached = new Header
+            {
+                Index = 1,
+                PrevHash = genesis.Hash,
+                Timestamp = genesis.Timestamp + 1000,
+                Nonce = 1,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                Witness = new Witness { InvocationScript = new byte[Witness.MaxLegacyInvocationScript + 1] }
+            };
+            system.HeaderCache.Add(cached);
+
+            sender.Send(remote, AsReceived(Message.Create(
+                MessageCommand.GetHeaders,
+                GetBlockByIndexPayload.Create(0, 5))));
+
+            var msg = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Headers);
+            var headers = (HeadersPayload)msg.Payload;
+            Assert.HasCount(2, headers.Headers);
+            Assert.AreEqual(0u, headers.Headers[0].Index);
+            Assert.AreEqual(1u, headers.Headers[1].Index);
+        }
+
+        [TestMethod]
         public void AfterHandshake_GetData_MissingTx_SendsNotFound()
         {
             var (remote, connection) = SpawnRemoteNode();
