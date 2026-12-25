@@ -21,6 +21,7 @@ namespace Neo.SmartContract
         private uint _checked;
         private uint _enabled;
         private bool _overflow;
+        public bool HuyaoEnabled { get; set; }
 
         public void Record(Hardfork hardfork, bool enabled)
         {
@@ -37,7 +38,9 @@ namespace Neo.SmartContract
 
         public readonly bool Matches(ProtocolSettings settings, DataCache snapshot, uint index)
         {
-            if (_overflow) return false;
+            // The VM selects its jump table and opcode prices directly from settings.
+            if (_overflow || settings.IsHardforkEnabled(Hardfork.HF_Huyao, index) != HuyaoEnabled)
+                return false;
             for (var remaining = _checked; remaining != 0; remaining &= remaining - 1)
             {
                 var fork = BitOperations.TrailingZeroCount(remaining);

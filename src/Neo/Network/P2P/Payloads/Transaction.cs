@@ -422,13 +422,16 @@ namespace Neo.Network.P2P.Payloads
             {
                 long fee;
                 if (cached?.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]) &&
-                    verified.GetFee(settings, snapshot, height, netFeeDatoshi) is long cachedFee)
+                    verified.GetFee(settings, snapshot, height) is long cachedFee)
                 {
+                    // An out-of-gas VM execution would fault and fail witness verification.
+                    if (cachedFee > netFeeDatoshi && verified is StatelessWitness)
+                        return VerifyResult.Invalid;
                     fee = cachedFee;
                 }
                 else
                 {
-                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry, height + 1))
+                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry))
                         return VerifyResult.Invalid;
                     if (entry is not null)
                     {

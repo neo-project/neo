@@ -285,6 +285,7 @@ namespace Neo.SmartContract
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
             else
             {
+                _hardforkChecks.HuyaoEnabled = true;
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();

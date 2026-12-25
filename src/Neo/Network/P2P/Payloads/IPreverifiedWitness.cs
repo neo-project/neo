@@ -17,6 +17,6 @@ namespace Neo.Network.P2P.Payloads
     {
         bool Matches(UInt160 account, Witness? witness);
         // A null fee requires running the witness again under the current VM rules.
-        long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height, long gas = long.MaxValue);
+        long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height);
     }
 }

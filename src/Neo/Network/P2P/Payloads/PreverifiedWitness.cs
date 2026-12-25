@@ -30,7 +30,7 @@ namespace Neo.Network.P2P.Payloads
 
         protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
 
-        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height, long gas = long.MaxValue)
+        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
         {
             var verificationHeight = height + 1;
             var (prices, multiplier) = GetPrices(settings, verificationHeight);

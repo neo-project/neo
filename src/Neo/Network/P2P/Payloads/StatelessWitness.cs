@@ -16,25 +16,21 @@ using System.Numerics;
 
 namespace Neo.Network.P2P.Payloads
 {
-    internal sealed class StatelessWitness(UInt160 account, Witness witness, ApplicationEngine engine, uint verificationHeight, long fee) : IPreverifiedWitness
+    internal sealed class StatelessWitness(UInt160 account, Witness witness, ApplicationEngine engine, long fee) : IPreverifiedWitness
     {
         private readonly Witness _witness = witness.Clone();
         private readonly BigInteger _factor = engine.ExecFeePicoFactor;
         private readonly HardforkChecks _hardforkChecks = engine.HardforkChecks;
-        // The jump table and opcode prices use settings directly, independently of Policy.
-        private readonly bool _huyao = engine.ProtocolSettings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight);
 
-        public bool Matches(UInt160 hash, Witness? candidate) => account == hash && _witness.Equals(candidate);
+        public bool Matches(UInt160 hash, Witness? candidate) =>
+            ApplicationEngine.Provider is null && account == hash && _witness.Equals(candidate);
 
-        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height, long gas = long.MaxValue)
+        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
         {
             var index = height + 1;
-            if (ApplicationEngine.Provider is not null || gas < fee ||
-                settings.IsHardforkEnabled(Hardfork.HF_Huyao, index) != _huyao ||
-                NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, index) != _factor)
-                return null;
-
-            return _hardforkChecks.Matches(settings, snapshot, index) ? fee : null;
+            return _hardforkChecks.Matches(settings, snapshot, index) &&
+                NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, index) == _factor
+                ? fee : null;
         }
     }
 }

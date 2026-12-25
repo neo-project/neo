@@ -129,6 +129,10 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var perByte = NativeContract.Policy.GetFeePerByte(_snapshot);
             _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(10)).Set(perByte + 1);
             Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(_settings, _snapshot, null, []));
+            Assert.AreEqual(2, counter.Count);
+            tx.InvalidateCaches();
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(_settings, _snapshot, null, []));
+            Assert.IsGreaterThan(2, counter.Count);
         }
 
         [TestMethod]
