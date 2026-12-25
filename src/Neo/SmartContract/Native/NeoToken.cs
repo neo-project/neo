@@ -575,7 +575,7 @@ namespace Neo.SmartContract.Native
             var enumerator = GetCandidatesInternal(engine.SnapshotCache)
                 .Select(p => (p.Key, p.Value))
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options, engine.IsHardforkEnabled);
+            return new StorageIterator(enumerator, 1, options, engine);
         }
 
         internal IEnumerable<(StorageKey Key, StorageItem Value, ECPoint PublicKey, CandidateState State)> GetCandidatesInternal(IReadOnlyStore snapshot)

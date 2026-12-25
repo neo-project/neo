@@ -96,14 +96,20 @@ namespace Neo.SmartContract
 
         private static void SkipItem(ref MemoryReader reader, uint maxSize, ref uint remaining)
         {
-            // Track pending children iteratively so nested values need no stack or VM objects.
+            // Map keys must be valid even when we skip the field instead of building VM objects.
+            Stack<(int Pending, bool IsMap)>? parents = null;
             var pending = 1;
-            while (pending-- > 0)
+            var isMap = false;
+            while (pending > 0)
             {
                 if (remaining == 0)
                     throw new FormatException("Stack item limit exceeded.");
                 remaining--;
+                var isKey = isMap && (pending & 1) == 0;
+                pending--;
                 var type = (StackItemType)reader.ReadByte();
+                if (isKey && type is not (StackItemType.Boolean or StackItemType.Integer or StackItemType.ByteString))
+                    throw new InvalidCastException("Expected a primitive map key.");
                 switch (type)
                 {
                     case StackItemType.Any:
@@ -116,18 +122,31 @@ namespace Neo.SmartContract
                         break;
                     case StackItemType.ByteString:
                     case StackItemType.Buffer:
-                        reader.ReadVarMemory((int)maxSize);
+                        var memory = reader.ReadVarMemory((int)maxSize);
+                        if (isKey && memory.Length > Map.MaxKeySize)
+                            throw new ArgumentException($"Map key exceeds {Map.MaxKeySize} bytes.");
                         break;
                     case StackItemType.Array:
                     case StackItemType.Struct:
-                        pending += (int)reader.ReadVarInt(remaining);
-                        break;
                     case StackItemType.Map:
-                        pending += (int)reader.ReadVarInt(remaining / 2) * 2;
+                        var childIsMap = type == StackItemType.Map;
+                        var count = childIsMap ? (int)reader.ReadVarInt(remaining / 2) * 2 : (int)reader.ReadVarInt(remaining);
+                        if (count == 0) break;
+
+                        // Arrays and structs can be flattened unless a map boundary needs to be preserved.
+                        if (pending > 0 && (isMap || childIsMap))
+                        {
+                            (parents ??= new()).Push((pending, isMap));
+                            pending = 0;
+                        }
+                        isMap = childIsMap;
+                        pending += count;
                         break;
                     default:
                         throw new FormatException($"Invalid StackItemType({type})");
                 }
+                if (pending == 0 && parents?.Count > 0)
+                    (pending, isMap) = parents.Pop();
             }
         }
 

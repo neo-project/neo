@@ -15,6 +15,7 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
@@ -859,6 +860,30 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual("03b8d9d5771d8f513aa0869b9cc8d50986403b78c6da36890638c3d46a5adce04a", result[4].ToArray().ToHexString());
             Assert.AreEqual("02ca0e27697b9c248f6f16e085fd0061e26f44da85b58ee835c110caa5ec3ba554", result[5].ToArray().ToHexString());
             Assert.AreEqual("02df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df740e895093", result[6].ToArray().ToHexString());
+        }
+
+        [TestMethod]
+        [DataRow(false, 0)]
+        [DataRow(true, 7)]
+        public void GetAllCandidatesCountsEncodedBytesFromIara(bool iaraEnabled, int expectedBytes)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            var publicKey = ECCurve.Secp256r1.G;
+            var key = NativeContract.NEO.CreateStorageKey(33, publicKey);
+            snapshot.Add(key, new StorageItem(new CandidateState { Registered = true, Votes = 42 }));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            Assert.IsTrue(iterator.Next());
+            var candidate = (Struct)iterator.Value(out var bytes);
+            Assert.AreSequenceEqual(publicKey.EncodePoint(true), candidate[0].GetSpan().ToArray());
+            Assert.AreEqual(42, (int)candidate[1].GetInteger());
+            // Iara counts the struct header (2), registration flag (2) and votes (3).
+            Assert.AreEqual(expectedBytes, bytes);
+            Assert.IsFalse(iterator.Next());
         }
 
         [TestMethod]

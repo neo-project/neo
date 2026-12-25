@@ -26,7 +26,7 @@ namespace Neo.SmartContract.Iterators
         private readonly bool deserializeField;
 
         public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options,
-            Func<Hardfork, bool>? isHardforkEnabled = null)
+            ApplicationEngine? engine = null)
         {
             this.enumerator = enumerator;
             this.prefixLength = prefixLength;
@@ -38,7 +38,7 @@ namespace Neo.SmartContract.Iterators
                 _ => -1
             };
             // Stopping early changes both malformed-value handling and the Iterator.Value fee.
-            deserializeField = fieldIndex >= 0 && isHardforkEnabled?.Invoke(Hardfork.HF_Iara) == true;
+            deserializeField = fieldIndex >= 0 && engine?.IsHardforkEnabled(Hardfork.HF_Iara) == true;
         }
 
         public void Dispose()

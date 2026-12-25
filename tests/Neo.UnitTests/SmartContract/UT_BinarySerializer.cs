@@ -77,6 +77,29 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void DeserializeFieldValidatesNestedMapKeysAfterCompoundValues()
+        {
+            var limits = ExecutionEngineLimits.Default;
+            byte[] Encode(byte keySize) =>
+            [
+                (byte)StackItemType.Struct, 2,
+                (byte)StackItemType.Array, 2,
+                (byte)StackItemType.Map, 2,
+                (byte)StackItemType.Boolean, 1, (byte)StackItemType.Struct, 2, (byte)StackItemType.Any, (byte)StackItemType.Any,
+                (byte)StackItemType.ByteString, keySize, .. new byte[keySize], (byte)StackItemType.Map, 0,
+                (byte)StackItemType.Any,
+                (byte)StackItemType.Integer, 1, 42
+            ];
+
+            var valid = Encode(Map.MaxKeySize);
+            Assert.AreEqual(42, (int)BinarySerializer.DeserializeField(valid, limits, 1, out var bytes).GetInteger());
+            Assert.AreEqual(valid.Length, bytes);
+            var oversized = Encode(Map.MaxKeySize + 1);
+            Assert.ThrowsExactly<ArgumentException>(() => BinarySerializer.Deserialize(oversized, limits));
+            Assert.ThrowsExactly<ArgumentException>(() => BinarySerializer.DeserializeField(oversized, limits, 1, out _));
+        }
+
+        [TestMethod]
         [DataRow(252, 3)]
         [DataRow(253, 5)]
         public void DeserializeFieldCountsEncodedArrayHeader(int count, int expectedBytes)

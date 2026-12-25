@@ -141,6 +141,28 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
+        public void Find_PickField1RejectsNullMapKeyInFirstField(bool iaraEnabled)
+        {
+            if (iaraEnabled)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            var context = new StorageContext { Id = 123 };
+            byte[] value =
+            [
+                (byte)StackItemType.Struct, 2,
+                (byte)StackItemType.Map, 1, (byte)StackItemType.Any, (byte)StackItemType.Any,
+                (byte)StackItemType.Integer, 1, 42
+            ];
+            engine.Put(context, [1], value);
+            using var iterator = engine.Find(context, [1], FindOptions.DeserializeValues | FindOptions.PickField1);
+            Assert.IsTrue(iterator.Next());
+            Assert.ThrowsExactly<InvalidCastException>(() => iterator.Value(out _));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
         public void FindWithStart_PickFieldCountsSkippedAndSelectedBytesFromIara(bool iaraEnabled)
         {
             if (iaraEnabled)
