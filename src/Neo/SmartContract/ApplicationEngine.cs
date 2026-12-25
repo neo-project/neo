@@ -127,7 +127,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The trigger of the execution.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 8700), Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 8700)]
         public TriggerType Trigger { get; }
 
         /// <summary>
@@ -200,13 +200,13 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the current context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900), Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9900)]
         public UInt160? CurrentScriptHash => CurrentContext?.GetScriptHash();
 
         /// <summary>
         /// The script hash of the calling contract. This field could be <see langword="null"/> if the current context is the entry context.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9567), Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9567)]
         public virtual UInt160? CallingScriptHash
         {
             get
@@ -220,7 +220,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the entry context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900), Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9900)]
         public virtual UInt160? EntryScriptHash => EntryContext?.GetScriptHash();
 
         /// <summary>
@@ -919,6 +919,9 @@ namespace Neo.SmartContract
         }
 
         protected static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, Hardfork? hardfork = null)
+            => Register(name, handler, fixedPrice, requiredCallFlags, stateLess: false, hardfork);
+
+        private static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, bool stateLess, Hardfork? hardfork = null)
         {
             var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
             MemberInfo member = (MemberInfo?)typeof(ApplicationEngine).GetMethod(handler, flags)
@@ -941,7 +944,7 @@ namespace Neo.SmartContract
                 Hardfork = hardfork,
                 Prices = prices,
                 RequiredCallFlags = requiredCallFlags,
-                IsStateless = (requiredCallFlags & CallFlags.States) == 0 && member.IsDefined(typeof(StatelessAttribute), inherit: false)
+                IsStateless = stateLess && (requiredCallFlags & CallFlags.States) == 0
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);

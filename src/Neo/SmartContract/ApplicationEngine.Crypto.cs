@@ -33,13 +33,13 @@ namespace Neo.SmartContract
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckSig.
         /// Checks the signature for the current script container.
         /// </summary>
-        public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None);
+        public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None, stateLess: true);
 
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckMultisig.
         /// Checks the signatures for the current script container.
         /// </summary>
-        public static readonly InteropDescriptor System_Crypto_CheckMultisig = Register("System.Crypto.CheckMultisig", nameof(CheckMultisig), 0, CallFlags.None);
+        public static readonly InteropDescriptor System_Crypto_CheckMultisig = Register("System.Crypto.CheckMultisig", nameof(CheckMultisig), 0, CallFlags.None, stateLess: true);
 
         /// <summary>
         /// The implementation of System.Crypto.CheckSig.
@@ -48,7 +48,7 @@ namespace Neo.SmartContract
         /// <param name="pubkey">The public key of the account.</param>
         /// <param name="signature">The signature of the current script container.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao), Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
         protected internal bool CheckSig(ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
         {
             // Note (#4815): Mainnet only took the modern branch (T:15543950),
@@ -68,7 +68,6 @@ namespace Neo.SmartContract
         /// <param name="pubkeys">The public keys of the account.</param>
         /// <param name="signatures">The signatures of the current script container.</param>
         /// <returns><see langword="true"/> if the signatures are valid; otherwise, <see langword="false"/>.</returns>
-        [Stateless]
         protected internal bool CheckMultisig(ReadOnlyMemory<byte>[] pubkeys, ReadOnlyMemory<byte>[] signatures)
         {
             var message = ScriptContainer!.GetSignData(ProtocolSettings.Network);
