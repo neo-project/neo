@@ -390,12 +390,11 @@ namespace Neo.Network.P2P.Payloads
             // could not even have deserialized. From it the wider limits apply, but they are still a ceiling:
             // a transaction built in memory never went through deserialization, so the limits have to be
             // enforced here as well.
-            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
-            if (!iaraEnabled && Script.Length > ushort.MaxValue)
+            if (!isIaraEnabled && Script.Length > ushort.MaxValue)
                 return VerifyResult.OverSize;
             foreach (Witness witness in Witnesses)
             {
-                if (iaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
+                if (isIaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
                     return VerifyResult.OverSize;
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
