@@ -363,6 +363,24 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void InvokePreservesNativeArgumentOrder()
+        {
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.GAS.Hash, "symbol");
+            script.EmitDynamicCall(NativeContract.GAS.Hash, "balanceOf", UInt160.Zero);
+            script.EmitDynamicCall(NativeContract.Ledger.Hash, "getTransactionHeight", UInt256.Zero);
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "memorySearch", "abcabc", "bc", 2, false);
+
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(4, engine.ResultStack.Count);
+            Assert.AreEqual(4, (int)engine.ResultStack.Pop().GetInteger());
+            Assert.AreEqual(-1, (int)engine.ResultStack.Pop().GetInteger());
+            Assert.IsTrue(engine.ResultStack.Pop().GetInteger().IsZero);
+            Assert.AreEqual("GAS", engine.ResultStack.Pop().GetString());
+        }
+
+        [TestMethod]
         public void TestGenesisNativeState()
         {
             var persistingBlock = new Block

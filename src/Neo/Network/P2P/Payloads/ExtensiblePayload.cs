@@ -133,6 +133,12 @@ namespace Neo.Network.P2P.Payloads
             uint height = NativeContract.Ledger.CurrentIndex(snapshot);
             if (height < ValidBlockStart || height >= ValidBlockEnd) return false;
             if (!extensibleWitnessWhiteList.Contains(Sender)) return false;
+            // The witness deserializer reads up to the wider limits, so before HF_Iara the size has to be
+            // gated here: an unupgraded node cannot deserialize a witness over the legacy limits, and
+            // accepting one would split the consensus messages it carries. The witness is verified at the
+            // height of the block being produced, height + 1, so the gate reads the hardfork at that height too.
+            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
+            if (iaraEnabled ? Witness.ExceedsScriptLimits() : Witness.ExceedsLegacyScriptLimits()) return false;
             return this.VerifyWitnesses(settings, snapshot, 0_06000000L);
         }
     }

@@ -217,6 +217,19 @@ namespace Neo.Ledger
             }
         }
 
+        internal UInt256[] GetVerifiedTransactionHashes()
+        {
+            _txRwLock.EnterReadLock();
+            try
+            {
+                return _unsortedTransactions.Keys.ToArray();
+            }
+            finally
+            {
+                _txRwLock.ExitReadLock();
+            }
+        }
+
         /// <summary>
         /// Gets both the verified and the unverified transactions in the <see cref="MemoryPool"/>.
         /// </summary>
@@ -228,8 +241,8 @@ namespace Neo.Ledger
             _txRwLock.EnterReadLock();
             try
             {
-                verifiedTransactions = _sortedTransactions.Reverse().Select(p => p.Tx).ToArray();
-                unverifiedTransactions = _unverifiedSortedTransactions.Reverse().Select(p => p.Tx).ToArray();
+                verifiedTransactions = GetSortedTransactions(_sortedTransactions);
+                unverifiedTransactions = GetSortedTransactions(_unverifiedSortedTransactions);
             }
             finally
             {
@@ -246,25 +259,27 @@ namespace Neo.Ledger
             _txRwLock.EnterReadLock();
             try
             {
-                if (count < 0)
-                {
-                    // Return all results
-                    return _sortedTransactions
-                        .Reverse()
-                        .Select(p => p.Tx)
-                        .ToArray();
-                }
-
-                return _sortedTransactions
-                    .Reverse()
-                    .Take(count)
-                    .Select(p => p.Tx)
-                    .ToArray();
+                return GetSortedTransactions(_sortedTransactions, count);
             }
             finally
             {
                 _txRwLock.ExitReadLock();
             }
+        }
+
+        private static Transaction[] GetSortedTransactions(SortedSet<PoolItem> pool, int count = -1)
+        {
+            var length = count < 0 ? pool.Count : Math.Min(count, pool.Count);
+            if (length == 0) return [];
+
+            var transactions = new Transaction[length];
+            var index = 0;
+            foreach (var item in pool.Reverse())
+            {
+                transactions[index++] = item.Tx;
+                if (index == length) break;
+            }
+            return transactions;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

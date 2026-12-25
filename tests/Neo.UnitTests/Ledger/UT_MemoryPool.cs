@@ -791,6 +791,37 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void VerifiedSnapshotsPreserveOrderAndLimits()
+        {
+            Assert.IsEmpty(_unit.GetVerifiedTransactionHashes());
+            Assert.IsEmpty(_unit.GetSortedVerifiedTransactions());
+            var low = CreateTransactionWithFee(100000);
+            var high = CreateTransactionWithFee(300000);
+            var middle = CreateTransactionWithFee(200000);
+            AddTransaction(low);
+            AddTransaction(high);
+            AddTransaction(middle);
+
+            Transaction[] expected = [high, middle, low];
+            foreach (int limit in new[] { -2, -1, 0, 1, 2, 3, 4, int.MaxValue })
+            {
+                var result = _unit.GetSortedVerifiedTransactions(limit);
+                Assert.AreSequenceEqual(limit < 0 ? expected : expected.Take(limit), result);
+            }
+
+            var hashes = _unit.GetVerifiedTransactionHashes();
+            Assert.AreSequenceEqual(_unit.GetVerifiedTransactions().Select(tx => tx.Hash), hashes);
+            _unit.InvalidateVerifiedTransactions();
+            Assert.IsEmpty(_unit.GetVerifiedTransactionHashes());
+            Assert.AreSequenceEqual(new[] { low.Hash, high.Hash, middle.Hash }, hashes);
+            AddTransaction(CreateTransactionWithFee(400000));
+            _unit.GetVerifiedAndUnverifiedTransactions(out var verified, out var unverified);
+            Assert.AreSequenceEqual(_unit.GetSortedVerifiedTransactions(), verified);
+            Assert.AreSequenceEqual(expected, unverified);
+            Assert.HasCount(1, _unit.GetVerifiedTransactionHashes());
+        }
+
+        [TestMethod]
         public void TestGetVerifiedTransactions()
         {
             var snapshot = GetSnapshot();

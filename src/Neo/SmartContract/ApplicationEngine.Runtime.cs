@@ -17,7 +17,6 @@ using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using Array = Neo.VM.Types.Array;
@@ -431,8 +430,14 @@ namespace Neo.SmartContract
                 throw new ArgumentException($"Notification size {state.Length} exceeds maximum allowed size of {MaxNotificationSize} bytes", nameof(state));
             try
             {
+                if (Log is null)
+                {
+                    // Invalid UTF-8 must still fault even when nobody consumes the message.
+                    _ = Utility.StrictUTF8.GetCharCount(state);
+                    return;
+                }
                 string message = state.ToStrictUtf8String();
-                Log?.Invoke(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
+                Log(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
             }
             catch
             {
@@ -484,9 +489,7 @@ namespace Neo.SmartContract
                 if (!CheckItemType(state[i], p.Type))
                     throw new InvalidOperationException($"The type of the argument `{p.Name}` does not match the formal parameter.");
             }
-            using MemoryStream ms = new(MaxNotificationSize);
-            using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
-            BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
+            BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
@@ -498,9 +501,7 @@ namespace Neo.SmartContract
                 throw new ArgumentException($"Event name size {eventName.Length} exceeds maximum allowed size of {MaxEventName} bytes", nameof(eventName));
             if (CurrentContext!.GetState<ExecutionContextState>().Contract is null)
                 throw new InvalidOperationException("Notifications are not allowed in dynamic scripts.");
-            using MemoryStream ms = new(MaxNotificationSize);
-            using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
-            BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
+            BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, eventName.ToStrictUtf8String(), state);
         }
 

@@ -15,6 +15,7 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
+using System.Numerics;
 
 namespace Neo.Network.P2P.Payloads
 {
@@ -32,15 +33,24 @@ namespace Neo.Network.P2P.Payloads
         public long GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
         {
             var verificationHeight = height + 1;
-            var (prices, multiplier) = settings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight)
-                ? (ApplicationEngine.StaticCoefficients, 1L)
-                : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);
+            var (prices, multiplier) = GetPrices(settings, verificationHeight);
             var (opcodeFee, signatureCount) = GetOpcodeFee(prices);
-            var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
-                hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
-            var fee = opcodeFee * multiplier + checkSigFee * signatureCount;
             // The stored policy factor still uses the persisted height before Faun activates.
             var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
+            return CalculateFee(settings, verificationHeight, execFeeFactor, opcodeFee * multiplier, signatureCount);
+        }
+
+        private static (long[] Prices, long Multiplier) GetPrices(ProtocolSettings settings, uint verificationHeight) =>
+            settings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight)
+                ? (ApplicationEngine.StaticCoefficients, 1L)
+                : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);
+
+        private static long CalculateFee(ProtocolSettings settings, uint verificationHeight, BigInteger execFeeFactor,
+            long opcodeFee, int signatureCount)
+        {
+            var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
+                hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
+            var fee = opcodeFee + checkSigFee * signatureCount;
             return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
         }
 
@@ -69,8 +79,19 @@ namespace Neo.Network.P2P.Payloads
             }
 
             protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
-                (prices[(byte)OpCode.PUSHDATA1] * (_m + _n) + prices[(byte)_mOpcode]
-                    + prices[(byte)_nOpcode] + prices[(byte)OpCode.SYSCALL], _n);
+                (GetOpcodeFee(prices, _m, _n, _mOpcode, _nOpcode), _n);
+
+            private static long GetOpcodeFee(long[] prices, int m, int n, OpCode mOpcode, OpCode nOpcode) =>
+                prices[(byte)OpCode.PUSHDATA1] * (m + n) + prices[(byte)mOpcode]
+                    + prices[(byte)nOpcode] + prices[(byte)OpCode.SYSCALL];
+
+            internal static long EstimateFee(ProtocolSettings settings, uint verificationHeight, BigInteger execFeeFactor,
+                int m, int n, OpCode mOpcode, OpCode nOpcode)
+            {
+                var (prices, multiplier) = GetPrices(settings, verificationHeight);
+                var opcodeFee = GetOpcodeFee(prices, m, n, mOpcode, nOpcode);
+                return CalculateFee(settings, verificationHeight, execFeeFactor, opcodeFee * multiplier, n);
+            }
         }
     }
 }
