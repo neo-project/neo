@@ -201,7 +201,9 @@ namespace Neo.UnitTests.SmartContract
                     for (int i = 0; i < method.Parameters.Length; i++)
                     {
                         var parameter = method.Parameters[i];
-                        if (parameter.Type != typeof(ReadOnlyMemory<byte>)) continue;
+                        if (contract == NativeContract.ContractManagement && method.Name == "deploy" && i == 0)
+                            Assert.AreEqual(typeof(byte[]), parameter.Type);
+                        else if (parameter.Type != typeof(ReadOnlyMemory<byte>)) continue;
                         Assert.AreEqual(ContractParameterType.ByteArray, method.Descriptor.Parameters[i].Type);
                         // Earlier parameters must be convertible to reach the null under test.
                         object[] args = method.Parameters.Select(p => p.Type == typeof(UInt160)
