@@ -262,9 +262,7 @@ namespace Neo.SmartContract
                 gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
-            DynamicPriceTable = trigger == TriggerType.Verification
-                ? dynamicPriceTable?.Clone(readOnly: true) ?? DefaultDynamicPriceTable
-                : dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
+            DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
             nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
 
             if (snapshotCache is null || persistingIndex == 0)

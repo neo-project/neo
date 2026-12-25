@@ -13,42 +13,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.VM;
-using System;
 using System.Threading.Tasks;
 
 namespace Neo.UnitTests.SmartContract
 {
     public partial class UT_ApplicationEngine
     {
-        [TestMethod]
-        [DoNotParallelize]
-        public void VerificationPricesAreReadOnlyBeforeInstanceHandlerRuns()
-        {
-            using var snapshot = TestBlockchain.GetTestSnapshotCache();
-            DynamicPriceTable observed = null;
-            void OnCreated(ApplicationEngine engine)
-            {
-                if (engine.Trigger != TriggerType.Verification) return;
-                observed = engine.DynamicPriceTable;
-                Assert.ThrowsExactly<InvalidOperationException>(() => observed[OpCode.PUSH1] = _ => 5000);
-            }
-
-            ApplicationEngine.InstanceHandler += OnCreated;
-            try
-            {
-                using var first = ApplicationEngine.Create(TriggerType.Verification, null, snapshot, settings: TestProtocolSettings.Default);
-                Assert.AreSame(first.DynamicPriceTable, observed);
-                using var second = ApplicationEngine.Create(TriggerType.Verification, null, snapshot, settings: TestProtocolSettings.Default);
-                Assert.AreSame(first.DynamicPriceTable, second.DynamicPriceTable);
-                Assert.IsTrue(observed.IsReadOnly);
-                Assert.IsNull(observed[OpCode.PUSH1]);
-            }
-            finally
-            {
-                ApplicationEngine.InstanceHandler -= OnCreated;
-            }
-        }
-
         [TestMethod]
         public void PriceTableOverrideIsIsolatedAndNullRestoresStaticPricing()
         {

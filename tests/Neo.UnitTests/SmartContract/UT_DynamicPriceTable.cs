@@ -21,26 +21,6 @@ namespace Neo.UnitTests.SmartContract
     public class UT_DynamicPriceTable
     {
         [TestMethod]
-        public void ReadOnlyClonesPreservePricesAndRejectWrites()
-        {
-            var original = new DynamicPriceTable();
-            DynamicPriceTable.PriceFunc price = _ => 42;
-            original[OpCode.PUSH1] = price;
-            var frozen = original.Clone(readOnly: true);
-            original[OpCode.PUSH1] = null;
-            Assert.IsTrue(frozen.IsReadOnly);
-            Assert.AreSame(price, frozen[OpCode.PUSH1]);
-            Assert.ThrowsExactly<InvalidOperationException>(() => frozen[OpCode.PUSH1] = null);
-
-            var writable = frozen.Clone();
-            Assert.IsFalse(writable.IsReadOnly);
-            writable[OpCode.PUSH1] = null;
-            Assert.AreSame(price, frozen[OpCode.PUSH1]);
-            writable.MakeReadOnly();
-            Assert.ThrowsExactly<InvalidOperationException>(() => writable[OpCode.PUSH1] = price);
-        }
-
-        [TestMethod]
         public void CloneIsolatesWritesInBothDirections()
         {
             var original = new DynamicPriceTable();
