@@ -29,19 +29,36 @@ namespace Neo.SmartContract.Native
     /// </summary>
     public abstract class NativeContract
     {
+        // Every native method has the same entry point. Derive the dispatch offset
+        // and stride from the exact instructions used to build the NEF.
+        private static class MethodStub
+        {
+            internal static readonly int SyscallOffset;
+            internal static readonly byte[] Code;
+
+            static MethodStub()
+            {
+                using var builder = new ScriptBuilder();
+                builder.EmitPush(0); // version
+                SyscallOffset = builder.Length;
+                builder.EmitSysCall(ApplicationEngine.System_Contract_CallNative);
+                builder.Emit(OpCode.RET);
+                Code = builder.ToArray();
+            }
+        }
+
         private class NativeContractsCache
         {
-            public record CacheEntry(Dictionary<int, ContractMethodMetadata> Methods, Script Script);
+            // The outer key is the native contract ID. Each inner dictionary maps the byte offset
+            // of a System.Contract.CallNative SYSCALL in that contract's script to its method metadata.
+            private readonly Dictionary<int, Dictionary<int, ContractMethodMetadata>> _methods = new();
 
-            internal Dictionary<int, CacheEntry> NativeContracts { get; set; } = new();
-
-            public CacheEntry GetAllowedMethods(NativeContract native, ApplicationEngine engine)
+            public Dictionary<int, ContractMethodMetadata> GetAllowedMethods(NativeContract native, ApplicationEngine engine)
             {
-                if (NativeContracts.TryGetValue(native.Id, out var value)) return value;
+                if (_methods.TryGetValue(native.Id, out var methods)) return methods;
 
-                uint index = engine.GetPersistingIndex();
-                CacheEntry methods = native.GetAllowedMethods(PolicyContract.IsHardforkEnabled, engine.ProtocolSettings, engine.SnapshotCache, index);
-                NativeContracts[native.Id] = methods;
+                methods = native.GetAllowedMethods(PolicyContract.IsHardforkEnabled, engine.ProtocolSettings, engine.SnapshotCache, engine.GetPersistingIndex());
+                _methods[native.Id] = methods;
                 return methods;
             }
         }
@@ -192,34 +209,18 @@ namespace Neo.SmartContract.Native
             s_contractsDictionary.Add(Hash, this);
         }
 
-        /// <summary>
-        /// The allowed methods and his offsets.
-        /// </summary>
-        /// <param name="hfChecker">Hardfork checker</param>
-        /// <param name="settings">The <see cref="ProtocolSettings"/> where the Hardforks are configured.</param>
-        /// <param name="snapshot">Store used for on-chain Policy hardfork heights.</param>
-        /// <param name="blockHeight">Block height. Used to check the hardforks and active methods.</param>
-        /// <returns>The <see cref="NativeContractsCache"/>.</returns>
-        private NativeContractsCache.CacheEntry GetAllowedMethods(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight)
+        private Dictionary<int, ContractMethodMetadata> GetAllowedMethods(IsHardforkEnabledDelegate hfChecker,
+            ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight)
         {
-            Dictionary<int, ContractMethodMetadata> methods = new();
-
-            // Reflection to get the ContractMethods
-            Script script;
-            using (ScriptBuilder sb = new())
+            Dictionary<int, ContractMethodMetadata> methods = new(_methodDescriptors.Count);
+            int offset = MethodStub.SyscallOffset;
+            foreach (var method in _methodDescriptors)
             {
-                foreach (ContractMethodMetadata method in _methodDescriptors.Where(u => IsActive(u, hfChecker, settings, snapshot, blockHeight)))
-                {
-                    method.Descriptor.Offset = sb.Length;
-                    sb.EmitPush(0); //version
-                    methods.Add(sb.Length, method);
-                    sb.EmitSysCall(ApplicationEngine.System_Contract_CallNative);
-                    sb.Emit(OpCode.RET);
-                }
-                script = new Script(sb.ToArray(), true);
+                if (!IsActive(method, hfChecker, settings, snapshot, blockHeight)) continue;
+                methods.Add(offset, method);
+                offset += MethodStub.Code.Length;
             }
-
-            return new NativeContractsCache.CacheEntry(methods, script);
+            return methods;
         }
 
         /// <summary>
@@ -248,13 +249,22 @@ namespace Neo.SmartContract.Native
             // Get allowed methods and nef script
             var allowedMethods = GetAllowedMethods(hfChecker, settings, snapshot, blockHeight);
 
+            using var builder = new ScriptBuilder();
+            foreach (var (offset, method) in allowedMethods)
+            {
+                method.Descriptor.Offset = offset - MethodStub.SyscallOffset;
+                builder.EmitRaw(MethodStub.Code);
+            }
+
             // Compose nef file
             var nef = new NefFile()
             {
                 Compiler = "neo-core-v3.0",
                 Source = string.Empty,
                 Tokens = [],
-                Script = allowedMethods.Script
+                // We generate these fixed stubs ourselves, so we can skip strict validation.
+                // Decode instructions on demand because the NEF does not persist the instruction cache.
+                Script = new Script(builder.ToArray())
             };
             nef.CheckSum = NefFile.ComputeChecksum(nef);
 
@@ -269,7 +279,7 @@ namespace Neo.SmartContract.Native
                     Events = _eventsDescriptors
                         .Where(u => IsActive(u, hfChecker, settings, snapshot, blockHeight))
                         .Select(p => p.Descriptor).ToArray(),
-                    Methods = allowedMethods.Methods.Values
+                    Methods = allowedMethods.Values
                         .Select(p => p.Descriptor).ToArray()
                 },
                 Permissions = [ContractPermission.DefaultPermission],
@@ -417,9 +427,6 @@ namespace Neo.SmartContract.Native
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private protected StorageKey CreateStorageKey(byte prefix, UInt256 hash, UInt160 signer) => StorageKey.Create(Id, prefix, hash, signer);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private protected StorageKey CreateStorageKey(byte prefix, UInt160 hash, int bigEndian) => StorageKey.Create(Id, prefix, hash, bigEndian);
-
         #endregion
 
         /// <summary>
@@ -436,8 +443,7 @@ namespace Neo.SmartContract.Native
         internal Dictionary<int, ContractMethodMetadata> GetContractMethods(ApplicationEngine engine)
         {
             var nativeContracts = engine.GetState(() => new NativeContractsCache());
-            var currentAllowedMethods = nativeContracts.GetAllowedMethods(this, engine);
-            return currentAllowedMethods.Methods;
+            return nativeContracts.GetAllowedMethods(this, engine);
         }
 
         internal async void Invoke(ApplicationEngine engine, byte version)
@@ -458,21 +464,19 @@ namespace Neo.SmartContract.Native
                 var state = context.GetState<ExecutionContextState>();
                 if (!state.CallFlags.HasFlag(method.RequiredCallFlags))
                     throw new InvalidOperationException($"Cannot call this method with the flag {state.CallFlags}.");
-                // Check native-whitelist
-                if (!engine.IsHardforkEnabled(Hardfork.HF_Faun) ||
-                    !Policy.IsWhitelistFeeContract(engine.SnapshotCache, Hash, method.Descriptor, out var fixedFee))
-                {
-                    // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
-                    engine.AddFee(
-                        (method.CpuFee * engine.ExecFeePicoFactor) +
-                        (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
-                }
-                List<object?> parameters = new();
-                if (method.NeedApplicationEngine) parameters.Add(engine);
-                if (method.NeedSnapshot) parameters.Add(engine.SnapshotCache);
+                // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
+                engine.AddFee(
+                    (method.CpuFee * engine.ExecFeePicoFactor) +
+                    (method.StorageFee * engine.StoragePrice * ApplicationEngine.FeeFactor), false);
+                if (method.CommitteeOnly) AssertCommittee(engine);
+                int count = method.Parameters.Length + (method.NeedApplicationEngine ? 1 : 0) + (method.NeedSnapshot ? 1 : 0);
+                object?[] parameters = count == 0 ? [] : new object?[count];
+                int index = 0;
+                if (method.NeedApplicationEngine) parameters[index++] = engine;
+                if (method.NeedSnapshot) parameters[index++] = engine.SnapshotCache;
                 for (int i = 0; i < method.Parameters.Length; i++)
-                    parameters.Add(engine.Convert(context.EvaluationStack.Peek(i), method.Parameters[i]));
-                object? returnValue = method.Handler.Invoke(this, parameters.ToArray());
+                    parameters[index++] = engine.Convert(context.EvaluationStack.Peek(i), method.Parameters[i]);
+                object? returnValue = method.Handler.Invoke(this, parameters);
                 if (returnValue is ContractTask task)
                 {
                     await task;

@@ -17,7 +17,6 @@ using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using Array = Neo.VM.Types.Array;
@@ -284,7 +283,7 @@ namespace Neo.SmartContract
             {
                 p.CallingContext = CurrentContext;
                 p.CallFlags = callFlags & state.CallFlags & CallFlags.ReadOnly;
-                p.IsDynamicCall = true;
+                p.CallType = ExecutionContextCallType.LoadedScript;
             });
 
             for (int i = args.Count - 1; i >= 0; i--)
@@ -431,8 +430,14 @@ namespace Neo.SmartContract
                 throw new ArgumentException($"Notification size {state.Length} exceeds maximum allowed size of {MaxNotificationSize} bytes", nameof(state));
             try
             {
+                if (Log is null)
+                {
+                    // Invalid UTF-8 must still fault even when nobody consumes the message.
+                    _ = Utility.StrictUTF8.GetCharCount(state);
+                    return;
+                }
                 string message = state.ToStrictUtf8String();
-                Log?.Invoke(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
+                Log(this, new LogEventArgs(ScriptContainer, CurrentScriptHash!, message));
             }
             catch
             {
@@ -449,6 +454,18 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, NotifyBasePrice)]
         protected internal void RuntimeNotify(byte[] eventName, Array state)
         {
+            // Note (#4815): HF_Basilisk is required by both public histories.
+            // Mainnet block 597,933, tx
+            // 0x5159a37c617c79c66aadb6867ee415f330fc2b423c376bd56279443464c4d2c6
+            // HALTs with the original check (applied SHA-256
+            // 66C24E8AE493345A2F393D5D7DA8D3C538145055E253EF6D42AD1ADECF9C2CBD),
+            // but forcing the modern path FAULTs and discards its changes.
+            // Testnet block 288,724, tx
+            // 0x1c3e08bf35a4d034d8bdee54c7368d31860e29cd13506bd12704e32a0f0c1928
+            // similarly HALTs with the original check (applied SHA-256
+            // 04D8BCBEC46080B162011D972892D85ECACAFFF484B831C2E040FB118CFB2B44)
+            // but FAULTs on the modern path. The empty applied SHA-256 is
+            // E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855.
             if (!IsHardforkEnabled(Hardfork.HF_Basilisk))
             {
                 RuntimeNotifyV1(eventName, state);
@@ -472,9 +489,7 @@ namespace Neo.SmartContract
                 if (!CheckItemType(state[i], p.Type))
                     throw new InvalidOperationException($"The type of the argument `{p.Name}` does not match the formal parameter.");
             }
-            using MemoryStream ms = new(MaxNotificationSize);
-            using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
-            BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
+            BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
@@ -486,9 +501,7 @@ namespace Neo.SmartContract
                 throw new ArgumentException($"Event name size {eventName.Length} exceeds maximum allowed size of {MaxEventName} bytes", nameof(eventName));
             if (CurrentContext!.GetState<ExecutionContextState>().Contract is null)
                 throw new InvalidOperationException("Notifications are not allowed in dynamic scripts.");
-            using MemoryStream ms = new(MaxNotificationSize);
-            using BinaryWriter writer = new(ms, Utility.StrictUTF8, true);
-            BinarySerializer.Serialize(writer, state, MaxNotificationSize, Limits.MaxStackSize);
+            BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, eventName.ToStrictUtf8String(), state);
         }
 
@@ -524,7 +537,7 @@ namespace Neo.SmartContract
             {
                 throw new InvalidOperationException($"Maximum number of notifications `{MaxNotificationCount}` is reached.");
             }
-            NotifyEventArgs notification = new(ScriptContainer, hash, eventName, (Array)state.DeepCopy(asImmutable: true, out count));
+            NotifyEventArgs notification = new(ScriptContainer, hash, eventName, (Array)state.DeepCopy(out count));
             Notify?.Invoke(this, notification);
             notifications.Add(notification);
             CurrentContext!.GetState<ExecutionContextState>().NotificationCount++;
@@ -549,7 +562,7 @@ namespace Neo.SmartContract
             Array notifyArray = new();
             foreach (var notify in array)
             {
-                notifyArray.Add(notify.ToStackItem(this));
+                notifyArray.Add(notify.ToStackItem());
             }
             return notifyArray;
         }

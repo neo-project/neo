@@ -40,6 +40,9 @@ namespace Neo.Network.P2P
         private readonly HashSetCache<UInt256> _pendingKnownHashes;
         private readonly HashSetCache<UInt256> _knownHashes;
         private readonly HashSetCache<UInt256> _sentHashes;
+        // A block is expected again for each block the task management keeps track of for the node, which
+        // are as many as an inventory holds at most; the oldest are forgotten beyond that.
+        private readonly HashSetCache<UInt256> _expectedRepeats = new(InvPayload.MaxHashesCount);
         private bool _verack = false;
         private BloomFilter? _bloomFilter;
 
@@ -303,18 +306,32 @@ namespace Neo.Network.P2P
         private void OnGetHeadersMessageReceived(GetBlockByIndexPayload payload)
         {
             var snapshot = _system.StoreView;
-            if (payload.IndexStart > NativeContract.Ledger.CurrentIndex(snapshot)) return;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (payload.IndexStart > currentHeight) return;
             var headers = new List<Header>();
             uint count = payload.Count == -1 ? HeadersPayload.MaxHeadersCount : (uint)payload.Count;
+            bool? iaraKnownActive = null;
             for (uint i = 0; i < count; i++)
             {
                 uint index = payload.IndexStart + i;
-                Header? header = _system.HeaderCache[index];
-                if (header == null)
+                Header? header;
+                if (index <= currentHeight)
                 {
                     header = NativeContract.Ledger.GetHeader(snapshot, index);
-                    if (header == null) break;
                 }
+                else
+                {
+                    header = _system.HeaderCache[index];
+                    if (header != null && header.Witness.ExceedsLegacyScriptLimits())
+                    {
+                        // Until HF_Iara is active at the next persisted height, an unpersisted block
+                        // can still postpone or reschedule it, so cached headers above the legacy
+                        // witness limits must not be served yet.
+                        iaraKnownActive ??= PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, currentHeight + 1);
+                        if (!iaraKnownActive.Value) break;
+                    }
+                }
+                if (header == null) break;
                 headers.Add(header);
             }
             if (headers.Count == 0) return;
@@ -329,7 +346,13 @@ namespace Neo.Network.P2P
 
         private void OnInventoryReceived(IInventory inventory)
         {
-            if (!_knownHashes.TryAdd(inventory.Hash)) return;
+            if (!_knownHashes.TryAdd(inventory.Hash))
+            {
+                // The hash of a block leaves its witness out, so a node can be asked for the same block
+                // again when the copy kept for the hash failed by its witness: one more copy of a block
+                // that was asked for again is accepted, and verified like any other one.
+                if (inventory is not Block || !_expectedRepeats.Remove(inventory.Hash)) return;
+            }
             _pendingKnownHashes.Remove(inventory.Hash);
             _system.TaskManager.Tell(inventory);
             switch (inventory)
@@ -351,7 +374,8 @@ namespace Neo.Network.P2P
                         break;
                     }
                     UpdateLastBlockIndex(block.Index);
-                    _system.Blockchain.Tell(block);
+                    // The node that sent the block is told with it, so that the result of a block invalid by its witness alone is applied to this node.
+                    _system.Blockchain.Tell(block, Self);
                     break;
                 default:
                     _system.Blockchain.Tell(inventory);
@@ -392,7 +416,7 @@ namespace Neo.Network.P2P
 
         private void OnMemPoolMessageReceived()
         {
-            foreach (InvPayload payload in InvPayload.CreateGroup(InventoryType.TX, _system.MemPool.GetVerifiedTransactions().Select(p => p.Hash).ToArray()))
+            foreach (InvPayload payload in InvPayload.CreateGroup(InventoryType.TX, _system.MemPool.GetVerifiedTransactionHashes()))
             {
                 if (IsDisconnected) return;
                 if (!EnqueueMessage(Message.Create(MessageCommand.Inv, payload))) return;

@@ -24,6 +24,20 @@ namespace Neo.UnitTests.IO
     public class UT_UInt256
     {
         [TestMethod]
+        public void ToStringPreservesByteOrderPaddingAndCasing()
+        {
+            var bytes = new byte[UInt256.Length];
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = (byte)(0xff - i);
+            bytes[^1] = 0;
+            var hash = new UInt256(bytes);
+            var expected = "0x" + ((ReadOnlySpan<byte>)bytes).ToHexString(reverse: true);
+
+            Assert.AreEqual(expected, hash.ToString());
+            Assert.AreSequenceEqual(bytes, hash.GetSpan().ToArray());
+        }
+
+        [TestMethod]
         public void TestFail()
         {
             Assert.ThrowsExactly<FormatException>(() => _ = new UInt256(new byte[UInt256.Length + 1]));

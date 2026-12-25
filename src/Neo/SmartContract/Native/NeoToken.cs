@@ -232,27 +232,39 @@ namespace Neo.SmartContract.Native
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
-                var storageItem = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Committee))!;
-                var cachedCommittee = storageItem.GetInteroperable<CachedCommittee>();
+                var committeeKey = CreateStorageKey(Prefix_Committee);
+                var cachedCommittee = engine.SnapshotCache[committeeKey].GetInteroperable<CachedCommittee>();
+                var computedCommittee = ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings).ToArray();
+                bool membersChanged = cachedCommittee.Count != computedCommittee.Length;
+                bool votesChanged = false;
+                if (!membersChanged)
+                {
+                    for (int i = 0; i < cachedCommittee.Count; i++)
+                    {
+                        if (!cachedCommittee[i].PublicKey.Equals(computedCommittee[i].PublicKey))
+                        {
+                            membersChanged = true;
+                            break;
+                        }
+                        votesChanged |= cachedCommittee[i].Votes != computedCommittee[i].Votes;
+                    }
+                }
+                if (!membersChanged && !votesChanged) return ContractTask.CompletedTask;
 
                 var prevCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
+                engine.SnapshotCache.GetAndChange(committeeKey);
                 cachedCommittee.Clear();
-                cachedCommittee.AddRange(ComputeCommitteeMembers(engine.SnapshotCache, engine.ProtocolSettings));
+                cachedCommittee.AddRange(computedCommittee);
 
                 // Hardfork check for https://github.com/neo-project/neo/pull/3158
                 // New notification will case 3.7.0 and 3.6.0 have different behavior
-                if (engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
+                if (membersChanged && engine.IsHardforkEnabled(Hardfork.HF_Cockatrice))
                 {
                     var newCommittee = cachedCommittee.Select(u => u.PublicKey).ToArray();
-
-                    if (!newCommittee.SequenceEqual(prevCommittee))
-                    {
-                        engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
-                            new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
-                            new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
-                        });
-                    }
+                    engine.SendNotification(Hash, "CommitteeChanged", new VM.Types.Array() {
+                        new VM.Types.Array(prevCommittee.Select(u => (ByteString)u.ToArray())) ,
+                        new VM.Types.Array(newCommittee.Select(u => (ByteString)u.ToArray()))
+                    });
                 }
             }
             return ContractTask.CompletedTask;
@@ -279,6 +291,13 @@ namespace Neo.SmartContract.Native
                 for (index = 0; index < committee.Count; index++)
                 {
                     var (publicKey, votes) = committee[index];
+                    // Note (#4815): forcing the post-Gorgon vote lookup changed
+                    // Mainnet state at block 37,317. Cached votes were 2,000,010
+                    // but live candidate votes were 2,000,000 for committee key
+                    // 02486fd15702c4490a26703112a5cc1d0923fd697a33406bd5a1c00e0013b09a70;
+                    // two voter-reward storage values differed. The changed
+                    // history later faulted in OnPersist at block 95,563.
+                    // This runs in PostPersist, not in an application transaction.
                     if (engine.IsHardforkEnabled(Hardfork.HF_Gorgon))
                     {
                         votes = GetCandidateVote(engine.SnapshotCache, publicKey);
@@ -300,12 +319,11 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="engine">The engine used to check committee witness and read data.</param>
         /// <param name="gasPerBlock">The amount of GAS generated in each block.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
         private void SetGasPerBlock(ApplicationEngine engine, BigInteger gasPerBlock)
         {
             if (gasPerBlock < 0 || gasPerBlock > 10 * GAS.Factor)
                 throw new ArgumentOutOfRangeException(nameof(gasPerBlock), $"GasPerBlock must be between [0, {10 * GAS.Factor}]");
-            AssertCommittee(engine);
 
             var index = engine.PersistingBlock!.Index + 1;
             var entry = engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_GasPerBlock, index), () => new StorageItem(gasPerBlock));
@@ -326,16 +344,15 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Sets the fees to be paid to register as a candidate. Only committee members can call this method.
         /// </summary>
-        /// <param name="engine">The engine used to check committee witness and read data.</param>
+        /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="registerPrice">The fees to be paid to register as a candidate.</param>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States)]
-        private void SetRegisterPrice(ApplicationEngine engine, long registerPrice)
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.States, CommitteeOnly = true)]
+        private void SetRegisterPrice(DataCache snapshot, long registerPrice)
         {
             if (registerPrice <= 0)
                 throw new ArgumentOutOfRangeException(nameof(registerPrice), "RegisterPrice must be positive");
-            AssertCommittee(engine);
 
-            engine.SnapshotCache.GetAndChange(_registerPrice)!.Set(registerPrice);
+            snapshot.GetAndChange(_registerPrice)!.Set(registerPrice);
         }
 
         /// <summary>

@@ -15,7 +15,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Neo.Persistence
@@ -188,16 +187,6 @@ namespace Neo.Persistence
         }
 
         /// <summary>
-        /// Creates a snapshot, which uses this instance as the underlying storage.
-        /// </summary>
-        /// <returns>The snapshot of this instance.</returns>
-        [Obsolete("CreateSnapshot is deprecated, please use CloneCache instead.")]
-        public DataCache CreateSnapshot()
-        {
-            return new ClonedCache(this);
-        }
-
-        /// <summary>
         /// Creates a clone of the snapshot cache, which uses this instance as the underlying storage.
         /// </summary>
         /// <returns>The <see cref="ClonedCache"/> of this <see cref="DataCache"/> instance.</returns>
@@ -286,7 +275,7 @@ namespace Neo.Persistence
                 {
                     if (keyPrefix[i] < 0xff)
                     {
-                        seekPrefix = keyPrefix.Take(i + 1).ToArray();
+                        seekPrefix = keyPrefix.AsSpan(0, i + 1).ToArray();
                         // The next key after the keyPrefix.
                         seekPrefix[i]++;
                         break;
@@ -512,71 +501,45 @@ namespace Neo.Persistence
         {
             ArgumentOutOfRangeException.ThrowIfNegative(skip);
 
-            (StorageKey, StorageItem)[] cached;
-            HashSet<StorageKey> cachedKeySet;
             var comparer = direction == SeekDirection.Forward ? StorageKeyComparer.Default : StorageKeyComparer.Reverse;
+            List<(StorageKey Key, StorageItem? Item)> cached;
             lock (_dictionary)
             {
-                cached = _dictionary
-                    .Where(p => p.Value.State != TrackState.Deleted && p.Value.State != TrackState.NotFound && (keyOrPrefix == null || p.Key.Compare(comparer, keyOrPrefix) >= 0))
-                    .Select(p =>
-                    (
-                        p.Key,
-                        p.Value.Item
-                    ))
-                    .OrderBy(p => p.Key, comparer)
-                    .ToArray();
-                cachedKeySet = [.. _dictionary.Keys];
+                cached = new(keyOrPrefix is null or { Length: 0 } ? _dictionary.Count : 0);
+                foreach (var (key, entry) in _dictionary)
+                {
+                    if (keyOrPrefix != null && key.Compare(comparer, keyOrPrefix) < 0) continue;
+                    // Keep deleted keys in the sorted snapshot so they hide matching store entries.
+                    cached.Add((key, entry.State is TrackState.Deleted or TrackState.NotFound ? null : entry.Item));
+                }
             }
 
-            // `skip` must be applied to the merged (cached + store) sequence, not to the store
-            // alone: tracked entries in `_dictionary` can add or hide store entries, so pushing
-            // `skip` down into SeekInternal would count offset slots against the wrong sequence.
-            // We only forward `skip` to SeekInternal when there is nothing to merge, i.e. no
-            // cached entries at all (regardless of direction, since Seek has no prefix/sentinel
-            // concept - `keyOrPrefix` is just an ordering boundary here); otherwise the store is
-            // sought from 0 and the offset is applied below, once both sequences have been merged.
-            var (seekSkip, skipInMemory) = cachedKeySet.Count > 0 ? (0, skip) : (skip, 0);
+            if (cached.Count > 1)
+                cached.Sort((a, b) => comparer.Compare(a.Key, b.Key));
 
-            var uncached = SeekInternal(keyOrPrefix ?? [], direction, seekSkip)
-                .Where(p => !cachedKeySet.Contains(p.Key));
-            using var e1 = ((IEnumerable<(StorageKey, StorageItem)>)cached).GetEnumerator();
-            using var e2 = uncached.GetEnumerator();
-            (StorageKey Key, StorageItem Item) i1, i2;
-            var c1 = e1.MoveNext();
-            var c2 = e2.MoveNext();
-            i1 = c1 ? e1.Current : default;
-            i2 = c2 ? e2.Current : default;
-            while (c1 || c2)
+            // Only pass skip to the store when no cached entry can add or hide a result.
+            var (storeSkip, remainingSkip) = cached.Count == 0 ? (skip, 0) : (0, skip);
+            using var store = SeekInternal(keyOrPrefix ?? [], direction, storeSkip).GetEnumerator();
+            var hasStore = store.MoveNext();
+            var index = 0;
+            while (index < cached.Count || hasStore)
             {
-                if (!c2 || (c1 && i1.Key.Compare(comparer, i2.Key) < 0))
+                (StorageKey Key, StorageItem Item) current = hasStore ? store.Current : default;
+                if (hasStore && (current.Key is null || current.Item is null))
+                    throw new NullReferenceException("SeekInternal returned a null key or item");
+
+                // On equality consume both entries and use the cached value.
+                var order = !hasStore ? -1 : index == cached.Count ? 1
+                    : comparer.Compare(cached[index].Key, current.Key);
+                var (key, item) = order <= 0 ? cached[index++] : current;
+                if (item != null)
                 {
-                    if (i1.Key == null || i1.Item == null) throw new NullReferenceException("SeekInternal returned a null key or item");
-                    if (skipInMemory == 0)
-                    {
-                        yield return (i1.Key, i1.Item);
-                    }
+                    if (remainingSkip > 0)
+                        remainingSkip--;
                     else
-                    {
-                        skipInMemory--;
-                    }
-                    c1 = e1.MoveNext();
-                    i1 = c1 ? e1.Current : default;
+                        yield return (key, item);
                 }
-                else
-                {
-                    if (i2.Key == null || i2.Item == null) throw new NullReferenceException("SeekInternal returned a null key or item");
-                    if (skipInMemory == 0)
-                    {
-                        yield return (i2.Key, i2.Item);
-                    }
-                    else
-                    {
-                        skipInMemory--;
-                    }
-                    c2 = e2.MoveNext();
-                    i2 = c2 ? e2.Current : default;
-                }
+                if (order >= 0) hasStore = store.MoveNext();
             }
         }
 

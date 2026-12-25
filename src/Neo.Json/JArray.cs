@@ -19,7 +19,7 @@ namespace Neo.Json
     /// </summary>
     public class JArray : JContainer, IList<JToken?>
     {
-        private readonly List<JToken?> _items = [];
+        private readonly List<JToken?> _items;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="JArray"/> class.
@@ -35,7 +35,7 @@ namespace Neo.Json
         /// <param name="items">The initial items in the array.</param>
         public JArray(IEnumerable<JToken?> items)
         {
-            _items.AddRange(items);
+            _items = items.ToList();
         }
 
         public override JToken? this[int index]

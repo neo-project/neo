@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Akka.Actor;
+using Neo.Extensions;
 using Neo.Extensions.Exceptions;
 using Neo.Extensions.Factories;
 using Neo.IO;
@@ -53,6 +54,9 @@ namespace Neo.Network.P2P
         public const uint ProtocolVersion = 0;
 
         private const int MaxCountFromSeedList = 5;
+        internal static readonly TimeSpan SeedCooldownDuration = TimeSpan.FromMinutes(2);
+        private static readonly TimeSpan SeedDiscoveryInterval = TimeSpan.FromSeconds(30);
+        private DateTimeOffset _nextSeedDiscovery;
         private readonly IPEndPoint?[] SeedList;
 
         private readonly NeoSystem system;
@@ -191,32 +195,49 @@ namespace Neo.Network.P2P
             return UnconnectedPeers;
         }
 
+        internal override TimeSpan GetCooldownDuration(IPEndPoint endPoint)
+        {
+            endPoint = endPoint.UnMap();
+            for (int i = 0; i < SeedList.Length; i++)
+            {
+                var seed = SeedList[i];
+                if (seed is not null && seed.UnMap().Equals(endPoint))
+                    return SeedCooldownDuration;
+            }
+            return base.GetCooldownDuration(endPoint);
+        }
+
         /// <summary>
         /// Performs a broadcast with the command <see cref="MessageCommand.GetAddr"/>,
         /// which, eventually, tells all known connections.
-        /// If there are no connected peers it will try with the default,
-        /// respecting <see cref="MaxCountFromSeedList"/> limit.
+        /// Falls back to the configured seeds immediately without connections,
+        /// or periodically while peer discovery needs more endpoints.
         /// </summary>
         /// <param name="count">Number of peers that are being requested.</param>
         protected override void NeedMorePeers(int count)
         {
             count = Math.Max(count, MaxCountFromSeedList);
-            if (!ConnectedPeers.IsEmpty)
-            {
+            var hasConnectedPeers = !ConnectedPeers.IsEmpty;
+            if (hasConnectedPeers)
                 BroadcastMessage(MessageCommand.GetAddr);
-            }
-            else
-            {
-                // Will call AddPeers with default SeedList set cached on <see cref="ProtocolSettings"/>.
-                // It will try to add those, sequentially, to the list of currently unconnected ones.
 
-                AddPeers(SeedList
-                    .Where(p => p != null)
-                    .Select(p => p!)
-                    .OrderBy(p => RandomNumberFactory.NextInt32())
-                    .Take(count));
-            }
+            // Connected peers may have no addresses to share. Do not let them
+            // suppress the configured seeds, but limit the discovery frequency.
+            var now = GetUtcNow();
+            if (hasConnectedPeers && now < _nextSeedDiscovery)
+                return;
+
+            _nextSeedDiscovery = now + SeedDiscoveryInterval;
+
+            var candidates = SeedList
+                .Where(p => p != null)
+                .Select(p => p!.UnMap())
+                .Where(p => !ConnectingPeers.Contains(p) && !ConnectedPeers.Values.Contains(p));
+            AddPeers(ShuffleSeeds(candidates).Take(count));
         }
+
+        internal virtual IEnumerable<IPEndPoint> ShuffleSeeds(IEnumerable<IPEndPoint> seeds) =>
+            seeds.OrderBy(p => RandomNumberFactory.NextInt32());
 
         protected override void OnReceive(object message)
         {

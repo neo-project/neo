@@ -145,15 +145,18 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void Verify_HeaderCacheUsesSameThreeGasLimit()
+        [DataRow(0u, 0u)]
+        [DataRow(0u, 1u)]
+        [DataRow(1u, 1u)]
+        public void Verify_HeaderCacheUsesSameThreeGasLimit(uint parentVersion, uint version)
         {
+            Assert.AreEqual(3_00000000L, Header.MaxVerificationGas);
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
             var previous = TestUtils.MakeHeader(null, UInt256.Zero);
             previous.Index = 1;
-
-            var verificationScript = new byte[] { (byte)OpCode.PUSH1 };
-            previous.NextConsensus = new Witness { VerificationScript = verificationScript }.ScriptHash;
+            previous.Version = parentVersion;
+            previous.NextConsensus = previous.Witness.ScriptHash;
             TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
 
             using var cache = new HeaderCache();
@@ -166,11 +169,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 invocation.EmitSysCall(ApplicationEngine.System_Runtime_BurnGas);
 
                 var header = TestUtils.MakeHeader(snapshot, previous.Hash);
+                header.Version = version;
                 header.Timestamp = previous.Timestamp + 1;
                 header.Witness = new Witness
                 {
                     InvocationScript = invocation.ToArray(),
-                    VerificationScript = verificationScript
+                    VerificationScript = parentVersion == 1 ? ReadOnlyMemory<byte>.Empty : previous.Witness.VerificationScript
                 };
                 return header;
             }
@@ -180,14 +184,138 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(withinLimit.Verify(settings, snapshot, cache));
 
             var aboveGenericLimit = CreateHeader(global::Neo.SmartContract.Helper.MaxVerificationGas + 50000000L);
-            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 3_00000000L));
-            Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 3_00000000L, capGas: false));
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas));
+            Assert.IsTrue(aboveGenericLimit.VerifyWitnesses(settings, snapshot, Header.MaxVerificationGas, capGas: false));
+            Assert.IsFalse(aboveGenericLimit.VerifyWitnesses(settings, snapshot, 1, capGas: false));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot));
             Assert.IsTrue(aboveGenericLimit.Verify(settings, snapshot, cache));
 
-            var overLimit = CreateHeader(3_00000000L + 50000000L);
+            var overLimit = CreateHeader(Header.MaxVerificationGas + 50000000L);
             Assert.IsFalse(overLimit.Verify(settings, snapshot));
             Assert.IsFalse(overLimit.Verify(settings, snapshot, cache));
+        }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheLegacyLimits_IsRejectedBeforeIara()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+            TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
+
+            Header CreateHeader(byte[] invocation)
+            {
+                var header = TestUtils.MakeHeader(snapshot, previous.Hash);
+                header.Version = 0;
+                header.Timestamp = previous.Timestamp + 1;
+                header.Witness = new Witness
+                {
+                    InvocationScript = invocation,
+                    VerificationScript = previous.Witness.VerificationScript
+                };
+                return header;
+            }
+
+            // The verification script returns true, so a witness within the legacy limits verifies.
+            Assert.IsTrue(CreateHeader(Array.Empty<byte>()).Verify(settings, snapshot));
+
+            // A witness whose invocation is over the legacy limits still verifies cryptographically, but before
+            // Iara it is rejected: an unupgraded node could not even have deserialized it.
+            using var large = new ScriptBuilder();
+            large.EmitPush(new byte[Witness.MaxLegacyInvocationScript + 1]);
+            large.Emit(OpCode.DROP);
+            var overLegacy = CreateHeader(large.ToArray());
+            Assert.IsFalse(overLegacy.Verify(settings, snapshot));
+
+            // From Iara the wider limits apply, so the same witness is accepted.
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(overLegacy.Index));
+            Assert.IsTrue(overLegacy.Verify(settings, snapshot));
+
+            // Past the wider limits the witness is rejected even after Iara.
+            using var tooLarge = new ScriptBuilder();
+            tooLarge.EmitPush(new byte[Witness.MaxInvocationScript + 1]);
+            tooLarge.Emit(OpCode.DROP);
+            Assert.IsFalse(CreateHeader(tooLarge.ToArray()).Verify(settings, snapshot));
+        }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheLegacyLimits_IsNotJudgedWhileTheParentIsNotPersisted()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+
+            using var large = new ScriptBuilder();
+            large.EmitPush(new byte[Witness.MaxLegacyInvocationScript + 1]);
+            large.Emit(OpCode.DROP);
+            var overLegacy = TestUtils.MakeHeader(null, previous.Hash);
+            overLegacy.Index = 2;
+            overLegacy.Version = 0;
+            overLegacy.Timestamp = previous.Timestamp + 1;
+            overLegacy.Witness = new Witness
+            {
+                InvocationScript = large.ToArray(),
+                VerificationScript = previous.Witness.VerificationScript
+            };
+
+            // The parent is only held by the header cache, not persisted: an unpersisted block can still
+            // schedule or reschedule HF_Iara, so the size gate is deferred to persist time and the witness
+            // verifies. The state cannot judge the hardfork for this header yet.
+            using var headerCache = new HeaderCache();
+            Assert.IsTrue(headerCache.Add(previous));
+            Assert.IsTrue(overLegacy.Verify(settings, snapshot, headerCache));
+
+            // Once the parent is persisted the state can judge: before Iara the witness is over the legacy
+            // limits, so the same header is rejected.
+            TestUtils.BlocksAdd(snapshot, previous.Hash, TrimmedBlock.Create(previous, []));
+            Assert.IsTrue(headerCache.TryRemoveFirst(out _));
+            Assert.IsFalse(overLegacy.Verify(settings, snapshot, headerCache));
+        }
+
+        [TestMethod]
+        public void Verify_WitnessOverTheScriptLimits_IsRejectedEvenWhileTheParentIsNotPersisted()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var previous = TestUtils.MakeHeader(null, UInt256.Zero);
+            previous.Index = 1;
+            previous.Version = 0;
+            previous.NextConsensus = previous.Witness.ScriptHash;
+
+            using var tooLarge = new ScriptBuilder();
+            tooLarge.EmitPush(new byte[Witness.MaxInvocationScript + 1]);
+            tooLarge.Emit(OpCode.DROP);
+            var overScript = TestUtils.MakeHeader(null, previous.Hash);
+            overScript.Index = 2;
+            overScript.Version = 0;
+            overScript.Timestamp = previous.Timestamp + 1;
+            overScript.Witness = new Witness
+            {
+                InvocationScript = tooLarge.ToArray(),
+                VerificationScript = previous.Witness.VerificationScript
+            };
+
+            // The parent is only held by the header cache, so the legacy gate is deferred; but the absolute
+            // ceilings hold in every hardfork state, so a witness over them is rejected even for a header built
+            // in memory whose parent is not persisted yet. The signature itself would verify (trivially-true
+            // script, clean stack), so it is the size alone that rejects it.
+            using var headerCache = new HeaderCache();
+            Assert.IsTrue(headerCache.Add(previous));
+            Assert.IsFalse(overScript.Verify(settings, snapshot, headerCache));
+
+            // Activating Iara does not lift the absolute ceilings either.
+            snapshot.Add(
+                StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(overScript.Index));
+            Assert.IsFalse(overScript.Verify(settings, snapshot, headerCache));
         }
     }
 }

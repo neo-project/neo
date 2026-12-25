@@ -49,11 +49,16 @@ namespace Neo.SmartContract
         /// <param name="signature">The signature of the current script container.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
         [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
-        protected internal bool CheckSig(byte[] pubkey, byte[] signature)
+        protected internal bool CheckSig(ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
         {
+            // Note (#4815): Mainnet only took the modern branch (T:15543950),
+            // while Testnet took both (F:5548755, T:21567815). Forcing the
+            // modern verifier left Mainnet state unchanged through Gorgon,
+            // but changed 1,779,133 persisted Testnet entries at block
+            // 17,960,000. Keep the historical gate for Testnet replay.
             if (IsHardforkEnabled(Hardfork.HF_Gorgon))
-                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
-            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature, pubkey, ECCurve.Secp256r1);
+                return Crypto.VerifySignature(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature.Span, pubkey.Span, ECCurve.Secp256r1);
+            return Crypto.VerifySignatureV0(ScriptContainer!.GetSignData(ProtocolSettings.Network), signature.Span, pubkey.Span, ECCurve.Secp256r1);
         }
 
         /// <summary>
@@ -63,7 +68,7 @@ namespace Neo.SmartContract
         /// <param name="pubkeys">The public keys of the account.</param>
         /// <param name="signatures">The signatures of the current script container.</param>
         /// <returns><see langword="true"/> if the signatures are valid; otherwise, <see langword="false"/>.</returns>
-        protected internal bool CheckMultisig(byte[][] pubkeys, byte[][] signatures)
+        protected internal bool CheckMultisig(ReadOnlyMemory<byte>[] pubkeys, ReadOnlyMemory<byte>[] signatures)
         {
             var message = ScriptContainer!.GetSignData(ProtocolSettings.Network);
             int m = signatures.Length, n = pubkeys.Length;
@@ -74,11 +79,23 @@ namespace Neo.SmartContract
                 AddFemtoGas(CheckSigPriceSinceHuyao * n * _execFeeFactor, false);
             else
                 AddFee(CheckSigPrice * n * _execFeeFactor, false);
-            var isGorgon = IsHardforkEnabled(Hardfork.HF_Gorgon);
+            ECPoint[]? decodedPubkeys = null;
+            if (IsHardforkEnabled(Hardfork.HF_Iara))
+            {
+                // Validate all keys before signature matching can exit early.
+                decodedPubkeys = new ECPoint[n];
+                for (int j = 0; j < n; j++)
+                {
+                    var point = ECPoint.DecodePoint(pubkeys[j].Span, ECCurve.Secp256r1);
+                    _ = Crypto.CreateECDsa(point);
+                    decodedPubkeys[j] = point;
+                }
+            }
             for (int i = 0, j = 0; i < m && j < n;)
             {
-                var ok = isGorgon ? Crypto.VerifySignature(message, signatures[i], pubkeys[j], ECCurve.Secp256r1) : Crypto.VerifySignatureV0(message, signatures[i], pubkeys[j], ECCurve.Secp256r1);
-                if (ok)
+                if (decodedPubkeys is not null
+                    ? Crypto.VerifySignature(message, signatures[i].Span, decodedPubkeys[j])
+                    : Crypto.VerifySignature(message, signatures[i].Span, pubkeys[j].Span, ECCurve.Secp256r1))
                     i++;
                 j++;
                 if (m - i > n - j)

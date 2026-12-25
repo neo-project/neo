@@ -10,6 +10,8 @@
 // modifications are permitted.
 
 using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace Neo.Json
@@ -42,6 +44,23 @@ namespace Neo.Json
         {
             if (!double.IsFinite(value)) throw new FormatException($"value is not finite: {value}");
             Value = value;
+        }
+
+        /// <summary>
+        /// Converts an integer to a JSON number using double precision.
+        /// </summary>
+        /// <param name="value">The integer value, which may be rounded.</param>
+        [OverloadResolutionPriority(-1)]
+        public JNumber(BigInteger value) : this(ToDouble(value))
+        {
+        }
+
+        private static double ToDouble(BigInteger value)
+        {
+            // A direct BigInteger cast truncates where integer and JSON conversions round.
+            if (value >= long.MinValue && value <= long.MaxValue) return (long)value;
+            if (value.GetBitLength() > 1024) return (double)value;
+            return double.Parse(value.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -125,13 +144,19 @@ namespace Neo.Json
             return new JNumber(value);
         }
 
-        public static bool operator ==(JNumber left, JNumber? right)
+        public static implicit operator JNumber(BigInteger value)
         {
-            if (right is null) return false;
-            return ReferenceEquals(left, right) || left.Value.Equals(right.Value);
+            return new JNumber(value);
         }
 
-        public static bool operator !=(JNumber left, JNumber right)
+        public static bool operator ==(JNumber? left, JNumber? right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (left is null || right is null) return false;
+            return left.Value.Equals(right.Value);
+        }
+
+        public static bool operator !=(JNumber? left, JNumber? right)
         {
             return !(left == right);
         }
@@ -140,6 +165,8 @@ namespace Neo.Json
         {
             if (obj is null) return false;
             if (ReferenceEquals(this, obj)) return true;
+
+            if (obj is BigInteger integer) return Value.Equals(ToDouble(integer));
 
             var other = obj switch
             {

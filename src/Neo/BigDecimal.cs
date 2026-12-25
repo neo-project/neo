@@ -185,12 +185,15 @@ namespace Neo
 
         public readonly int CompareTo(BigDecimal other)
         {
+            if (_decimals == other._decimals)
+                return _value.CompareTo(other._value);
             BigInteger left = _value, right = other._value;
             if (_decimals < other._decimals)
                 left *= BigInteger.Pow(10, other._decimals - _decimals);
-            else if (_decimals > other._decimals)
+            else
                 right *= BigInteger.Pow(10, _decimals - other._decimals);
-            return left.CompareTo(right);
+            var result = left.CompareTo(right);
+            return result != 0 ? result : _decimals.CompareTo(other._decimals);
         }
 
         public override readonly bool Equals(object? obj)
@@ -201,11 +204,11 @@ namespace Neo
 
         public readonly bool Equals(BigDecimal other)
         {
-            return CompareTo(other) == 0;
+            return _decimals == other._decimals && _value == other._value;
         }
 
         /// <summary>
-        /// Get the hash code of the decimal value. Semantic equivalence is not guaranteed.
+        /// Get the hash code of the decimal value, based on its value and number of decimal places.
         /// </summary>
         /// <returns>hash code</returns>
         public override readonly int GetHashCode()
@@ -215,12 +218,12 @@ namespace Neo
 
         public static bool operator ==(BigDecimal left, BigDecimal right)
         {
-            return left.CompareTo(right) == 0;
+            return left.Equals(right);
         }
 
         public static bool operator !=(BigDecimal left, BigDecimal right)
         {
-            return left.CompareTo(right) != 0;
+            return !left.Equals(right);
         }
 
         public static bool operator <(BigDecimal left, BigDecimal right)

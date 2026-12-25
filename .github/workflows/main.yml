@@ -4,6 +4,9 @@ on:
   push:
     branches: [master-n3]
   pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
 
 env:
   DOTNET_VERSION: 10.0.x
@@ -17,9 +20,9 @@ jobs:
     continue-on-error: true
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Setup .NET
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Restore
@@ -29,6 +32,10 @@ jobs:
 
   Test:
     timeout-minutes: 15
+    # Check-Vulnerable handles advisories; tests should not depend on the advisory feed.
+    env:
+      NuGetAudit: 'false'
+      TEST_FILTER_ARGS: ${{ github.event_name != 'workflow_dispatch' && '--filter TestCategory!=PostQuantumBenchmark' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +43,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Setup .NET
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
@@ -53,12 +60,12 @@ jobs:
     - name: Test (ALL OS)
       if: matrix.os != 'ubuntu-latest'
       run: |
-        dotnet test --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
+        dotnet test ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
     - name: Test (ubuntu)
       if: matrix.os == 'ubuntu-latest'
       run: |
         find tests -name *.csproj | xargs -I % dotnet add % package coverlet.msbuild
-        dotnet test /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
+        dotnet test ${{ env.TEST_FILTER_ARGS }} /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
     - name: Codecov
       if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@v6
@@ -75,17 +82,37 @@ jobs:
         folded: true
         show: "all"
 
+  CheckNuGetPublish:
+    if: startsWith(github.repository, 'neo-project/') && github.base_ref == 'master-n3' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+    - name: Setup .NET Core
+      uses: actions/setup-dotnet@v6.1.0
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Pack without publishing
+      run: |
+        dotnet pack -o out -c Release
+        ls out/*.nupkg
+        echo "Packed packages are ready; skip nuget.org push."
+
   PublishMyGet:
-    if: github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: [Test]
     runs-on: ubuntu-latest
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
       with:
         fetch-depth: 0
     - name: Setup .NET Core
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Set Version
@@ -98,12 +125,15 @@ jobs:
         MYGET_TOKEN: ${{ secrets.MYGET_TOKEN }}
         
   Release:
-    if: github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
+    if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
     - name: Checkout
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7.0.1
     - name: Get version
       id: get_version
       run: |
@@ -125,13 +155,19 @@ jobs:
         prerelease: ${{ contains(steps.get_version.outputs.version, '-') }}
     - name: Setup .NET Core
       if: steps.check_tag.outputs.statusCode == '404'
-      uses: actions/setup-dotnet@v5
+      uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: NuGet login (OIDC)
+      if: steps.check_tag.outputs.statusCode == '404'
+      id: login
+      uses: NuGet/login@v1.2.0
+      with:
+        user: ${{ secrets.NUGET_USER }}
     - name: Publish to NuGet
       if: steps.check_tag.outputs.statusCode == '404'
       run: |
         dotnet pack -o out -c Release
         dotnet nuget push out/*.nupkg -s https://api.nuget.org/v3/index.json -k ${NUGET_TOKEN}
       env:
-        NUGET_TOKEN: ${{ secrets.NUGET_TOKEN }}
+        NUGET_TOKEN: ${{ steps.login.outputs.NUGET_API_KEY }}

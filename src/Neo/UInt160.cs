@@ -164,7 +164,7 @@ namespace Neo
 
         public override string ToString()
         {
-            return "0x" + GetSpan().ToHexString(reverse: true);
+            return GetSpan().ToHashString();
         }
 
         /// <summary>
