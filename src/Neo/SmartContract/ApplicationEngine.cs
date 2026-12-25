@@ -281,7 +281,7 @@ namespace Neo.SmartContract
             }
 
             var huyao = settings?.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex) == true;
-            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao, fromSettings: true);
+            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
             if (!huyao)
                 _preExecuteInstruction = instruction =>
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);

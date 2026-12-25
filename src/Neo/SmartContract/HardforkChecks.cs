@@ -12,7 +12,7 @@
 using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System.Numerics;
-// Change this alias to ulong when hardfork indices reach 32 to support indices up to 63.
+// Change this alias to ulong when hardfork indices reach 16 to support indices up to 31.
 using HardforkMask = uint;
 
 namespace Neo.SmartContract
@@ -20,38 +20,37 @@ namespace Neo.SmartContract
     // Track protocol decisions separately from storage access by the script.
     internal struct HardforkChecks
     {
-        // Opcode pricing and syscall pricing can consult different sources for the same fork.
-        private (HardforkMask Checked, HardforkMask Enabled) _settings;
-        private (HardforkMask Checked, HardforkMask Enabled) _policy;
-        private bool _overflow;
+        // Two bits per fork: 00 unchecked, 01 disabled, 10 enabled, 11 conflicting.
+        private HardforkMask _checks;
 
-        public void Record(Hardfork hardfork, bool enabled, bool fromSettings = false)
+        public readonly bool IsValid => _checks != HardforkMask.MaxValue;
+
+        public void Record(Hardfork hardfork, bool enabled)
         {
-            if ((int)hardfork >= sizeof(HardforkMask) * 8)
+            var shift = (int)hardfork * 2;
+            if (shift >= sizeof(HardforkMask) * 8)
             {
-                _overflow = true;
+                _checks = HardforkMask.MaxValue;
                 return;
             }
 
-            var bit = (HardforkMask)1 << (int)hardfork;
-            ref var checks = ref (fromSettings ? ref _settings : ref _policy);
-            checks.Checked |= bit;
-            if (enabled) checks.Enabled |= bit;
+            _checks |= (HardforkMask)(enabled ? 2 : 1) << shift;
+            if (((_checks >> shift) & 3) == 3)
+                _checks = HardforkMask.MaxValue;
         }
 
         public readonly bool Matches(ProtocolSettings settings, DataCache snapshot, uint index)
         {
-            if (_overflow) return false;
-            for (var remaining = _settings.Checked | _policy.Checked; remaining != 0; remaining &= remaining - 1)
+            if (!IsValid) return false;
+            for (var remaining = _checks; remaining != 0; remaining &= remaining - 1)
             {
-                var fork = BitOperations.TrailingZeroCount(remaining);
-                var bit = (HardforkMask)1 << fork;
-                if ((_settings.Checked & bit) != 0 &&
-                    settings.IsHardforkEnabled((Hardfork)fork, index) != ((_settings.Enabled & bit) != 0))
+                var bit = BitOperations.TrailingZeroCount(remaining);
+                var fork = (Hardfork)(bit / 2);
+                var enabled = (bit & 1) != 0;
+                // The VM can still select opcode prices from settings after Policy takes over.
+                if (fork <= ProtocolSettings.LastConfigManagedHardfork && settings.IsHardforkEnabled(fork, index) != enabled)
                     return false;
-                if ((_policy.Checked & bit) != 0 &&
-                    PolicyContract.IsHardforkEnabled(settings, snapshot, (Hardfork)fork, index) != ((_policy.Enabled & bit) != 0))
-                    return false;
+                if (PolicyContract.IsHardforkEnabled(settings, snapshot, fork, index) != enabled) return false;
             }
             return true;
         }

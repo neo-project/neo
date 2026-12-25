@@ -49,6 +49,15 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void HardforkChecksRejectOverflowWithoutWrapping()
+        {
+            var checks = new HardforkChecks();
+            checks.Record((Hardfork)byte.MaxValue, true);
+            checks.Record(Hardfork.HF_Huyao, true);
+            Assert.IsFalse(checks.IsValid);
+        }
+
+        [TestMethod]
         [DataRow(TriggerType.Application)]
         [DataRow(TriggerType.Verification)]
         public void IsStatelessDoesNotRequireATransaction(TriggerType trigger)

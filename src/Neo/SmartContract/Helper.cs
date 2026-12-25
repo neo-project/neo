@@ -373,7 +373,7 @@ namespace Neo.SmartContract
                 }
                 fee = engine.FeeConsumed;
                 if (cache && verifiable is Transaction && ApplicationEngine.Provider is null &&
-                    engine.State == VMState.HALT && engine.IsStateless)
+                    engine.State == VMState.HALT && engine.IsStateless && engine.HardforkChecks.IsValid)
                     verified = new StatelessWitness(hash, witness, engine, fee);
             }
             return true;

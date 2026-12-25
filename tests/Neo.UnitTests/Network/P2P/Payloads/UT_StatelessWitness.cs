@@ -117,7 +117,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void TracksHuyaoOpcodeAndSyscallPricingIndependently()
+        public void SkipsCacheWhenHuyaoOpcodeAndSyscallPricingDisagree()
         {
             using var script = new ScriptBuilder();
             script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
@@ -126,18 +126,19 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var key = StorageKey.Create(NativeContract.Policy.Id, 25, "Huyao"u8);
             var legacy = _settings with { Hardforks = _settings.Hardforks.SetItem(Hardfork.HF_Huyao, 10) };
 
-            // Policy reports Huyao as disabled while the VM uses the new opcode table.
             _snapshot.Delete(key);
-            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
-            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(legacy, _snapshot, null, []));
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(legacy, _snapshot, null, []));
             Assert.AreEqual(1, counter.Count);
 
-            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(legacy, _snapshot, null, []));
+            // Policy still reports Huyao as disabled, but the VM now uses the new opcode table.
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(2, counter.Count);
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(3, counter.Count);
 
             _snapshot.Add(key, new StorageItem(0));
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(4, counter.Count);
         }
