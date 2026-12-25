@@ -63,6 +63,18 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void IsStatelessTracksContractsConfiguredByLoadScript()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Verification, null, snapshot, settings: TestProtocolSettings.Default);
+            var contract = TestUtils.GetContract([(byte)OpCode.PUSH1]);
+
+            engine.LoadScript(contract.Script, configureState: state => state.Contract = contract);
+            Assert.IsFalse(engine.IsStateless);
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+        }
+
+        [TestMethod]
         public void IsStatelessTracksStorageAccessAcrossContexts()
         {
             var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
