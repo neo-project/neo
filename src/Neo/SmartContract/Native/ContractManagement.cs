@@ -264,7 +264,7 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The deployed contract.</returns>
         [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
-        private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest)
+        private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, ReadOnlyMemory<byte> manifest)
         {
             return Deploy(engine, nefFile, manifest, StackItem.Null);
         }
@@ -278,7 +278,7 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The data of the contract.</param>
         /// <returns>The deployed contract.</returns>
         [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
-        private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest, StackItem data)
+        private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, ReadOnlyMemory<byte> manifest, StackItem data)
         {
             // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
             if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
@@ -299,7 +299,7 @@ namespace Neo.SmartContract.Native
                 GetMinimumDeploymentFee(engine.SnapshotCache)), true);
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
-            ContractManifest parsedManifest = ContractManifest.Parse(manifest,
+            ContractManifest parsedManifest = ContractManifest.Parse(manifest.Span,
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
             Script script = new(nef.Script, true);
             Helper.Check(script, parsedManifest.Abi);

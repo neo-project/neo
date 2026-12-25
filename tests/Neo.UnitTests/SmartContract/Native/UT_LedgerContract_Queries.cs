@@ -12,6 +12,7 @@
 using Akka.Actor;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
+using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -129,6 +130,24 @@ namespace Neo.UnitTests.SmartContract.Native
             var result = NativeContract.Ledger.Call(system.GetSnapshotCache(), "getTransactionVMState",
                 new ContractParameter(ContractParameterType.Hash256) { Value = hash });
             Assert.AreEqual((int)expected, (int)result.GetInteger());
+        }
+
+        [TestMethod]
+        public void ReadPersistedBlockAndTransactionThroughVm()
+        {
+            var (system, tx) = PersistTransaction(false);
+            using var ownedSystem = system;
+            using var snapshot = system.GetSnapshotCache();
+            var hash = NativeContract.Ledger.CurrentHash(snapshot);
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.Ledger.Hash, "getBlock", hash);
+            script.EmitDynamicCall(NativeContract.Ledger.Hash, "getTransactionFromBlock", hash, 0);
+            using var engine = TestEngineRunner.CreateWithScript(snapshot, script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            var transaction = engine.ResultStack.Pop<VM.Types.Array>();
+            var block = engine.ResultStack.Pop<VM.Types.Array>();
+            Assert.AreEqual(tx.Hash, new UInt256(transaction[0].GetSpan()));
+            Assert.AreEqual(hash, new UInt256(block[0].GetSpan()));
         }
 
         [TestMethod]
