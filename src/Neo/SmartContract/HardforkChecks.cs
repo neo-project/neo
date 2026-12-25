@@ -43,18 +43,23 @@ namespace Neo.SmartContract
                 _checks = HardforkMask.MaxValue;
         }
 
-        public readonly bool Matches(ProtocolSettings settings, DataCache snapshot, uint index)
+        public readonly bool Matches(ProtocolSettings settings, DataCache snapshot, uint index, ref HardforkChecks current)
         {
-            if (!IsValid) return false;
-            for (var remaining = _checks; remaining != 0; remaining &= remaining - 1)
+            if (!IsValid || !current.IsValid) return false;
+            // Skip decisions already confirmed for another witness in this transaction.
+            for (var remaining = _checks & ~current._checks; remaining != 0; remaining &= remaining - 1)
             {
                 var bit = BitOperations.TrailingZeroCount(remaining);
                 var fork = (Hardfork)(bit / 2);
                 var enabled = (bit & 1) != 0;
+                // If the other bit of this pair is set, the current decision is the opposite.
+                if ((current._checks & ((HardforkMask)1 << (bit ^ 1))) != 0) return false;
+                var active = PolicyContract.IsHardforkEnabled(settings, snapshot, fork, index);
                 // The VM can still select opcode prices from settings after Policy takes over.
-                if (fork <= ProtocolSettings.LastConfigManagedHardfork && settings.IsHardforkEnabled(fork, index) != enabled)
+                if (fork <= ProtocolSettings.LastConfigManagedHardfork && settings.IsHardforkEnabled(fork, index) != active)
                     return false;
-                if (PolicyContract.IsHardforkEnabled(settings, snapshot, fork, index) != enabled) return false;
+                current.Record(fork, active);
+                if (active != enabled) return false;
             }
             return true;
         }

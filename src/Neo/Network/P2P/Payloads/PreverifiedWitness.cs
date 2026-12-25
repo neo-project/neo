@@ -10,9 +10,7 @@
 // modifications are permitted.
 
 using Neo.Extensions;
-using Neo.Persistence;
 using Neo.SmartContract;
-using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
 using System.Numerics;
@@ -30,14 +28,11 @@ namespace Neo.Network.P2P.Payloads
 
         protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
 
-        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
+        public long? GetFee(ref WitnessFeeContext context)
         {
-            var verificationHeight = height + 1;
-            var (prices, multiplier) = GetPrices(settings, verificationHeight);
+            var (prices, multiplier) = GetPrices(context.Settings, context.Index);
             var (opcodeFee, signatureCount) = GetOpcodeFee(prices);
-            // The stored policy factor still uses the persisted height before Faun activates.
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
-            return CalculateFee(settings, verificationHeight, execFeeFactor, opcodeFee * multiplier, signatureCount);
+            return CalculateFee(context.Settings, context.Index, context.StandardFactor, opcodeFee * multiplier, signatureCount);
         }
 
         private static (long[] Prices, long Multiplier) GetPrices(ProtocolSettings settings, uint verificationHeight) =>

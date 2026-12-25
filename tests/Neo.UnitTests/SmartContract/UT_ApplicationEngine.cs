@@ -44,8 +44,9 @@ namespace Neo.UnitTests.SmartContract
 
             checks.Record(latest, enabled);
             opposite.Record(latest, !enabled);
-            Assert.IsTrue(checks.Matches(settings, snapshot, index), $"HardforkChecks cannot represent {latest} ({(int)latest}).");
-            Assert.IsFalse(opposite.Matches(settings, snapshot, index), $"HardforkChecks ignored {latest}.");
+            var current = new HardforkChecks();
+            Assert.IsTrue(checks.Matches(settings, snapshot, index, ref current), $"HardforkChecks cannot represent {latest} ({(int)latest}).");
+            Assert.IsFalse(opposite.Matches(settings, snapshot, index, ref current), $"HardforkChecks ignored {latest}.");
         }
 
         [TestMethod]

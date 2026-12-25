@@ -144,6 +144,29 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void RechecksMixedWitnessesWhenPolicyChanges()
+        {
+            var privateKey = new byte[32];
+            privateKey[^1] = 1;
+            var key = new KeyPair(privateKey);
+            var signature = Contract.CreateSignatureRedeemScript(key.PublicKey);
+            var tx = CreateTransaction([(byte)OpCode.PUSH1]);
+            tx.Signers = [new Signer { Account = signature.ToScriptHash() }, tx.Signers[0]];
+            using var invocation = new ScriptBuilder();
+            invocation.EmitPush(tx.Sign(key, _settings.Network));
+            tx.Witnesses = [new Witness { VerificationScript = signature, InvocationScript = invocation.ToArray() }, tx.Witnesses[0]];
+            using var counter = new VerificationCounter(tx);
+
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(_settings, _snapshot, null, []));
+            Assert.AreEqual(1, counter.Count);
+
+            _snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(18)).Set(305001);
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(_settings, _snapshot, null, []));
+            Assert.AreEqual(2, counter.Count);
+        }
+
+        [TestMethod]
         public void CachedFeeStillConsumesTheRemainingBudget()
         {
             using var script = new ScriptBuilder();

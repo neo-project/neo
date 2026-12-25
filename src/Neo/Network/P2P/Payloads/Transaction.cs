@@ -390,12 +390,11 @@ namespace Neo.Network.P2P.Payloads
             // could not even have deserialized. From it the wider limits apply, but they are still a ceiling:
             // a transaction built in memory never went through deserialization, so the limits have to be
             // enforced here as well.
-            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
-            if (!iaraEnabled && Script.Length > ushort.MaxValue)
+            if (!isIaraEnabled && Script.Length > ushort.MaxValue)
                 return VerifyResult.OverSize;
             foreach (Witness witness in Witnesses)
             {
-                if (iaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
+                if (isIaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
                     return VerifyResult.OverSize;
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
@@ -416,13 +415,15 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            fees.Hardforks.Record(Hardfork.HF_Iara, isIaraEnabled);
             var cached = _preverifiedWitnesses;
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
                 if (cached?.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]) &&
-                    verified.GetFee(settings, snapshot, height) is long cachedFee)
+                    verified.GetFee(ref fees) is long cachedFee)
                 {
                     // An out-of-gas VM execution would fault and fail witness verification.
                     if (cachedFee > netFeeDatoshi && verified is StatelessWitness)

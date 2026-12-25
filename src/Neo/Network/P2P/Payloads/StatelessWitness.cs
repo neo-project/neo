@@ -9,9 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Persistence;
 using Neo.SmartContract;
-using Neo.SmartContract.Native;
 using System.Numerics;
 
 namespace Neo.Network.P2P.Payloads
@@ -25,12 +23,7 @@ namespace Neo.Network.P2P.Payloads
         public bool Matches(UInt160 hash, Witness? candidate) =>
             ApplicationEngine.Provider is null && account == hash && witness.Equals(candidate);
 
-        public long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
-        {
-            var index = height + 1;
-            return _hardforkChecks.Matches(settings, snapshot, index) &&
-                NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, index) == _factor
-                ? fee : null;
-        }
+        public long? GetFee(ref WitnessFeeContext context) =>
+            context.Matches(_hardforkChecks) && context.VmFactor == _factor ? fee : null;
     }
 }

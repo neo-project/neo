@@ -104,11 +104,36 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
                             ApplicationEngine.TestModeGas, out var executionFee));
-                        Assert.AreEqual(executionFee, entry.GetFee(settings, snapshot, height),
+                        var fees = new WitnessFeeContext(settings, snapshot, height);
+                        Assert.AreEqual(executionFee, entry.GetFee(ref fees),
                             $"m={m}, n={n}, height={height}, factor={storedFactor}");
                     }
                 }
             }
+        }
+
+        [TestMethod]
+        public void WitnessFeeContextSharesDecisionsOnlyWithinOneVerification()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            var expected = new HardforkChecks();
+            expected.Record(Hardfork.HF_Iara, false);
+            var factor = fees.VmFactor;
+            Assert.IsTrue(fees.Matches(expected));
+
+            // Change both values to distinguish a second lookup from a reused decision.
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0));
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(factor + 1);
+            Assert.IsTrue(fees.Matches(expected));
+            Assert.AreEqual(factor, fees.StandardFactor);
+            Assert.AreEqual(factor, fees.VmFactor);
+
+            var next = new WitnessFeeContext(settings, snapshot, height);
+            Assert.IsFalse(next.Matches(expected));
+            Assert.AreEqual(factor + 1, next.VmFactor);
         }
 
         [TestMethod]
@@ -123,7 +148,9 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var snapshot = TestBlockchain.GetTestSnapshotCache();
             snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set((BigInteger)30);
 
-            Assert.AreEqual(30 * 32784, entry.GetFee(settings, snapshot, 4));
+            var fees = new WitnessFeeContext(settings, snapshot, 4);
+            Assert.AreEqual(new BigInteger(30), fees.VmFactor);
+            Assert.AreEqual(30 * 32784, entry.GetFee(ref fees));
         }
 
         private static (Transaction Tx, UInt160 Account, IPreverifiedWitness Entry) CreateStandardTransaction(

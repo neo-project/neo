@@ -9,14 +9,12 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Persistence;
-
 namespace Neo.Network.P2P.Payloads
 {
     internal interface IPreverifiedWitness
     {
         bool Matches(UInt160 account, Witness? witness);
         // A null fee requires running the witness again under the current VM rules.
-        long? GetFee(ProtocolSettings settings, DataCache snapshot, uint height);
+        long? GetFee(ref WitnessFeeContext context);
     }
 }
