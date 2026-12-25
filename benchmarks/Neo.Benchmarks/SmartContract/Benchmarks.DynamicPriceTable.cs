@@ -26,7 +26,10 @@ namespace Neo.Benchmark.SmartContract
         private const int ConcurrentBatchSize = WorkerCount * EnginesPerWorker;
 
         private static readonly ParallelOptions ParallelOpts = new() { MaxDegreeOfParallelism = WorkerCount };
-        private static readonly DynamicPriceTable.PriceFunc Price = _ => 42;
+        private static readonly Dictionary<OpCode, DynamicPriceTable.PriceFunc> Prices = new()
+        {
+            [OpCode.PUSH1] = _ => 42
+        };
 
         private DynamicPriceTable _table = null!;
         private ProtocolSettings _settings = null!;
@@ -36,8 +39,7 @@ namespace Neo.Benchmark.SmartContract
         [GlobalSetup]
         public void Setup()
         {
-            _table = new DynamicPriceTable();
-            _table[OpCode.PUSH1] = Price;
+            _table = new DynamicPriceTable(Prices);
 
             var hardforks = Enum.GetValues<Hardfork>().ToImmutableDictionary(hf => hf, _ => 0u);
             var configPath = Path.Combine(AppContext.BaseDirectory, "config.json");
@@ -60,21 +62,13 @@ namespace Neo.Benchmark.SmartContract
         }
 
         [Benchmark]
-        public DynamicPriceTable Clone() => _table.Clone();
+        public DynamicPriceTable CreateTable() => new(Prices);
 
         [Benchmark]
         public DynamicPriceTable.PriceFunc ReadPrice() => _table[OpCode.PUSH1];
 
         [Benchmark]
-        public void WritePrice() => _table[OpCode.PUSH1] = Price;
-
-        [Benchmark]
-        public DynamicPriceTable CloneThenWrite()
-        {
-            var clone = _table.Clone();
-            clone[OpCode.PUSH1] = null;
-            return clone;
-        }
+        public DynamicPriceTable CreateWithDefaults() => new(Prices, _table);
 
         [Benchmark]
         public void EngineCreate()
