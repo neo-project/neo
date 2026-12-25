@@ -12,26 +12,28 @@
 using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System.Numerics;
+// Change this alias to ulong when hardfork indices reach 32 to support indices up to 63.
+using HardforkMask = uint;
 
 namespace Neo.SmartContract
 {
     // Track protocol decisions separately from storage access by the script.
     internal struct HardforkChecks
     {
-        private uint _checked;
-        private uint _enabled;
+        private HardforkMask _checked;
+        private HardforkMask _enabled;
         private bool _overflow;
         public bool HuyaoEnabled { get; set; }
 
         public void Record(Hardfork hardfork, bool enabled)
         {
-            if ((int)hardfork >= 32)
+            if ((int)hardfork >= sizeof(HardforkMask) * 8)
             {
                 _overflow = true;
                 return;
             }
 
-            var bit = 1u << (int)hardfork;
+            var bit = (HardforkMask)1 << (int)hardfork;
             _checked |= bit;
             if (enabled) _enabled |= bit;
         }
@@ -44,7 +46,7 @@ namespace Neo.SmartContract
             for (var remaining = _checked; remaining != 0; remaining &= remaining - 1)
             {
                 var fork = BitOperations.TrailingZeroCount(remaining);
-                var enabled = (_enabled & (1u << fork)) != 0;
+                var enabled = (_enabled & ((HardforkMask)1 << fork)) != 0;
                 if (PolicyContract.IsHardforkEnabled(settings, snapshot, (Hardfork)fork, index) != enabled)
                     return false;
             }
