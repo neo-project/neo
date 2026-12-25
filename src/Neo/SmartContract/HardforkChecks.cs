@@ -21,6 +21,10 @@ namespace Neo.SmartContract
     internal struct HardforkChecks
     {
         // Two bits per fork: 00 unchecked, 01 disabled, 10 enabled, 11 conflicting.
+        // A conflict means the same execution observed a fork as both enabled and disabled.
+        // Only Huyao is currently checked through both settings and Policy. They should
+        // always agree on a correctly configured chain because Policy copies its activation
+        // height from settings during initialization.
         private HardforkMask _checks;
 
         public readonly bool IsValid => _checks != HardforkMask.MaxValue;
