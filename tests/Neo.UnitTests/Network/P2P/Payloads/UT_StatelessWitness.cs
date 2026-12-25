@@ -163,16 +163,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void StateAccessAndCheckWitnessAreNeverClassifiedAsStateless()
-        {
-            foreach (var service in ApplicationEngine.Services.Values)
-                if ((service.RequiredCallFlags & CallFlags.States) != 0)
-                    Assert.IsFalse(service.IsStateless, service.Name);
-            Assert.IsFalse(ApplicationEngine.System_Runtime_CheckWitness.IsStateless);
-            Assert.IsFalse(ApplicationEngine.System_Contract_CallNative.IsStateless);
-        }
-
-        [TestMethod]
         public void UnexecutedStorageAccessDoesNotPreventReuse()
         {
             using var script = new ScriptBuilder();

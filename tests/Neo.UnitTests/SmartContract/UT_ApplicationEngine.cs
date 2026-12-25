@@ -32,6 +32,50 @@ namespace Neo.UnitTests.SmartContract
         private string eventName = null;
 
         [TestMethod]
+        [DataRow(TriggerType.Application)]
+        [DataRow(TriggerType.Verification)]
+        public void IsStatelessDoesNotRequireATransaction(TriggerType trigger)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            using var engine = ApplicationEngine.Create(trigger, null, snapshot, settings: TestProtocolSettings.Default);
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsTrue(engine.IsStateless);
+        }
+
+        [TestMethod]
+        public void IsStatelessTracksStorageAccessAcrossContexts()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            using var read = new ScriptBuilder();
+            read.EmitSysCall(ApplicationEngine.System_Storage_GetReadOnlyContext);
+            read.Emit(OpCode.DROP);
+            var contract = TestUtils.GetContract(read.ToArray());
+            snapshot.AddContract(contract.Hash, contract);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            engine.LoadScript(script.ToArray());
+            engine.LoadScript(read.ToArray());
+            Assert.IsTrue(engine.IsStateless);
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsFalse(engine.IsStateless);
+        }
+
+        [TestMethod]
+        public void StatefulSyscallsAreNeverClassifiedAsStateless()
+        {
+            foreach (var service in ApplicationEngine.Services.Values)
+                if ((service.RequiredCallFlags & CallFlags.States) != 0)
+                    Assert.IsFalse(service.IsStateless, service.Name);
+            Assert.IsFalse(ApplicationEngine.System_Runtime_CheckWitness.IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Contract_CallNative.IsStateless);
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void TestInvocationStackLimitFromIara(bool iaraEnabled)

@@ -428,7 +428,7 @@ namespace Neo.Network.P2P.Payloads
                 }
                 else
                 {
-                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry))
+                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry, height + 1))
                         return VerifyResult.Invalid;
                     if (entry is not null)
                     {

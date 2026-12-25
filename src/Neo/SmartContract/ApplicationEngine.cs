@@ -103,11 +103,14 @@ namespace Neo.SmartContract
         /// </summary>
         public static IApplicationEngineProvider? Provider { get; set; }
 
-        // Track the executed path across both invocation and verification scripts.
-        internal bool CanCacheWitness { get; private set; }
-        internal bool UsesHuyaoPricing => _postExecuteInstruction is not null;
-        internal uint CheckedHardforks { get; private set; }
-        internal uint EnabledHardforks { get; private set; }
+        /// <summary>
+        /// Whether execution has used only stateless operations across all loaded scripts.
+        /// The result can still depend on the input, protocol rules and execution fees.
+        /// </summary>
+        public bool IsStateless { get; private set; } = true;
+
+        private HardforkChecks _hardforkChecks;
+        internal HardforkChecks HardforkChecks => _hardforkChecks;
 
         /// <summary>
         /// Gets the descriptors of all interoperable services available in NEO.
@@ -250,7 +253,6 @@ namespace Neo.SmartContract
             : base(jumpTable ?? DefaultJumpTable, GetExecutionEngineLimits(settings, snapshotCache, persistingBlock))
         {
             Trigger = trigger;
-            CanCacheWitness = trigger == TriggerType.Verification && container is Transaction && Provider is null;
             ScriptContainer = container;
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
@@ -431,7 +433,7 @@ namespace Neo.SmartContract
             {
                 uint tokenId = instruction.TokenU16;
 
-                app.CanCacheWitness = false;
+                app.IsStateless = false;
                 app.ValidateCallFlags(CallFlags.ReadStates | CallFlags.AllowCall);
                 ContractState? contract = app.CurrentContext!.GetState<ExecutionContextState>().Contract;
                 if (contract is null || tokenId >= contract.Nef.Tokens.Length)
@@ -455,8 +457,8 @@ namespace Neo.SmartContract
             if (engine is ApplicationEngine app)
             {
                 var interop = GetInteropDescriptor(instruction.TokenU32);
-                if (app.CanCacheWitness && !interop.IsStateless)
-                    app.CanCacheWitness = false;
+                if (app.IsStateless && !interop.IsStateless)
+                    app.IsStateless = false;
 
                 if (interop.Hardfork != null && !app.IsHardforkEnabled(interop.Hardfork.Value))
                 {
@@ -690,7 +692,7 @@ namespace Neo.SmartContract
         /// <returns>The loaded context.</returns>
         public ExecutionContext LoadContract(ContractState contract, ContractMethodDescriptor method, CallFlags callFlags)
         {
-            CanCacheWitness = false;
+            IsStateless = false;
             ExecutionContext context = LoadScript(contract.Script,
                 rvcount: method.ReturnType == ContractParameterType.Void ? 0 : 1,
                 initialPosition: method.Offset,
@@ -1022,17 +1024,7 @@ namespace Neo.SmartContract
 
             var persistingIndex = GetPersistingIndex();
             var enabled = PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
-            // Policy reads for VM rules are dependencies, not storage accesses by the script.
-            if (CanCacheWitness)
-            {
-                if ((int)hardfork >= 32) CanCacheWitness = false;
-                else
-                {
-                    var bit = 1u << (int)hardfork;
-                    CheckedHardforks |= bit;
-                    if (enabled) EnabledHardforks |= bit;
-                }
-            }
+            if (IsStateless) _hardforkChecks.Record(hardfork, enabled);
             return enabled;
         }
 
