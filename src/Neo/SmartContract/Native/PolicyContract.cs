@@ -115,6 +115,7 @@ namespace Neo.SmartContract.Native
         private readonly StorageKey _maxValidUntilBlockIncrement;
         private readonly StorageKey _maxTraceableBlocks;
         private readonly StorageKey _tempStorageMaxTTL;
+        private readonly StorageKey?[] _hardforkKeys;
         private const ulong RequiredTimeForRecoverFund = 365 * 24 * 60 * 60 * 1_000UL; // 1 year in milliseconds
 
         /// <summary>
@@ -153,6 +154,11 @@ namespace Neo.SmartContract.Native
             _maxValidUntilBlockIncrement = CreateStorageKey(Prefix_MaxValidUntilBlockIncrement);
             _maxTraceableBlocks = CreateStorageKey(Prefix_MaxTraceableBlocks);
             _tempStorageMaxTTL = CreateStorageKey(Prefix_TempStorageMaxTTL);
+
+            var hardforks = Enum.GetValues<Hardfork>();
+            _hardforkKeys = new StorageKey?[(int)hardforks[^1] + 1];
+            foreach (var hardfork in hardforks)
+                _hardforkKeys[(int)hardfork] = CreateHardforkKey(hardfork);
         }
 
         internal override ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardfork)
@@ -198,7 +204,7 @@ namespace Neo.SmartContract.Native
                         break;
                     if (!engine.ProtocolSettings.Hardforks.TryGetValue(hf, out var height))
                         continue;
-                    var key = CreateHardforkKey(hf);
+                    var key = GetHardforkKey(hf);
                     engine.SnapshotCache.Add(key, new StorageItem(height));
                 }
             }
@@ -773,7 +779,7 @@ namespace Neo.SmartContract.Native
             if (!ancestorScheduled)
                 throw new InvalidOperationException($"Hardfork-ancestor is not scheduled yet.");
 
-            engine.SnapshotCache.GetAndChange(CreateHardforkKey(hf), () => new StorageItem()).Set(activationHeight);
+            engine.SnapshotCache.GetAndChange(GetHardforkKey(hf), () => new StorageItem()).Set(activationHeight);
 
             engine.SendNotification(Hash, HardforkActivationScheduledEventName,
                 [hardfork, activationHeight]);
@@ -809,7 +815,7 @@ namespace Neo.SmartContract.Native
         /// </summary>
         public bool TryGetActivationHeightFromStorage(IReadOnlyStore snapshot, Hardfork hardfork, out uint height)
         {
-            var key = CreateHardforkKey(hardfork);
+            var key = GetHardforkKey(hardfork);
             if (!snapshot.TryGet(key, out var item))
             {
                 height = 0;
@@ -861,6 +867,13 @@ namespace Neo.SmartContract.Native
                 return false;
 
             return index >= height;
+        }
+
+        private StorageKey GetHardforkKey(Hardfork hardfork)
+        {
+            var index = (int)hardfork;
+            return index < _hardforkKeys.Length && _hardforkKeys[index] is { } key
+                ? key : CreateHardforkKey(hardfork);
         }
 
         private StorageKey CreateHardforkKey(Hardfork hardfork)

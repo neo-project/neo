@@ -25,6 +25,18 @@ namespace Neo.UnitTests
     public class UT_ProtocolSettings
     {
         [TestMethod]
+        public void HardforkValuesAreDenseZeroBasedStorageKeyIndices()
+        {
+            // PolicyContract indexes its storage key array by Hardfork. Revisit this mapping if #4993 changes the enum.
+            Assert.IsFalse(typeof(Hardfork).IsDefined(typeof(FlagsAttribute), false),
+                "Map hardfork flags to dense indices before using them as Policy storage key indices.");
+
+            var forks = Enum.GetValues<Hardfork>();
+            for (var i = 0; i < forks.Length; i++)
+                Assert.AreEqual((ulong)i, (ulong)forks[i], $"Expected {forks[i]} at Policy storage key index {i}.");
+        }
+
+        [TestMethod]
         public void CheckFirstLetterOfAddresses()
         {
             UInt160 min = UInt160.Parse("0x0000000000000000000000000000000000000000");

@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
 using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
@@ -2047,6 +2048,46 @@ namespace Neo.UnitTests.SmartContract.Native
             var inner = new UnknownHardforkException("Nope");
             Assert.AreEqual("Nope", inner.HardforkName);
             Assert.IsTrue(UnknownHardforkException.IsInstance(new InvalidOperationException("wrap", inner)));
+        }
+
+        [TestMethod]
+        public void HardforkLookupsReuseStorageKeys()
+        {
+            var store = new Mock<IReadOnlyStore>();
+            foreach (var fork in Enum.GetValues<Hardfork>())
+            {
+                store.Invocations.Clear();
+                NativeContract.Policy.TryGetActivationHeightFromStorage(store.Object, fork, out _);
+                NativeContract.Policy.TryGetActivationHeightFromStorage(store.Object, fork, out _);
+
+                var key = StorageKey.Create(NativeContract.Policy.Id, 25, Hardforks.GetName(fork).ToStrictUtf8Bytes());
+                Assert.AreEqual(key, store.Invocations[0].Arguments[0]);
+                Assert.AreSame(store.Invocations[0].Arguments[0], store.Invocations[1].Arguments[0]);
+            }
+        }
+
+        [TestMethod]
+        public void HardforkHeightsRemainSnapshotSpecific()
+        {
+            var key = StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8);
+            var first = _snapshotCache.CloneCache();
+            first.GetAndChange(key, () => new StorageItem()).Set(10);
+            var second = first.CloneCache();
+            second.GetAndChange(key)!.Set(20);
+
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(first, Hardfork.HF_Iara, out var firstHeight));
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(second, Hardfork.HF_Iara, out var secondHeight));
+            Assert.AreEqual(10u, firstHeight);
+            Assert.AreEqual(20u, secondHeight);
+        }
+
+        [TestMethod]
+        public void UnknownHardforkKeepsItsNumericStorageKey()
+        {
+            var key = StorageKey.Create(NativeContract.Policy.Id, 25, "255"u8);
+            _snapshotCache.Add(key, new StorageItem(42));
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(_snapshotCache, (Hardfork)byte.MaxValue, out var height));
+            Assert.AreEqual(42u, height);
         }
 
         [TestMethod]
