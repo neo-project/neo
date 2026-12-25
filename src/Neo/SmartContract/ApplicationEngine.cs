@@ -867,7 +867,7 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of femtoGAS.</returns>
         private BigInteger GetSysCallPrice(InteropDescriptor descriptor)
         {
-            return descriptor.GetPrice(HardforkChecker) * _execFeeFactor;
+            return descriptor.GetPrice(IsHardforkEnabled) * _execFeeFactor;
         }
 
         protected override void PreExecuteInstruction(Instruction instruction)
@@ -995,8 +995,6 @@ namespace Neo.SmartContract
             states ??= new Dictionary<Type, object>();
             states[typeof(T)] = state;
         }
-
-        internal Func<Hardfork, bool> HardforkChecker => field ??= IsHardforkEnabled;
 
         public bool IsHardforkEnabled(Hardfork hardfork)
         {
