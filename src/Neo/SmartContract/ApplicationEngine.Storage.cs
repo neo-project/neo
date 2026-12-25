@@ -13,6 +13,7 @@ using Neo.Persistence;
 using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Native;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Neo.SmartContract
@@ -207,7 +208,7 @@ namespace Neo.SmartContract
             var direction = ValidateFindOptions(options);
             ValidateStorageKeyLength(prefix.Length, "Prefix", nameof(prefix));
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
-            return new StorageIterator(SnapshotCache.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options, this);
+            return CreateStorageIterator(SnapshotCache.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options);
         }
 
         /// <summary>
@@ -230,7 +231,15 @@ namespace Neo.SmartContract
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             byte[] startKey = [.. prefixKey, .. start];
             var entries = SnapshotCache.Seek(startKey, direction).TakeWhile(p => p.Key.StartsWith(prefixKey));
-            return new StorageIterator(entries.GetEnumerator(), prefix.Length, options, this);
+            return CreateStorageIterator(entries.GetEnumerator(), prefix.Length, options);
+        }
+
+        internal StorageIterator CreateStorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options)
+        {
+            // Stopping early changes both malformed-value handling and the Iterator.Value fee.
+            var deserializeField = (options & (FindOptions.PickField0 | FindOptions.PickField1)) != 0
+                && IsHardforkEnabled(Hardfork.HF_Iara);
+            return new StorageIterator(enumerator, prefixLength, options, deserializeField);
         }
 
         /// <summary>
