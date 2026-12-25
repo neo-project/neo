@@ -31,16 +31,6 @@ namespace Neo.SmartContract
         public long Coefficient { get; }
 
         /// <summary>
-        /// Whether the service is stateless. All price declarations must opt in.
-        /// </summary>
-        public bool IsStateless { get; init; }
-
-        internal bool HasFixedPrice { get; }
-
-        // Services that charge their entire fee in the handler need no price override.
-        internal InteropPriceAttribute() { }
-
-        /// <summary>
         /// Initializes a new instance of the <see cref="InteropPriceAttribute"/> class.
         /// </summary>
         /// <param name="since">The hardfork the price is applied from.</param>
@@ -48,7 +38,6 @@ namespace Neo.SmartContract
         public InteropPriceAttribute(Hardfork since, long coefficient)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(coefficient);
-            HasFixedPrice = true;
             Since = since;
             Coefficient = coefficient;
         }

@@ -48,7 +48,8 @@ namespace Neo.SmartContract
         /// <param name="pubkey">The public key of the account.</param>
         /// <param name="signature">The signature of the current script container.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
+        [Stateless]
         protected internal bool CheckSig(ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
         {
             // Note (#4815): Mainnet only took the modern branch (T:15543950),
@@ -68,7 +69,7 @@ namespace Neo.SmartContract
         /// <param name="pubkeys">The public keys of the account.</param>
         /// <param name="signatures">The signatures of the current script container.</param>
         /// <returns><see langword="true"/> if the signatures are valid; otherwise, <see langword="false"/>.</returns>
-        [InteropPrice(IsStateless = true)]
+        [Stateless]
         protected internal bool CheckMultisig(ReadOnlyMemory<byte>[] pubkeys, ReadOnlyMemory<byte>[] signatures)
         {
             var message = ScriptContainer!.GetSignData(ProtocolSettings.Network);

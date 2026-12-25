@@ -27,7 +27,6 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void StatelessServicesRequireExplicitOptIn()
         {
-            Assert.IsFalse(new InteropPriceAttribute(Hardfork.HF_Huyao, 1).IsStateless);
             Assert.IsFalse(ApplicationEngine.System_Runtime_GasLeft.IsStateless);
             Assert.IsFalse(ApplicationEngine.System_Storage_Put.IsStateless);
             Assert.IsTrue(ApplicationEngine.System_Runtime_GetTrigger.IsStateless);
@@ -39,6 +38,7 @@ namespace Neo.UnitTests.SmartContract
         {
             var descriptor = ApplicationEngine.System_Crypto_CheckMultisig;
             Assert.IsTrue(descriptor.IsStateless);
+            Assert.IsFalse(descriptor.Handler.IsDefined(typeof(InteropPriceAttribute), inherit: false));
             Assert.HasCount(1, descriptor.Prices);
             Assert.IsNull(descriptor.Prices[0].Key);
             Assert.AreEqual(0L, descriptor.Prices[0].Value);

@@ -141,7 +141,8 @@ namespace Neo.SmartContract
         /// Gets the <see cref="CallFlags"/> of the current context.
         /// </summary>
         /// <returns>The <see cref="CallFlags"/> of the current context.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 5933, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 5933)]
+        [Stateless]
         protected internal CallFlags GetCallFlags()
         {
             var state = CurrentContext!.GetState<ExecutionContextState>();
@@ -154,7 +155,8 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="pubKey">The public key of the account.</param>
         /// <returns>The hash of the account.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 41833, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 41833)]
+        [Stateless]
         internal protected UInt160 CreateStandardAccount(ReadOnlyMemory<byte> pubKey)
         {
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
@@ -175,7 +177,8 @@ namespace Neo.SmartContract
         /// <param name="m">The number of correct signatures that need to be provided in order for the verification to pass.</param>
         /// <param name="pubKeys">The public keys of the account.</param>
         /// <returns>The hash of the account.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, CreateMultisigAccountBasePrice)]
+        [Stateless]
         internal protected UInt160 CreateMultisigAccount(int m, [MaxArrayLength(1024)] ReadOnlyMemory<byte>[] pubKeys)
         {
             if (!(1 <= m && m <= pubKeys.Length))

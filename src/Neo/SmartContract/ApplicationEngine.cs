@@ -127,7 +127,8 @@ namespace Neo.SmartContract
         /// <summary>
         /// The trigger of the execution.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 8700, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 8700)]
+        [Stateless]
         public TriggerType Trigger { get; }
 
         /// <summary>
@@ -200,13 +201,15 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the current context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 9900)]
+        [Stateless]
         public UInt160? CurrentScriptHash => CurrentContext?.GetScriptHash();
 
         /// <summary>
         /// The script hash of the calling contract. This field could be <see langword="null"/> if the current context is the entry context.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9567, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 9567)]
+        [Stateless]
         public virtual UInt160? CallingScriptHash
         {
             get
@@ -220,7 +223,8 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the entry context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900, IsStateless = true)]
+        [InteropPrice(Hardfork.HF_Huyao, 9900)]
+        [Stateless]
         public virtual UInt160? EntryScriptHash => EntryContext?.GetScriptHash();
 
         /// <summary>
@@ -925,15 +929,14 @@ namespace Neo.SmartContract
                 ?? throw new ArgumentException($"Handler {handler} is not found.", nameof(handler));
             var method = member as MethodInfo ?? ((PropertyInfo)member).GetMethod
                 ?? throw new ArgumentException($"Handler {handler} has no getter.", nameof(handler));
-            var attributes = member.GetCustomAttributes<InteropPriceAttribute>().ToArray();
+            var attributes = member.GetCustomAttributes<InteropPriceAttribute>();
+            if (attributes.Select(p => p.Since).Distinct().Count() != attributes.Count())
+                throw new ArgumentException($"Handler {handler} has several prices for the same hardfork.", nameof(handler));
             var prices = attributes
-                .Where(p => p.HasFixedPrice)
                 .OrderByDescending(p => p.Since)
                 .Select(p => new KeyValuePair<Hardfork?, long>(p.Since, p.Coefficient))
                 .Append(new KeyValuePair<Hardfork?, long>(null, fixedPrice * OpcodePriceMultiplier)) // the fixed price is in the unit of 1e-8 GAS, scale it to 1e-11 GAS
                 .ToArray();
-            if (prices.Select(p => p.Key).Distinct().Count() != prices.Length)
-                throw new ArgumentException($"Handler {handler} has several prices for the same hardfork.", nameof(handler));
             var descriptor = new InteropDescriptor()
             {
                 Name = name,
@@ -941,8 +944,7 @@ namespace Neo.SmartContract
                 Hardfork = hardfork,
                 Prices = prices,
                 RequiredCallFlags = requiredCallFlags,
-                IsStateless = (requiredCallFlags & CallFlags.States) == 0 &&
-                    attributes.Length > 0 && attributes.All(p => p.IsStateless)
+                IsStateless = (requiredCallFlags & CallFlags.States) == 0 && member.IsDefined(typeof(StatelessAttribute), inherit: false)
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);
