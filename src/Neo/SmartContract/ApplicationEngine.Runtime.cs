@@ -214,7 +214,7 @@ namespace Neo.SmartContract
         /// Gets the name of the current platform.
         /// </summary>
         /// <returns>It always returns "NEO".</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 8867)]
+        [InteropPrice(Hardfork.HF_Huyao, 8867, IsStateless = true)]
         internal protected static string GetPlatform()
         {
             return "NEO";
@@ -225,7 +225,7 @@ namespace Neo.SmartContract
         /// Gets the magic number of the current network.
         /// </summary>
         /// <returns>The magic number of the current network.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 9833)]
+        [InteropPrice(Hardfork.HF_Huyao, 9833, IsStateless = true)]
         internal protected uint GetNetwork()
         {
             return ProtocolSettings.Network;
@@ -260,7 +260,7 @@ namespace Neo.SmartContract
         /// Gets the current script container.
         /// </summary>
         /// <returns>The current script container.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 36533)]
+        [InteropPrice(Hardfork.HF_Huyao, 36533, IsStateless = true)]
         protected internal StackItem GetScriptContainer()
         {
             if (ScriptContainer is not IInteroperable interop) throw new InvalidOperationException();
@@ -271,7 +271,7 @@ namespace Neo.SmartContract
         /// The implementation of System.Runtime.LoadScript.
         /// Loads a script at rumtime.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, LoadScriptBasePrice)]
+        [InteropPrice(Hardfork.HF_Huyao, LoadScriptBasePrice, IsStateless = true)]
         protected internal void RuntimeLoadScript(byte[] script, CallFlags callFlags, Array args)
         {
             if ((callFlags & ~CallFlags.All) != 0)
@@ -382,7 +382,7 @@ namespace Neo.SmartContract
         /// Gets the number of times the current contract has been called during the execution.
         /// </summary>
         /// <returns>The number of times the current contract has been called during the execution.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, 10267)]
+        [InteropPrice(Hardfork.HF_Huyao, 10267, IsStateless = true)]
         protected internal int GetInvocationCounter()
         {
             if (!invocationCounter.TryGetValue(CurrentScriptHash!, out var counter))
@@ -572,7 +572,7 @@ namespace Neo.SmartContract
         /// Burning GAS to benefit the NEO ecosystem.
         /// </summary>
         /// <param name="datoshi">The amount of GAS to burn, in the unit of datoshi, 1 datoshi = 1e-8 GAS</param>
-        [InteropPrice(Hardfork.HF_Huyao, 3067)]
+        [InteropPrice(Hardfork.HF_Huyao, 3067, IsStateless = true)]
         protected internal void BurnGas(long datoshi)
         {
             if (datoshi <= 0)
@@ -596,7 +596,7 @@ namespace Neo.SmartContract
         /// The implementation of System.Runtime.CurrentSigners.
         /// Pushes the Signers of the current transaction, or null if is not related to a transaction execution.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, CurrentSignersBasePrice)]
+        [InteropPrice(Hardfork.HF_Huyao, CurrentSignersBasePrice, IsStateless = true)]
         protected internal void RuntimeCurrentSigners()
         {
             var r = ReferenceCounter.Count;

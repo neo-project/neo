@@ -25,6 +25,26 @@ namespace Neo.UnitTests.SmartContract
         public static void SampleHandler(int value) { }
 
         [TestMethod]
+        public void StatelessServicesRequireExplicitOptIn()
+        {
+            Assert.IsFalse(new InteropPriceAttribute(Hardfork.HF_Huyao, 1).IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Runtime_GasLeft.IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Storage_Put.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Runtime_GetTrigger.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Crypto_CheckSig.IsStateless);
+        }
+
+        [TestMethod]
+        public void StatelessMultisigKeepsDynamicPricing()
+        {
+            var descriptor = ApplicationEngine.System_Crypto_CheckMultisig;
+            Assert.IsTrue(descriptor.IsStateless);
+            Assert.HasCount(1, descriptor.Prices);
+            Assert.IsNull(descriptor.Prices[0].Key);
+            Assert.AreEqual(0L, descriptor.Prices[0].Value);
+        }
+
+        [TestMethod]
         public void Hash_IsSha256PrefixOfName()
         {
             var method = typeof(UT_InteropDescriptor).GetMethod(nameof(SampleHandler), BindingFlags.Public | BindingFlags.Static)!;

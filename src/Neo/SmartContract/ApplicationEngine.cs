@@ -127,7 +127,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The trigger of the execution.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 8700)]
+        [InteropPrice(Hardfork.HF_Huyao, 8700, IsStateless = true)]
         public TriggerType Trigger { get; }
 
         /// <summary>
@@ -200,13 +200,13 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the current context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900)]
+        [InteropPrice(Hardfork.HF_Huyao, 9900, IsStateless = true)]
         public UInt160? CurrentScriptHash => CurrentContext?.GetScriptHash();
 
         /// <summary>
         /// The script hash of the calling contract. This field could be <see langword="null"/> if the current context is the entry context.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9567)]
+        [InteropPrice(Hardfork.HF_Huyao, 9567, IsStateless = true)]
         public virtual UInt160? CallingScriptHash
         {
             get
@@ -220,7 +220,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the entry context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900)]
+        [InteropPrice(Hardfork.HF_Huyao, 9900, IsStateless = true)]
         public virtual UInt160? EntryScriptHash => EntryContext?.GetScriptHash();
 
         /// <summary>
@@ -924,14 +924,15 @@ namespace Neo.SmartContract
                 ?? throw new ArgumentException($"Handler {handler} is not found.", nameof(handler));
             var method = member as MethodInfo ?? ((PropertyInfo)member).GetMethod
                 ?? throw new ArgumentException($"Handler {handler} has no getter.", nameof(handler));
-            var attributes = member.GetCustomAttributes<InteropPriceAttribute>();
-            if (attributes.Select(p => p.Since).Distinct().Count() != attributes.Count())
-                throw new ArgumentException($"Handler {handler} has several prices for the same hardfork.", nameof(handler));
+            var attributes = member.GetCustomAttributes<InteropPriceAttribute>().ToArray();
             var prices = attributes
+                .Where(p => p.HasFixedPrice)
                 .OrderByDescending(p => p.Since)
                 .Select(p => new KeyValuePair<Hardfork?, long>(p.Since, p.Coefficient))
                 .Append(new KeyValuePair<Hardfork?, long>(null, fixedPrice * OpcodePriceMultiplier)) // the fixed price is in the unit of 1e-8 GAS, scale it to 1e-11 GAS
                 .ToArray();
+            if (prices.Select(p => p.Key).Distinct().Count() != prices.Length)
+                throw new ArgumentException($"Handler {handler} has several prices for the same hardfork.", nameof(handler));
             var descriptor = new InteropDescriptor()
             {
                 Name = name,
@@ -939,14 +940,8 @@ namespace Neo.SmartContract
                 Hardfork = hardfork,
                 Prices = prices,
                 RequiredCallFlags = requiredCallFlags,
-                // CallFlags.None alone is insufficient. CheckWitness can read the ledger and
-                // GasLeft depends on the remaining budget. New syscalls must opt in.
-                IsStateless = (requiredCallFlags & CallFlags.States) == 0 && handler is
-                    nameof(CheckSig) or nameof(CheckMultisig) or nameof(GetCallFlags) or
-                    nameof(GetPlatform) or nameof(GetNetwork) or nameof(Trigger) or nameof(BurnGas) or
-                    nameof(GetScriptContainer) or nameof(CurrentScriptHash) or nameof(CallingScriptHash) or
-                    nameof(EntryScriptHash) or nameof(GetInvocationCounter) or nameof(RuntimeCurrentSigners) or
-                    nameof(CreateStandardAccount) or nameof(CreateMultisigAccount) or nameof(RuntimeLoadScript)
+                IsStateless = (requiredCallFlags & CallFlags.States) == 0 &&
+                    attributes.Length > 0 && attributes.All(p => p.IsStateless)
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);
