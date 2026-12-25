@@ -127,8 +127,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The trigger of the execution.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 8700)]
-        [Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 8700), Stateless]
         public TriggerType Trigger { get; }
 
         /// <summary>
@@ -201,15 +200,13 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the current context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900)]
-        [Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9900), Stateless]
         public UInt160? CurrentScriptHash => CurrentContext?.GetScriptHash();
 
         /// <summary>
         /// The script hash of the calling contract. This field could be <see langword="null"/> if the current context is the entry context.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9567)]
-        [Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9567), Stateless]
         public virtual UInt160? CallingScriptHash
         {
             get
@@ -223,8 +220,7 @@ namespace Neo.SmartContract
         /// <summary>
         /// The script hash of the entry context. This field could be <see langword="null"/> if no context is loaded to the engine.
         /// </summary>
-        [InteropPrice(Hardfork.HF_Huyao, 9900)]
-        [Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, 9900), Stateless]
         public virtual UInt160? EntryScriptHash => EntryContext?.GetScriptHash();
 
         /// <summary>

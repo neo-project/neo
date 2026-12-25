@@ -48,8 +48,7 @@ namespace Neo.SmartContract
         /// <param name="pubkey">The public key of the account.</param>
         /// <param name="signature">The signature of the current script container.</param>
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
-        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao)]
-        [Stateless]
+        [InteropPrice(Hardfork.HF_Huyao, CheckSigPriceSinceHuyao), Stateless]
         protected internal bool CheckSig(ReadOnlyMemory<byte> pubkey, ReadOnlyMemory<byte> signature)
         {
             // Note (#4815): Mainnet only took the modern branch (T:15543950),
