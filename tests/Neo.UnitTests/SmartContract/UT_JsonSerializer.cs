@@ -11,7 +11,6 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Json;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.VM;
 using Neo.VM.Types;
@@ -25,14 +24,6 @@ namespace Neo.UnitTests.SmartContract
     [TestClass]
     public class UT_JsonSerializer
     {
-        private DataCache _snapshotCache;
-
-        [TestInitialize]
-        public void TestSetup()
-        {
-            _snapshotCache = TestBlockchain.GetTestSnapshotCache();
-        }
-
         [TestMethod]
         public void JsonTest_WrongJson()
         {
@@ -196,17 +187,13 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void Deserialize_WrongJson()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot);
-            Assert.ThrowsExactly<FormatException>(() => _ = JsonSerializer.Deserialize(engine, JObject.Parse("x"), ExecutionEngineLimits.Default));
+            Assert.ThrowsExactly<FormatException>(() => _ = JsonSerializer.Deserialize(JObject.Parse("x"), ExecutionEngineLimits.Default));
         }
 
         [TestMethod]
         public void Deserialize_EmptyObject()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot);
-            var items = JsonSerializer.Deserialize(engine, JObject.Parse("{}"), ExecutionEngineLimits.Default);
+            var items = JsonSerializer.Deserialize(JObject.Parse("{}"), ExecutionEngineLimits.Default);
 
             Assert.IsInstanceOfType(items, typeof(Map));
             Assert.IsEmpty((Map)items);
@@ -215,9 +202,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void Deserialize_EmptyArray()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot);
-            var items = JsonSerializer.Deserialize(engine, JObject.Parse("[]"), ExecutionEngineLimits.Default);
+            var items = JsonSerializer.Deserialize(JObject.Parse("[]"), ExecutionEngineLimits.Default);
 
             Assert.IsInstanceOfType(items, typeof(Array));
             Assert.IsEmpty((Array)items);
@@ -226,9 +211,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void Deserialize_Map_Test()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, null, ProtocolSettings.Default);
-            var items = JsonSerializer.Deserialize(engine, JObject.Parse("{\"test1\":123,\"test2\":321}"), ExecutionEngineLimits.Default);
+            var items = JsonSerializer.Deserialize(JObject.Parse("{\"test1\":123,\"test2\":321}"), ExecutionEngineLimits.Default);
 
             Assert.IsInstanceOfType(items, typeof(Map));
             Assert.HasCount(2, (Map)items);
@@ -247,9 +230,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void Deserialize_Array_Bool_Str_Num()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, null, ProtocolSettings.Default);
-            var items = JsonSerializer.Deserialize(engine, JObject.Parse("[true,\"test\",123,9.05E+28]"), ExecutionEngineLimits.Default);
+            var items = JsonSerializer.Deserialize(JObject.Parse("[true,\"test\",123,9.05E+28]"), ExecutionEngineLimits.Default);
 
             Assert.IsInstanceOfType(items, typeof(Array));
             Assert.HasCount(4, (Array)items);
@@ -265,9 +246,7 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void Deserialize_Array_OfArray()
         {
-            var snapshot = _snapshotCache.CloneCache();
-            ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, null, ProtocolSettings.Default);
-            var items = JsonSerializer.Deserialize(engine, JObject.Parse("[[true,\"test1\",123],[true,\"test2\",321]]"), ExecutionEngineLimits.Default);
+            var items = JsonSerializer.Deserialize(JObject.Parse("[[true,\"test1\",123],[true,\"test2\",321]]"), ExecutionEngineLimits.Default);
 
             Assert.IsInstanceOfType(items, typeof(Array));
             Assert.HasCount(2, (Array)items);

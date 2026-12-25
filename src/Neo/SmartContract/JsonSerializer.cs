@@ -122,7 +122,17 @@ namespace Neo.SmartContract
         /// <param name="json">The <see cref="JToken"/> to deserialize.</param>
         /// <param name="limits">The limits for the deserialization.</param>
         /// <returns>The deserialized <see cref="StackItem"/>.</returns>
+        [Obsolete("Use Deserialize(JToken, ExecutionEngineLimits) instead.")]
         public static StackItem Deserialize(ApplicationEngine engine, JToken json, ExecutionEngineLimits limits)
+            => Deserialize(json, limits);
+
+        /// <summary>
+        /// Deserializes a <see cref="StackItem"/> from <see cref="JToken"/>.
+        /// </summary>
+        /// <param name="json">The <see cref="JToken"/> to deserialize.</param>
+        /// <param name="limits">The limits for the deserialization.</param>
+        /// <returns>The deserialized <see cref="StackItem"/>.</returns>
+        public static StackItem Deserialize(JToken json, ExecutionEngineLimits limits)
         {
             uint maxStackSize = limits.MaxStackSize;
             return Deserialize(json, ref maxStackSize);
