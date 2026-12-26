@@ -343,11 +343,15 @@ namespace Neo.SmartContract.Native
         {
             ArgumentNullException.ThrowIfNull(snapshot);
 
-            if (!snapshot.TryGet(CreateStorageKey(Prefix_Block, hash), out var item)) return null;
-            var data = item.Value;
-            if (data.Length < Header.NextConsensusOffset + UInt160.Length)
-                throw new FormatException("Incomplete next consensus address in block header.");
-            return data.Slice(Header.NextConsensusOffset, UInt160.Length).AsSerializable<UInt160>();
+            var key = CreateStorageKey(Prefix_Block, hash);
+            if (snapshot.TryGet(key, out var item))
+            {
+                var data = item.Value;
+                if (data.Length < Header.NextConsensusOffset + UInt160.Length)
+                    throw new FormatException("Incomplete next consensus address in block header.");
+                return data.Slice(Header.NextConsensusOffset, UInt160.Length).AsSerializable<UInt160>();
+            }
+            return null;
         }
 
         /// <summary>
