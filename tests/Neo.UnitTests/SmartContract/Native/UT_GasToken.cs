@@ -48,6 +48,50 @@ namespace Neo.UnitTests.SmartContract.Native
         public void Check_Decimals() => Assert.AreEqual(8, NativeContract.GAS.Decimals(_snapshotCache));
 
         [TestMethod]
+        [DataRow(0L, 0L)]
+        [DataRow(1000L, 0L)]
+        [DataRow(1000L, 500L)]
+        public async Task OnPersist_BurnsFeesAndRewardsOnlyTheNetworkFee(long systemFee, long networkFee)
+        {
+            var settings = TestProtocolSettings.Default;
+            var sender = Contract.GetBFTAddress(settings.StandbyValidators);
+            var block = TestUtils.MakeBlock(_snapshotCache, UInt256.Zero, 0);
+            if (systemFee != 0 || networkFee != 0)
+            {
+                var tx = TestUtils.GetTransaction(sender);
+                tx.SystemFee = systemFee;
+                tx.NetworkFee = networkFee;
+                block.Transactions = [tx];
+            }
+            using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, _snapshotCache, block, settings);
+            engine.LoadScript(Array.Empty<byte>());
+            var snapshot = engine.SnapshotCache;
+            var gas = NativeContract.GAS;
+            var validators = NativeContract.NEO.GetNextBlockValidators(_snapshotCache, settings.ValidatorsCount);
+            var primary = Contract.CreateSignatureRedeemScript(validators[block.PrimaryIndex]).ToScriptHash();
+            var supply = gas.TotalSupply(snapshot);
+            var senderBalance = gas.BalanceOf(snapshot, sender);
+            var primaryBalance = gas.BalanceOf(snapshot, primary);
+
+            await gas.OnPersistAsync(engine);
+
+            Assert.AreEqual(supply - systemFee, gas.TotalSupply(snapshot));
+            Assert.AreEqual(senderBalance - systemFee - networkFee, gas.BalanceOf(snapshot, sender));
+            Assert.AreEqual(primaryBalance + networkFee, gas.BalanceOf(snapshot, primary));
+        }
+
+        [TestMethod]
+        public async Task OnPersist_ZeroFeeStillRejectsInvalidPrimary()
+        {
+            var settings = TestProtocolSettings.Default;
+            var block = TestUtils.MakeBlock(_snapshotCache, UInt256.Zero, 0);
+            block.Header.PrimaryIndex = (byte)settings.ValidatorsCount;
+            using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, _snapshotCache, block, settings);
+
+            await Assert.ThrowsExactlyAsync<IndexOutOfRangeException>(async () => await NativeContract.GAS.OnPersistAsync(engine));
+        }
+
+        [TestMethod]
         public async Task Check_BalanceOfTransferAndBurn()
         {
             var snapshot = _snapshotCache.CloneCache();
