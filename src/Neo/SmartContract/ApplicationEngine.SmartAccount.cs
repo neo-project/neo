@@ -13,7 +13,6 @@ using Neo.Network.P2P.Payloads;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
-using System.Numerics;
 using Boolean = Neo.VM.Types.Boolean;
 
 namespace Neo.SmartContract
@@ -70,14 +69,9 @@ namespace Neo.SmartContract
             {
                 childGasBudget = Helper.MaxVerificationGas;
             }
-            else
+            else if (!TryGetRemainingGas(Helper.MaxVerificationGas, out childGasBudget))
             {
-                BigInteger remainingFemto = _feeAmount - _feeConsumed;
-                if (remainingFemto <= 0)
-                    return false;
-                BigInteger unit = FeeFactor * OpcodePriceMultiplier;
-                BigInteger remainingDatoshi = (remainingFemto + unit - 1) / unit;
-                childGasBudget = (long)BigInteger.Min(remainingDatoshi, Helper.MaxVerificationGas);
+                return false;
             }
 
             // Snapshot is cloned read-only and never committed. PersistingBlock is null to guarantee Verification semantics.
@@ -105,8 +99,8 @@ namespace Neo.SmartContract
             }
             finally
             {
-                if (!freeLive && child._feeConsumed > 0)
-                    AddFemtoGas(child._feeConsumed, false);
+                if (!freeLive)
+                    ChargeChildFee(child);
             }
 
             return child.State == VMState.HALT

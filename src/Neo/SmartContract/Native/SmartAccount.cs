@@ -158,7 +158,7 @@ namespace Neo.SmartContract.Native
                 || !prefixScript.Span.SequenceEqual(verificationScript))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
 
-            UInt160 accountId = SmartAccountProtocol.GetAccountId(verificationScript);
+            UInt160 accountId = SmartAccountProtocol.GetAccountIdFromValidatedScript(verificationScript);
             UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
 
             if (IsAccountInitialized(engine.SnapshotCache, accountId))

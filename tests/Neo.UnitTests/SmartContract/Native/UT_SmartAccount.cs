@@ -440,6 +440,60 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void ProxyScriptMatchesProposal259ReferenceVectors()
+        {
+            // TC-1: Single-key genesis (neo-project/proposals#259).
+            var tc1AccountId = new UInt160(Convert.FromHexString("304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c"));
+            byte[] tc1ExpectedScript = Convert.FromHexString(
+                "0c14304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c12c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc1ExpectedAddress = new UInt160(Convert.FromHexString("b4c0e578b1799e583bc1e9c7a3f97aba131f99a6"));
+
+            byte[] tc1ProxyScript = SmartAccountProtocol.CreateProxyScript(tc1AccountId);
+            Assert.HasCount(SmartAccountProtocol.ProxyScriptLength, tc1ProxyScript);
+            Assert.AreSequenceEqual(tc1ExpectedScript, tc1ProxyScript);
+            Assert.IsTrue(SmartAccountProtocol.IsProxyVerificationScript(tc1ExpectedScript, out UInt160 tc1ParsedId));
+            Assert.AreEqual(tc1AccountId, tc1ParsedId);
+            UInt160 tc1Address = SmartAccountProtocol.GetAccountAddress(tc1AccountId);
+            Assert.AreEqual(tc1ExpectedAddress, tc1Address);
+            Assert.AreEqual("NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov", tc1Address.ToAddress(0x35));
+
+            // TC-2: Direct 2-of-3 genesis (neo-project/proposals#259).
+            var tc2AccountId = new UInt160(Convert.FromHexString("9f53a3e38146f6bef5d88df3041a671f6d2d5d19"));
+            byte[] tc2ExpectedScript = Convert.FromHexString(
+                "0c149f53a3e38146f6bef5d88df3041a671f6d2d5d1912c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc2ExpectedAddress = new UInt160(Convert.FromHexString("fa5b55e446fab1311b674080d8739f926ddafbc5"));
+
+            byte[] tc2ProxyScript = SmartAccountProtocol.CreateProxyScript(tc2AccountId);
+            Assert.HasCount(SmartAccountProtocol.ProxyScriptLength, tc2ProxyScript);
+            Assert.AreSequenceEqual(tc2ExpectedScript, tc2ProxyScript);
+            Assert.IsTrue(SmartAccountProtocol.IsProxyVerificationScript(tc2ExpectedScript, out UInt160 tc2ParsedId));
+            Assert.AreEqual(tc2AccountId, tc2ParsedId);
+            UInt160 tc2Address = SmartAccountProtocol.GetAccountAddress(tc2AccountId);
+            Assert.AreEqual(tc2ExpectedAddress, tc2Address);
+            Assert.AreEqual("NijjXpJUZJbW46WncrivPzsgBnZrounRR3", tc2Address.ToAddress(0x35));
+
+            // TC-3: Proof push encoding and witness serialized lengths (neo-project/proposals#259).
+            Assert.AreEqual(67, SmartAccountProtocol.DataPushSize(65));
+            byte[] inv65 = SmartAccountProtocol.EncodeDataPush(new byte[65]);
+            Assert.HasCount(67, inv65);
+            Assert.AreEqual((byte)OpCode.PUSHDATA1, inv65[0]);
+            Assert.AreEqual(65, inv65[1]);
+            var witness65 = new Witness
+            {
+                InvocationScript = inv65,
+                VerificationScript = tc1ExpectedScript
+            };
+            Assert.AreEqual(129, witness65.Size);
+
+            Assert.AreEqual(3313, SmartAccountProtocol.DataPushSize(3310));
+            byte[] inv3310 = SmartAccountProtocol.EncodeDataPush(new byte[3310]);
+            Assert.HasCount(3313, inv3310);
+            Assert.AreEqual((byte)OpCode.PUSHDATA2, inv3310[0]);
+            Assert.AreEqual(3310, BinaryPrimitives.ReadUInt16LittleEndian(inv3310.AsSpan(1, 2)));
+            Assert.AreEqual(3377, inv3310.GetVarSize() + tc1ExpectedScript.GetVarSize());
+        }
+
+        [TestMethod]
         public void FalconPadded1024AtomicOpenPayAndRotate()
         {
             var settings = TestProtocolSettings.Default;

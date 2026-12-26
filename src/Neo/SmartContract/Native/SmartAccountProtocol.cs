@@ -93,9 +93,14 @@ namespace Neo.SmartContract.Native
         {
             if (!IsValidControllerScript(initialVerificationScript))
                 throw new ArgumentException(ErrorScriptInvalid, nameof(initialVerificationScript));
-            UInt160 id = initialVerificationScript.ToScriptHash();
+            return GetAccountIdFromValidatedScript(initialVerificationScript);
+        }
+
+        internal static UInt160 GetAccountIdFromValidatedScript(ReadOnlySpan<byte> validatedScript)
+        {
+            UInt160 id = validatedScript.ToScriptHash();
             if (id == UInt160.Zero)
-                throw new ArgumentException(ErrorAccountIdInvalid, nameof(initialVerificationScript));
+                throw new ArgumentException(ErrorAccountIdInvalid, nameof(validatedScript));
             return id;
         }
 
