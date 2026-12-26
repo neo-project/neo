@@ -1503,12 +1503,12 @@ namespace Neo.UnitTests.SmartContract.Native
             // Direct VerifyControllerScript guard branches (empty, no container, bad script).
             using (var guardEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), BlockAt(3), settings, 0))
             {
-                Assert.IsFalse(guardEngine.VerifyControllerScript(accountId, 1UL, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }));
-                Assert.IsFalse(guardEngine.VerifyControllerScript(accountId, 1UL, controller, new byte[] { 1 }));
+                Assert.IsFalse(SmartAccount.VerifyControllerScript(guardEngine, accountId, 1UL, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }));
+                Assert.IsFalse(SmartAccount.VerifyControllerScript(guardEngine, accountId, 1UL, controller, new byte[] { 1 }));
             }
             using (var badScriptEngine = ApplicationEngine.Create(TriggerType.Application, openTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
-                Assert.IsFalse(badScriptEngine.VerifyControllerScript(accountId, 1UL, new byte[] { 0xff }, new byte[] { 1 }));
+                Assert.IsFalse(SmartAccount.VerifyControllerScript(badScriptEngine, accountId, 1UL, new byte[] { 0xff }, new byte[] { 1 }));
             }
 
             // 4. OracleResponse callbacks follow standard CheckWitness semantics (original tx signers & scopes).

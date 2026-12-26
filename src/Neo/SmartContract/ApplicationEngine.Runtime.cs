@@ -105,12 +105,12 @@ namespace Neo.SmartContract
         /// <summary>
         /// The price of System.Runtime.LoadScript per script byte since Huyao hardfork, in the unit of 1e-11 GAS.
         /// </summary>
-        private const long LoadScriptPricePerByte = 187;
+        internal const long LoadScriptPricePerByte = 187;
 
         /// <summary>
         /// The base price of System.Runtime.LoadScript since Huyao hardfork, in the unit of 1e-11 GAS.
         /// </summary>
-        private const long LoadScriptBasePrice = 700000;
+        internal const long LoadScriptBasePrice = 700000;
 
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Runtime.CheckWitness.

@@ -14,10 +14,12 @@
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
+using Neo.VM;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Numerics;
+using Boolean = Neo.VM.Types.Boolean;
 
 namespace Neo.SmartContract.Native
 {
@@ -29,6 +31,8 @@ namespace Neo.SmartContract.Native
     public sealed class SmartAccount : NativeContract
     {
         private const long BaseCpuFee = SmartAccountProtocol.BaseCpuUnits;
+
+        private sealed record ControllerVerifyContext(int Depth, UInt160 AccountId, ulong AccountVersion);
 
         [ContractEvent(0, SmartAccountProtocol.EventAccountCreated,
             "accountId", ContractParameterType.Hash160,
@@ -232,10 +236,81 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
         private byte[] GetSigningDigest(ApplicationEngine engine)
         {
-            if (engine.VerifyingAccountId is not { } accountId || engine.ScriptContainer is not Transaction tx)
+            if (engine.GetState<ControllerVerifyContext>() is not { } context || engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorSigningContextInvalid);
             return SmartAccountProtocol.ComputeSigningDigest(
-                engine.ProtocolSettings.Network, Hash, accountId, engine.VerifyingAccountVersion, tx.Hash.GetSpan());
+                engine.ProtocolSettings.Network, Hash, context.AccountId, context.AccountVersion, tx.Hash.GetSpan());
+        }
+
+        /// <summary>
+        /// Executes a SmartAccount controller verification script in an isolated read-only
+        /// <see cref="TriggerType.Verification"/> sub-engine, enforcing strict stack isolation,
+        /// nesting depth bounds, single Boolean <see langword="true"/> return, and exact femtoGAS metering.
+        /// </summary>
+        internal static bool VerifyControllerScript(
+            ApplicationEngine engine,
+            UInt160 accountId,
+            ulong accountVersion,
+            ReadOnlyMemory<byte> scriptBytes,
+            ReadOnlyMemory<byte> proof)
+        {
+            int depth = engine.GetState<ControllerVerifyContext>()?.Depth ?? 0;
+            if (depth >= SmartAccountProtocol.MaxControllerVerifyDepth)
+                return false;
+            if (scriptBytes.IsEmpty || scriptBytes.Length > SmartAccountProtocol.ControllerScriptMaxBytes)
+                return false;
+            if (engine.ScriptContainer is null)
+                return false;
+
+            // Meter script loading bytes before parsing to prevent free 96 KiB parsing DoS.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Huyao))
+                engine.AddFemtoGas((ApplicationEngine.LoadScriptBasePrice + ApplicationEngine.LoadScriptPricePerByte * scriptBytes.Length) * engine.ExecFeePicoFactor, false);
+            else
+                engine.AddFee((1L << 15) * engine.ExecFeePicoFactor, false);
+
+            Script parsedScript;
+            try
+            {
+                parsedScript = new Script(scriptBytes, true);
+            }
+            catch (BadScriptException)
+            {
+                return false;
+            }
+
+            if (!engine.TryGetRemainingGas(Helper.MaxVerificationGas, out long childGasBudget))
+                return false;
+
+            // Snapshot is cloned read-only and never committed. PersistingBlock is null to guarantee Verification semantics.
+            using ApplicationEngine child = ApplicationEngine.Create(
+                TriggerType.Verification,
+                engine.ScriptContainer,
+                engine.SnapshotCache.CloneCache(),
+                persistingBlock: null,
+                settings: engine.ProtocolSettings,
+                gas: childGasBudget);
+
+            child.SetState(new ControllerVerifyContext(depth + 1, accountId, accountVersion));
+
+            try
+            {
+                child.LoadScript(parsedScript, configureState: p =>
+                {
+                    p.CallFlags = CallFlags.ReadOnly;
+                    p.CallType = ExecutionContextCallType.LoadedScript;
+                });
+                child.Push(proof);
+                child.Execute();
+            }
+            finally
+            {
+                engine.ChargeChildFee(child);
+            }
+
+            return child.State == VMState.HALT
+                && child.ResultStack.Count == 1
+                && child.ResultStack.Peek() is Boolean b
+                && b.GetBoolean();
         }
 
         /// <summary>
@@ -244,11 +319,12 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadOnly)]
         private bool Verify(ApplicationEngine engine, UInt160 accountId, ReadOnlyMemory<byte> proof)
         {
+            int depth = engine.GetState<ControllerVerifyContext>()?.Depth ?? 0;
             if (engine.Trigger != TriggerType.Verification
                 || engine.ScriptContainer is not Transaction tx
                 || accountId is null || accountId == UInt160.Zero
                 || proof.IsEmpty
-                || engine.ControllerVerifyDepth >= SmartAccountProtocol.MaxControllerVerifyDepth)
+                || depth >= SmartAccountProtocol.MaxControllerVerifyDepth)
                 return false;
 
             UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
@@ -260,7 +336,7 @@ namespace Neo.SmartContract.Native
                 return false;
 
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))
-                return engine.VerifyControllerScript(accountId, version, storedScript, proof);
+                return VerifyControllerScript(engine, accountId, version, storedScript, proof);
 
             // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -271,7 +347,7 @@ namespace Neo.SmartContract.Native
                 || initialScript.Span.ToScriptHash() != accountId)
                 return false;
 
-            return engine.VerifyControllerScript(accountId, 0UL, initialScript, proof);
+            return VerifyControllerScript(engine, accountId, 0UL, initialScript, proof);
         }
     }
 }
