@@ -90,15 +90,17 @@ namespace Neo.Network.P2P.Payloads
             }
         }
 
-        public int Size =>
+        internal const int NextConsensusOffset =
             sizeof(uint) +      // Version
             UInt256.Length +    // PrevHash
             UInt256.Length +    // MerkleRoot
             sizeof(ulong) +     // Timestamp
             sizeof(ulong) +     // Nonce
             sizeof(uint) +      // Index
-            sizeof(byte) +      // PrimaryIndex
-            UInt160.Length +    // NextConsensus
+            sizeof(byte);       // PrimaryIndex
+
+        public int Size =>
+            NextConsensusOffset + UInt160.Length +
             (Witness is null ? 1 : 1 + Witness.Size); // Witness, cannot be null for valid header
 
         Witness[] IVerifiable.Witnesses
@@ -158,9 +160,9 @@ namespace Neo.Network.P2P.Payloads
         UInt160[] IVerifiable.GetScriptHashesForVerifying(DataCache snapshot)
         {
             if (PrevHash == UInt256.Zero) return [Witness.ScriptHash];
-            var prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash)
+            var nextConsensus = NativeContract.Ledger.GetHeaderNextConsensus(snapshot, PrevHash)
                 ?? throw new InvalidOperationException($"Block {PrevHash} was not found");
-            return [prev.NextConsensus];
+            return [nextConsensus];
         }
 
         public void Serialize(BinaryWriter writer)
@@ -315,13 +317,14 @@ namespace Neo.Network.P2P.Payloads
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 
             Header? prevPrev = headerCache?[Index - 2];
-            if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
-                prevPrev = NativeContract.Ledger.GetHeader(snapshot, prev.PrevHash);
+            UInt160? previousConsensus = prevPrev is not null && prevPrev.Hash == prev.PrevHash
+                ? prevPrev.NextConsensus
+                : NativeContract.Ledger.GetHeaderNextConsensus(snapshot, prev.PrevHash);
 
             // The first version 1 block carries the script, and so does the first block signed by a new
             // validator set: the consensus nodes of the block before it are not the ones of the block before that.
             bool carriesTheScript = prev.Version == 0
-                || (prevPrev is not null && prevPrev.NextConsensus != prev.NextConsensus);
+                || (previousConsensus is not null && previousConsensus != prev.NextConsensus);
             if (carriesTheScript)
             {
                 if (Witness.VerificationScript.IsEmpty) return false;

@@ -337,6 +337,20 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Reads only the next consensus address from a persisted block header.
+        /// </summary>
+        internal UInt160? GetHeaderNextConsensus(IReadOnlyStore snapshot, UInt256 hash)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            if (!snapshot.TryGet(CreateStorageKey(Prefix_Block, hash), out var item)) return null;
+            var data = item.Value;
+            if (data.Length < Header.NextConsensusOffset + UInt160.Length)
+                throw new FormatException("Incomplete next consensus address in block header.");
+            return data.Slice(Header.NextConsensusOffset, UInt160.Length).AsSerializable<UInt160>();
+        }
+
+        /// <summary>
         /// Gets a block header with the specified index.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>

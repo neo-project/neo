@@ -59,17 +59,42 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void GetHeader_ByHashAndIndex_ReturnsTheStoredHeader()
+        [DataRow(0u)]
+        [DataRow(1u)]
+        public void GetHeaderAndNextConsensus_MatchGetBlock(uint version)
         {
             var ledger = NativeContract.Ledger;
-            var block = TestUtils.MakeBlock(_snapshot, ledger.CurrentHash(_snapshot), 2);
-            Assert.IsNull(ledger.GetHeader(_snapshot, block.Hash));
+            var block = TestUtils.MakeBlock(_snapshot, ledger.CurrentHash(_snapshot), 1);
+            block.Header.Version = version;
+            block.Header.NextConsensus = UInt160.Parse("0x0123456789abcdef0123456789abcdef01234567");
+            var hash = block.Hash;
+            Assert.IsNull(ledger.GetHeader(_snapshot, hash));
+            Assert.IsNull(ledger.GetHeaderNextConsensus(_snapshot, hash));
+            TestUtils.BlocksAdd(_snapshot, hash, block);
 
-            TestUtils.BlocksAdd(_snapshot, block.Hash, TrimmedBlock.Create(block));
+            var stored = ledger.GetBlock(_snapshot, hash);
+            var header = ledger.GetHeader(_snapshot, hash);
+            var nextConsensus = ledger.GetHeaderNextConsensus(_snapshot, hash);
 
-            var expected = block.Header.ToArray();
-            Assert.AreSequenceEqual(expected, ledger.GetHeader(_snapshot, block.Hash).ToArray());
-            Assert.AreSequenceEqual(expected, ledger.GetHeader(_snapshot, block.Index).ToArray());
+            Assert.AreSequenceEqual(stored.Header.ToArray(), header.ToArray());
+            Assert.AreSequenceEqual(stored.Header.ToArray(), ledger.GetHeader(_snapshot, block.Index).ToArray());
+            Assert.AreEqual(block.NextConsensus, nextConsensus);
+            Assert.AreEqual(header.NextConsensus, nextConsensus);
+        }
+
+        [TestMethod]
+        public void GetHeaderNextConsensus_RequiresOnlyTheCompleteField()
+        {
+            var ledger = NativeContract.Ledger;
+            var header = TestUtils.MakeHeader(_snapshot, ledger.CurrentHash(_snapshot));
+            var key = ledger.CreateStorageKey(5 /* Prefix_Block */, header.Hash);
+            var bytes = header.ToArray()[..(Header.NextConsensusOffset + UInt160.Length)];
+            _snapshot.Add(key, new StorageItem(bytes));
+
+            Assert.AreEqual(header.NextConsensus, ledger.GetHeaderNextConsensus(_snapshot, header.Hash));
+
+            _snapshot.GetAndChange(key).Value = bytes[..^1];
+            Assert.ThrowsExactly<FormatException>(() => ledger.GetHeaderNextConsensus(_snapshot, header.Hash));
         }
 
         [TestMethod]
