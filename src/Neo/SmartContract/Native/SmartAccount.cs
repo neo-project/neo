@@ -130,8 +130,8 @@ namespace Neo.SmartContract.Native
 
         /// <summary>
         /// Initializes a new SmartAccount from <paramref name="verificationScript"/>.
-        /// Must be called from the transaction entry frame; re-verifies opening authorization under
-        /// <paramref name="verificationScript"/> before persisting state and emitting <c>AccountCreated</c>.
+        /// Must be called from the transaction entry frame and authorized by the account's proxy witness
+        /// before persisting state and emitting <c>AccountCreated</c>.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
         private void CreateAccount(ApplicationEngine engine, byte[] verificationScript)
@@ -155,10 +155,7 @@ namespace Neo.SmartContract.Native
             if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorAccountAlreadyExists);
 
-            if (!TryFindProxyProof(tx, proxyAddress, accountId, out ReadOnlyMemory<byte> proof))
-                throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
-
-            if (!engine.VerifyControllerScript(accountId, 0UL, verificationScript, proof))
+            if (!engine.CheckWitnessInternal(proxyAddress))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
 
             WriteStorageWithFee(engine, VersionKey(accountId), EncodeVersion(1UL));

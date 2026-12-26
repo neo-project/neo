@@ -1320,12 +1320,111 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // Invalid opening proof in CreateAccount -> SA_UNAUTHORIZED.
+            // Invalid opening proof is rejected by SmartAccount.Verify during VerifyWitnesses.
             var badProofOpenTx = BuildProxyTx(proxyUninit, idUninit, openUninitScript, _ => new byte[64], version: 0);
-            using (var e = ExecuteTx(snapshot.CloneCache(), badProofOpenTx, 3))
+            Assert.IsFalse(badProofOpenTx.VerifyWitnesses(settings, snapshot, badProofOpenTx.NetworkFee));
+
+            // CreateAccount enforces standard CheckWitness scopes/rules (None and non-matching CustomContracts fail).
+            var noneScopeOpenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 312,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyUninit, Scopes = WitnessScope.None }],
+                Attributes = [],
+                Script = openUninitScript,
+                Witnesses = badProofOpenTx.Witnesses
+            };
+            using (var e = ExecuteTx(snapshot.CloneCache(), noneScopeOpenTx, 3))
             {
                 Assert.AreEqual(VMState.FAULT, e.State);
                 Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            var wrongContractScopeOpenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 313,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers =
+                [
+                    new Signer
+                    {
+                        Account = proxyUninit,
+                        Scopes = WitnessScope.CustomContracts,
+                        AllowedContracts = [NativeContract.GAS.Hash]
+                    }
+                ],
+                Attributes = [],
+                Script = openUninitScript,
+                Witnesses = badProofOpenTx.Witnesses
+            };
+            using (var e = ExecuteTx(snapshot.CloneCache(), wrongContractScopeOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            var allowedContractScopeOpenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 314,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers =
+                [
+                    new Signer
+                    {
+                        Account = proxyUninit,
+                        Scopes = WitnessScope.CustomContracts,
+                        AllowedContracts = [NativeContract.SmartAccount.Hash]
+                    }
+                ],
+                Attributes = [],
+                Script = openUninitScript,
+                Witnesses = []
+            };
+            using (var e = ExecuteTx(snapshot.CloneCache(), allowedContractScopeOpenTx, 3))
+                Assert.AreEqual(VMState.HALT, e.State, e.FaultException?.ToString());
+
+            // CreateAccount Application result and GAS cost do not depend on raw InvocationScript.
+            var validProofOpenTx = BuildProxyTx(proxyUninit, idUninit, openUninitScript,
+                d => Crypto.Sign(d, kpUninit.PrivateKey, ECCurve.Secp256r1), version: 0);
+            Assert.IsTrue(validProofOpenTx.VerifyWitnesses(settings, snapshot, validProofOpenTx.NetworkFee));
+            var mutatedProofOpenTx = new Transaction
+            {
+                Version = validProofOpenTx.Version,
+                Nonce = validProofOpenTx.Nonce,
+                SystemFee = validProofOpenTx.SystemFee,
+                NetworkFee = validProofOpenTx.NetworkFee,
+                ValidUntilBlock = validProofOpenTx.ValidUntilBlock,
+                Signers = validProofOpenTx.Signers,
+                Attributes = validProofOpenTx.Attributes,
+                Script = validProofOpenTx.Script,
+                Witnesses =
+                [
+                    new Witness
+                    {
+                        InvocationScript = SmartAccountProtocol.EncodeDataPush(new byte[128]),
+                        VerificationScript = validProofOpenTx.Witnesses[0].VerificationScript
+                    }
+                ]
+            };
+            long validFee;
+            using (var eValid = ExecuteTx(snapshot.CloneCache(), validProofOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.HALT, eValid.State, eValid.FaultException?.ToString());
+                validFee = eValid.FeeConsumed;
+            }
+            using (var eMutated = ExecuteTx(snapshot.CloneCache(), mutatedProofOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.HALT, eMutated.State, eMutated.FaultException?.ToString());
+                Assert.AreEqual(validFee, eMutated.FeeConsumed);
             }
 
             // OracleResponse transaction rejected by CreateAccount -> SA_UNAUTHORIZED.
@@ -1670,7 +1769,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, nonAppEngine.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // CreateAccount with Signers.Length != Witnesses.Length and with mismatched witness script -> SA_UNAUTHORIZED.
+            // Missing/mismatched/empty proxy witnesses are rejected by VerifyWitnesses.
             var mismatchLenTx = new Transaction
             {
                 Version = 0,
@@ -1683,8 +1782,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Script = openGuardScript,
                 Witnesses = []
             };
-            using (var e = ExecuteTx(guardSnap.CloneCache(), mismatchLenTx, 2))
-                Assert.AreEqual(VMState.FAULT, e.State);
+            Assert.IsFalse(mismatchLenTx.VerifyWitnesses(settings, guardSnap, Gas));
 
             var wrongWitnessTx = new Transaction
             {
@@ -1698,8 +1796,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Script = openGuardScript,
                 Witnesses = [Witness.Empty]
             };
-            using (var e = ExecuteTx(guardSnap.CloneCache(), wrongWitnessTx, 2))
-                Assert.AreEqual(VMState.FAULT, e.State);
+            Assert.IsFalse(wrongWitnessTx.VerifyWitnesses(settings, guardSnap, Gas));
 
             var emptyProofWitnessTx = new Transaction
             {
@@ -1713,8 +1810,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Script = openGuardScript,
                 Witnesses = [new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = SmartAccountProtocol.CreateProxyScript(idGuard) }]
             };
-            using (var e = ExecuteTx(guardSnap.CloneCache(), emptyProofWitnessTx, 2))
-                Assert.AreEqual(VMState.FAULT, e.State);
+            Assert.IsFalse(emptyProofWitnessTx.VerifyWitnesses(settings, guardSnap, Gas));
 
             // Non-canonical invocation script (extra NOP after valid proof push) must be rejected in SmartAccount.Verify.
             var validOpenTx = BuildProxyTx(proxyGuard, idGuard, openGuardScript, _ => new byte[64], version: 0);
