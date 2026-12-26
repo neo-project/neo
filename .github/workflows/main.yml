@@ -48,7 +48,7 @@ jobs:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
       if: steps.changes.outputs.docs_only != 'true'
-      uses: actions/cache@v5
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.nuget/packages
         key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
@@ -97,14 +97,14 @@ jobs:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
       if: steps.changes.outputs.docs_only != 'true'
-      uses: actions/cache@v5
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.nuget/packages
         key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
         restore-keys: ${{ runner.os }}-nuget-
     - name: Cache dotnet-coverage
       if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
-      uses: actions/cache@v5
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.dotnet/tools
         key: ${{ runner.os }}-dotnet-coverage-18.12.0
@@ -170,7 +170,7 @@ jobs:
           "$test_cmd"
     - name: Codecov
       if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7.2.0
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         files: ${{ github.workspace }}/TestResults/coverage/coverage.cobertura.xml
@@ -201,7 +201,7 @@ jobs:
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
-      uses: actions/cache@v5
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.nuget/packages
         key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
@@ -228,7 +228,7 @@ jobs:
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
-      uses: actions/cache@v5
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.nuget/packages
         key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
