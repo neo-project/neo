@@ -10,57 +10,74 @@
 // modifications are permitted.
 
 using Neo.Extensions;
-using Neo.Persistence;
 using Neo.SmartContract;
-using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
 using System.Numerics;
 
 namespace Neo.Network.P2P.Payloads
 {
-    internal abstract class PreverifiedWitness(UInt160 account, Witness witness) : IPreverifiedWitness
+    internal abstract class PreverifiedWitness(UInt160 account, Witness witness)
     {
         private readonly UInt160 _account = account;
         private readonly Witness _witness = witness;
 
         // Call Transaction.InvalidateCaches() after modifying a transaction's witness in place.
-        public bool Matches(UInt160 account, Witness? witness) =>
+        public virtual bool Matches(UInt160 account, Witness? witness) =>
             account == _account && _witness.Equals(witness);
 
-        protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
+        // A null fee requires running the witness again under the current VM rules.
+        public abstract long? GetFee(ref WitnessFeeContext context);
 
-        public long GetFee(ProtocolSettings settings, DataCache snapshot, uint height)
+        internal sealed class Stateless(UInt160 account, Witness witness, ApplicationEngine engine, long fee)
+            : PreverifiedWitness(account, witness)
         {
-            var verificationHeight = height + 1;
-            var (prices, multiplier) = GetPrices(settings, verificationHeight);
-            var (opcodeFee, signatureCount) = GetOpcodeFee(prices);
-            // The stored policy factor still uses the persisted height before Faun activates.
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
-            return CalculateFee(settings, verificationHeight, execFeeFactor, opcodeFee * multiplier, signatureCount);
+            private readonly BigInteger _factor = engine.ExecFeePicoFactor;
+            private readonly HardforkChecks _hardforkChecks = engine.HardforkChecks;
+
+            public override bool Matches(UInt160 account, Witness? witness) =>
+                ApplicationEngine.Provider is null && base.Matches(account, witness);
+
+            public override long? GetFee(ref WitnessFeeContext context) =>
+                context.Matches(_hardforkChecks) && context.VmFactor == _factor ? fee : null;
         }
 
-        private static (long[] Prices, long Multiplier) GetPrices(ProtocolSettings settings, uint verificationHeight) =>
-            settings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight)
-                ? (ApplicationEngine.StaticCoefficients, 1L)
-                : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);
-
-        private static long CalculateFee(ProtocolSettings settings, uint verificationHeight, BigInteger execFeeFactor,
-            long opcodeFee, int signatureCount)
+        internal abstract class Standard(UInt160 account, Witness witness) : PreverifiedWitness(account, witness)
         {
-            var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
-                hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
-            var fee = opcodeFee + checkSigFee * signatureCount;
-            return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+            protected abstract (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices);
+
+            public override long? GetFee(ref WitnessFeeContext context)
+            {
+                var (prices, multiplier) = GetPrices(context.Settings, context.Index);
+                var (opcodeFee, signatureCount) = GetOpcodeFee(prices);
+                return CalculateFee(context.Settings, context.Index, context.StandardFactor, opcodeFee * multiplier, signatureCount);
+            }
+
+            protected static (long[] Prices, long Multiplier) GetPrices(ProtocolSettings settings, uint verificationHeight) =>
+                settings.IsHardforkEnabled(Hardfork.HF_Huyao, verificationHeight)
+                    ? (ApplicationEngine.StaticCoefficients, 1L)
+                    : (ApplicationEngine.OpCodePriceTable, ApplicationEngine.OpcodePriceMultiplier);
+
+            protected static long CalculateFee(ProtocolSettings settings, uint verificationHeight, BigInteger execFeeFactor,
+                long opcodeFee, int signatureCount)
+            {
+                var checkSigFee = ApplicationEngine.System_Crypto_CheckSig.GetPrice(
+                    hardfork => settings.IsHardforkEnabled(hardfork, verificationHeight));
+                var fee = opcodeFee + checkSigFee * signatureCount;
+                return (long)(execFeeFactor * fee).DivideCeiling(ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier);
+            }
         }
 
-        internal sealed class Signature(UInt160 account, Witness witness) : PreverifiedWitness(account, witness)
+        internal sealed class Signature(UInt160 account, Witness witness) : Standard(account, witness)
         {
+            public override long? GetFee(ref WitnessFeeContext context) =>
+                context.SignatureFee ??= base.GetFee(ref context);
+
             protected override (long OpcodeFee, int SignatureCount) GetOpcodeFee(long[] prices) =>
                 (prices[(byte)OpCode.PUSHDATA1] * 2 + prices[(byte)OpCode.SYSCALL], 1);
         }
 
-        internal sealed class MultiSignature : PreverifiedWitness
+        internal sealed class MultiSignature : Standard
         {
             private readonly int _m;
             private readonly int _n;

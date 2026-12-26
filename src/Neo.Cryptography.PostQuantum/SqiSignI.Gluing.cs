@@ -120,7 +120,7 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
-        private static bool TryGlue(Fp2 challengeA, Basis challenge, Fp2 auxA, Basis aux, ThetaPair[] kernel,
+        private static bool TryGlue(Fp2 challengeA, Basis challenge, Fp2 auxA, Basis aux, Span<ThetaPair> kernel,
             Span<int> remaining, out int top, out Theta origin)
         {
             top = 0;
@@ -131,7 +131,7 @@ namespace Neo.Cryptography.PostQuantum
             Fp2 c24 = A24(challengeA), a24 = A24(auxA);
             Couple p = new(challenge.P, aux.P), q = new(challenge.Q, aux.Q);
             Couple zero = new(new Point(1, 0), new Point(1, 0));
-            var lifts = new (Lift P, Lift Q)[kernel.Length];
+            Span<(Lift P, Lift Q)> lifts = stackalloc (Lift P, Lift Q)[kernel.Length];
             lifts[0] = (new(p, zero), new(q, zero));
             remaining[0] = ResponseBits;
             // Recomputing the short tail in theta coordinates is cheaper than

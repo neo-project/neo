@@ -55,7 +55,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                     : ReadOnlyMemory<byte>.Empty
             };
             var account = new UInt160(Enumerable.Repeat((byte)1, UInt160.Length).ToArray());
-            IPreverifiedWitness entry = multisig
+            PreverifiedWitness entry = multisig
                 ? new PreverifiedWitness.MultiSignature(account, witness, 1, 1)
                 : new PreverifiedWitness.Signature(account, witness);
 
@@ -104,11 +104,88 @@ namespace Neo.UnitTests.Network.P2P.Payloads
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
                             ApplicationEngine.TestModeGas, out var executionFee));
-                        Assert.AreEqual(executionFee, entry.GetFee(settings, snapshot, height),
+                        var fees = new WitnessFeeContext(settings, snapshot, height);
+                        Assert.AreEqual(executionFee, entry.GetFee(ref fees),
                             $"m={m}, n={n}, height={height}, factor={storedFactor}");
                     }
                 }
             }
+        }
+
+        [TestMethod]
+        public void SignatureFeeIsSharedOnlyBySingleSignaturesWithinOneVerification()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            var (_, _, signature) = CreateStandardTransaction(settings, 0, 0);
+            var (_, _, multisig) = CreateStandardTransaction(settings, 2, 3);
+
+            Assert.IsNull(fees.SignatureFee);
+            var fee = signature.GetFee(ref fees);
+            Assert.IsNotNull(fee);
+            Assert.AreEqual(fee, fees.SignatureFee);
+            Assert.AreNotEqual(fee, multisig.GetFee(ref fees));
+            Assert.AreEqual(fee, signature.GetFee(ref fees));
+
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(fees.StandardFactor * 2);
+            var next = new WitnessFeeContext(settings, snapshot, height);
+            Assert.IsNull(next.SignatureFee);
+            Assert.AreNotEqual(fee, signature.GetFee(ref next));
+        }
+
+        [TestMethod]
+        public void SharedSignatureFeeIsChargedForEachSigner()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var keys = new[] { CreateKey(1), CreateKey(2) };
+            var scripts = keys.Select(k => Contract.CreateSignatureRedeemScript(k.PublicKey)).ToArray();
+            var tx = new Transaction
+            {
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.PUSH1 },
+                Signers = scripts.Select(s => new Signer { Account = s.ToScriptHash() }).ToArray(),
+                ValidUntilBlock = 100,
+                Witnesses = scripts.Select(s => new Witness { VerificationScript = s }).ToArray()
+            };
+            tx.NetworkFee = tx.CalculateNetworkFee(snapshot, settings);
+            tx.Witnesses = keys.Select((key, i) =>
+            {
+                using var invocation = new ScriptBuilder();
+                invocation.EmitPush(tx.Sign(key, settings.Network));
+                return new Witness { VerificationScript = scripts[i], InvocationScript = invocation.ToArray() };
+            }).ToArray();
+
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(settings, snapshot, null, []));
+            var perByte = NativeContract.Policy.GetFeePerByte(snapshot);
+            snapshot.GetAndChange(NativeContract.Policy.CreateStorageKey(10))!.Set(perByte + 1);
+            Assert.AreEqual(VerifyResult.InsufficientFunds, tx.VerifyStateDependent(settings, snapshot, null, []));
+        }
+
+        [TestMethod]
+        public void WitnessFeeContextSharesDecisionsOnlyWithinOneVerification()
+        {
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var height = NativeContract.Ledger.CurrentIndex(snapshot);
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            var expected = new HardforkChecks();
+            expected.Record(Hardfork.HF_Iara, false);
+            var factor = fees.VmFactor;
+            Assert.IsTrue(fees.Matches(expected));
+
+            // Change both values to distinguish a second lookup from a reused decision.
+            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0));
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(factor + 1);
+            Assert.IsTrue(fees.Matches(expected));
+            Assert.AreEqual(factor, fees.StandardFactor);
+            Assert.AreEqual(factor, fees.VmFactor);
+
+            var next = new WitnessFeeContext(settings, snapshot, height);
+            Assert.IsFalse(next.Matches(expected));
+            Assert.AreEqual(factor + 1, next.VmFactor);
         }
 
         [TestMethod]
@@ -123,10 +200,12 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var snapshot = TestBlockchain.GetTestSnapshotCache();
             snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set((BigInteger)30);
 
-            Assert.AreEqual(30 * 32784, entry.GetFee(settings, snapshot, 4));
+            var fees = new WitnessFeeContext(settings, snapshot, 4);
+            Assert.AreEqual(new BigInteger(30), fees.VmFactor);
+            Assert.AreEqual(30 * 32784, entry.GetFee(ref fees));
         }
 
-        private static (Transaction Tx, UInt160 Account, IPreverifiedWitness Entry) CreateStandardTransaction(
+        private static (Transaction Tx, UInt160 Account, PreverifiedWitness Entry) CreateStandardTransaction(
             ProtocolSettings settings, int m, int n)
         {
             var keys = Enumerable.Range(1, n == 0 ? 1 : n)
@@ -152,7 +231,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 VerificationScript = verificationScript
             };
             tx.Witnesses = [witness];
-            IPreverifiedWitness entry = n == 0
+            PreverifiedWitness entry = n == 0
                 ? new PreverifiedWitness.Signature(account, witness)
                 : new PreverifiedWitness.MultiSignature(account, witness, m, n);
             return (tx, account, entry);

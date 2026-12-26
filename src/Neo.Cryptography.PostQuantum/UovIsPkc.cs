@@ -13,7 +13,6 @@
 // at 3e88bb71457f446fac66a65e1e5c78a89c51b4d0, Copyright (c) 2026 r3e-network (MIT).
 // See THIRD-PARTY-NOTICES.txt for the license terms.
 
-using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Crypto.Engines;
 using Org.BouncyCastle.Crypto.Parameters;
 using System;
@@ -108,7 +107,7 @@ namespace Neo.Cryptography.PostQuantum
             }
 
             Span<byte> expected = stackalloc byte[VectorBytes];
-            var shake = new ShakeDigest(256);
+            var shake = ShakePool.RentShake256();
             shake.BlockUpdate(message);
             shake.BlockUpdate(signature[^SaltBytes..]);
             shake.OutputFinal(expected);
@@ -243,6 +242,9 @@ namespace Neo.Cryptography.PostQuantum
                 int count = Math.Min(GeneratedTerms - start, 128);
                 for (int i = 0; i < count; i += 4)
                 {
+                    var factors = terms.Slice(start + i, 4);
+                    if (BinaryPrimitives.ReadUInt32LittleEndian(factors) == 0)
+                        continue;
                     var blocks = low.Slice(2 * i, 8);
                     var b0 = blocks[0] ^ high;
                     var b1 = blocks[1] ^ high;
@@ -264,7 +266,6 @@ namespace Neo.Cryptography.PostQuantum
                         b6 = Round(b6, k);
                         b7 = Round(b7, k);
                     }
-                    var factors = terms.Slice(start + i, 4);
                     var k9 = keys[9];
                     var k10 = keys[10];
                     sums[factors[0]] ^= Finish(b0, b1, k9, k10);
@@ -448,6 +449,9 @@ namespace Neo.Cryptography.PostQuantum
                 int count = Math.Min(GeneratedTerms - start, 128);
                 for (int i = 0; i < count; i += 4)
                 {
+                    var factors = terms.Slice(start + i, 4);
+                    if (BinaryPrimitives.ReadUInt32LittleEndian(factors) == 0)
+                        continue;
                     // Four 32-byte coefficients, two consecutive AES blocks each.
                     var blocks = low.Slice(2 * i, 8);
                     var b0 = blocks[0] ^ high;
@@ -470,7 +474,6 @@ namespace Neo.Cryptography.PostQuantum
                         b6 = Aes.Encrypt(b6, k);
                         b7 = Aes.Encrypt(b7, k);
                     }
-                    var factors = terms.Slice(start + i, 4);
                     var last = keys[10];
                     var c0 = LastRound(b0, b1, last);
                     var c1 = LastRound(b2, b3, last);
@@ -495,7 +498,11 @@ namespace Neo.Cryptography.PostQuantum
             if (Gfni.V256.IsSupported)
             {
                 for (int i = 0; i < StoredTerms; i++)
-                    result ^= Scale(Vector256.Create(p3[(i * VectorBytes)..]), terms[GeneratedTerms + i]);
+                {
+                    byte factor = terms[GeneratedTerms + i];
+                    if (factor != 0)
+                        result ^= Scale(Vector256.Create(p3[(i * VectorBytes)..]), factor);
+                }
             }
             else
             {

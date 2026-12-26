@@ -107,6 +107,15 @@ namespace Neo.SmartContract
         public static IApplicationEngineProvider? Provider { get; set; }
 
         /// <summary>
+        /// Whether execution has used only stateless operations across all loaded scripts.
+        /// The result can still depend on the input, protocol rules and execution fees.
+        /// </summary>
+        public bool IsStateless { get; private set; } = true;
+
+        private HardforkChecks _hardforkChecks;
+        internal HardforkChecks HardforkChecks => _hardforkChecks;
+
+        /// <summary>
         /// Gets the descriptors of all interoperable services available in NEO.
         /// </summary>
         public static IReadOnlyDictionary<uint, InteropDescriptor> Services => services ?? (IReadOnlyDictionary<uint, InteropDescriptor>)ImmutableDictionary<uint, InteropDescriptor>.Empty;
@@ -248,6 +257,8 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
+            if (snapshotCache is not null)
+                _hardforkChecks.Record(Hardfork.HF_Iara, ReferenceEquals(Limits, ExecutionEngineLimits.Default));
             gas = Math.Min(gas, MaxGas);
             _gas = gas;
             _feeLimit = gas > 0 ? (ulong)gas * FemtoGasPerDatoshi : 0;
@@ -270,7 +281,9 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
+            var huyao = settings is not null && settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
+            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
+            if (!huyao)
             {
                 var factor = _execFeeFactor * OpcodePriceMultiplier;
                 if (factor > 0 && factor <= uint.MaxValue)
@@ -437,6 +450,7 @@ namespace Neo.SmartContract
             {
                 uint tokenId = instruction.TokenU16;
 
+                app.IsStateless = false;
                 app.ValidateCallFlags(CallFlags.ReadStates | CallFlags.AllowCall);
                 ContractState? contract = app.CurrentContext!.GetState<ExecutionContextState>().Contract;
                 if (contract is null || tokenId >= contract.Nef.Tokens.Length)
@@ -460,6 +474,8 @@ namespace Neo.SmartContract
             if (engine is ApplicationEngine app)
             {
                 var interop = GetInteropDescriptor(instruction.TokenU32);
+                if (app.IsStateless && !interop.IsStateless)
+                    app.IsStateless = false;
 
                 if (interop.Hardfork != null && !app.IsHardforkEnabled(interop.Hardfork.Value))
                 {
@@ -689,6 +705,8 @@ namespace Neo.SmartContract
         {
             // Set default execution context state
             var state = context.GetState<ExecutionContextState>();
+            if (state.Contract is not null)
+                IsStateless = false;
             state.ScriptHash ??= context.Script.ToScriptHash();
             invocationCounter.TryAdd(state.ScriptHash, 1);
             base.LoadContext(context);
@@ -928,6 +946,9 @@ namespace Neo.SmartContract
         }
 
         protected static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, Hardfork? hardfork = null)
+            => Register(name, handler, fixedPrice, requiredCallFlags, stateLess: false, hardfork);
+
+        private static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, bool stateLess, Hardfork? hardfork = null)
         {
             var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
             MemberInfo member = (MemberInfo?)typeof(ApplicationEngine).GetMethod(handler, flags)
@@ -949,7 +970,8 @@ namespace Neo.SmartContract
                 Handler = method,
                 Hardfork = hardfork,
                 Prices = prices,
-                RequiredCallFlags = requiredCallFlags
+                RequiredCallFlags = requiredCallFlags,
+                IsStateless = stateLess && (requiredCallFlags & CallFlags.States) == 0
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);
@@ -1026,7 +1048,9 @@ namespace Neo.SmartContract
                 return false;
 
             var persistingIndex = GetPersistingIndex();
-            return PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+            var enabled = PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+            if (IsStateless) _hardforkChecks.Record(hardfork, enabled);
+            return enabled;
         }
 
         /// <summary>
