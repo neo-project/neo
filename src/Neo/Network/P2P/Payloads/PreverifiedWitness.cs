@@ -12,7 +12,6 @@
 using Neo.Extensions;
 using Neo.SmartContract;
 using Neo.VM;
-using System;
 using System.Numerics;
 
 namespace Neo.Network.P2P.Payloads

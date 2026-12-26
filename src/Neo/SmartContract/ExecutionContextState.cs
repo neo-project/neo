@@ -11,7 +11,6 @@
 
 using Neo.Persistence;
 using Neo.VM;
-using System;
 
 namespace Neo.SmartContract
 {

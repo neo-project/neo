@@ -11,7 +11,6 @@
 
 using Akka.Actor;
 using Akka.Configuration;
-using Akka.Dispatch;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.IO.Actors;

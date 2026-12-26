@@ -14,7 +14,6 @@ using Neo.Cryptography.ECC;
 using Neo.Extensions.Factories;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
-using Neo.VM;
 using Neo.VM.Types;
 
 namespace Neo.UnitTests.SmartContract.Manifest

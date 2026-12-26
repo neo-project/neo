@@ -21,7 +21,6 @@ using Neo.VM.Types;
 using Neo.Wallets;
 using System;
 using System.Linq;
-using System.Numerics;
 using System.Threading.Tasks;
 
 namespace Neo.UnitTests.SmartContract.Native

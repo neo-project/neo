@@ -33,7 +33,7 @@ namespace Neo.UnitTests.SmartContract
                     {
                         Methods = new ContractMethodDescriptor[]
                         {
-                            new ContractMethodDescriptor()
+                            new()
                             {
                                 Name = "verify",
                                 Parameters = Array.Empty<ContractParameterDefinition>()
@@ -73,7 +73,7 @@ namespace Neo.UnitTests.SmartContract
                     {
                         Methods = new ContractMethodDescriptor[]
                         {
-                            new ContractMethodDescriptor()
+                            new()
                             {
                                 Name = "noverify",
                                 Parameters = Array.Empty<ContractParameterDefinition>()

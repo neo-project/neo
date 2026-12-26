@@ -919,9 +919,9 @@ namespace Neo.UnitTests.SmartContract.Native
             cloneCache.GetAndChange(storageKey).GetInteroperable<CandidateState>().Votes = BigInteger.Zero;
 
             // Unregister candidate, remove
-            var ret = Check_UnregisterCandidate(cloneCache, point, persistingBlock);
-            Assert.IsTrue(ret.State);
-            Assert.IsTrue(ret.Result);
+            var (state, result) = Check_UnregisterCandidate(cloneCache, point, persistingBlock);
+            Assert.IsTrue(state);
+            Assert.IsTrue(result);
 
             storageKey = new KeyBuilder(NativeContract.NEO.Id, 23).Add(committee[0]);
             Assert.IsEmpty(cloneCache.Find(storageKey).ToArray());
