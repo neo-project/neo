@@ -158,9 +158,9 @@ namespace Neo.Network.P2P.Payloads
         UInt160[] IVerifiable.GetScriptHashesForVerifying(DataCache snapshot)
         {
             if (PrevHash == UInt256.Zero) return [Witness.ScriptHash];
-            var prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)
+            var prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash)
                 ?? throw new InvalidOperationException($"Block {PrevHash} was not found");
-            return [prev.Header.NextConsensus];
+            return [prev.NextConsensus];
         }
 
         public void Serialize(BinaryWriter writer)
@@ -211,10 +211,10 @@ namespace Neo.Network.P2P.Payloads
         /// <returns><see langword="true"/> if the header is valid; otherwise, <see langword="false"/>.</returns>
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            TrimmedBlock? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash);
+            Header? prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null) return false;
-            if (!VerifyUnsigned(settings, prev.Header)) return false;
-            return VerifyWitness(settings, snapshot, prev.Header, null);
+            if (!VerifyUnsigned(settings, prev)) return false;
+            return VerifyWitness(settings, snapshot, prev, null);
         }
 
         /// <summary>
@@ -245,7 +245,7 @@ namespace Neo.Network.P2P.Payloads
         internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache? headerCache, long datoshi = MaxVerificationGas)
         {
             Header? prev = headerCache?[Index - 1];
-            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null || prev.Hash != PrevHash) return false;
             return VerifyWitness(settings, snapshot, prev, headerCache, datoshi);
         }
@@ -272,7 +272,7 @@ namespace Neo.Network.P2P.Payloads
         internal bool IsWitnessInvalid(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
             Header? prev = headerCache.Last;
-            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null) return false;
             if (!VerifyUnsigned(settings, prev)) return false;
             return !VerifyWitness(settings, snapshot, prev, headerCache);
@@ -316,7 +316,7 @@ namespace Neo.Network.P2P.Payloads
 
             Header? prevPrev = headerCache?[Index - 2];
             if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
-                prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
+                prevPrev = NativeContract.Ledger.GetHeader(snapshot, prev.PrevHash);
 
             // The first version 1 block carries the script, and so does the first block signed by a new
             // validator set: the consensus nodes of the block before it are not the ones of the block before that.
@@ -399,7 +399,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The verification script, or <see langword="null"/> when no header carries one for it.</returns>
         private static ReadOnlyMemory<byte>? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
         {
-            for (Header? current = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash)?.Header; current is not null; current = NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header)
+            for (Header? current = NativeContract.Ledger.GetHeader(snapshot, hash); current is not null; current = NativeContract.Ledger.GetHeader(snapshot, current.PrevHash))
             {
                 if (!current.Witness.VerificationScript.IsEmpty)
                     return ScriptFor(current, scriptHash);

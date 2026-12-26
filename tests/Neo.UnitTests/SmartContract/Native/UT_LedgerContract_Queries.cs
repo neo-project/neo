@@ -59,6 +59,36 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void GetHeader_ByHashAndIndex_ReturnsTheStoredHeader()
+        {
+            var ledger = NativeContract.Ledger;
+            var block = TestUtils.MakeBlock(_snapshot, ledger.CurrentHash(_snapshot), 2);
+            Assert.IsNull(ledger.GetHeader(_snapshot, block.Hash));
+
+            TestUtils.BlocksAdd(_snapshot, block.Hash, TrimmedBlock.Create(block));
+
+            var expected = block.Header.ToArray();
+            Assert.AreSequenceEqual(expected, ledger.GetHeader(_snapshot, block.Hash).ToArray());
+            Assert.AreSequenceEqual(expected, ledger.GetHeader(_snapshot, block.Index).ToArray());
+        }
+
+        [TestMethod]
+        public void GetHeader_StopsAfterTheWitness()
+        {
+            var ledger = NativeContract.Ledger;
+            var header = TestUtils.MakeHeader(_snapshot, ledger.CurrentHash(_snapshot));
+            var key = ledger.CreateStorageKey(5 /* Prefix_Block */, header.Hash);
+            var bytes = header.ToArray();
+            _snapshot.Add(key, new StorageItem(bytes));
+
+            Assert.AreSequenceEqual(bytes, ledger.GetHeader(_snapshot, header.Hash).ToArray());
+            Assert.ThrowsExactly<FormatException>(() => ledger.GetTrimmedBlock(_snapshot, header.Hash));
+
+            _snapshot.GetAndChange(key).Value = bytes[..^1];
+            Assert.ThrowsExactly<FormatException>(() => ledger.GetHeader(_snapshot, header.Hash));
+        }
+
+        [TestMethod]
         public void GetTransaction_Missing_ReturnsNull()
         {
             var tx = NativeContract.Ledger.Call(_snapshot, "getTransaction",
