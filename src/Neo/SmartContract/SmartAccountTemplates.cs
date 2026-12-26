@@ -41,6 +41,17 @@ namespace Neo.SmartContract
             NamedCurveHash? CurveHash = null);
 
         /// <summary>
+        /// Builds a dummy-sized SmartAccount proxy invocation script (<c>P(0x00 * proofSize)</c>)
+        /// for accurate <c>CalculateNetworkFee</c> estimation before signing.
+        /// </summary>
+        public static byte[] CreateDummyInvocationScript(int proofSize)
+        {
+            if (proofSize <= 0 || SmartAccountProtocol.DataPushSize(proofSize) > Network.P2P.Payloads.Witness.MaxInvocationScript)
+                throw new ArgumentOutOfRangeException(nameof(proofSize));
+            return SmartAccountProtocol.EncodeDataPush(new byte[proofSize]);
+        }
+
+        /// <summary>
         /// Builds the canonical transaction script prefix for <c>SmartAccount.createAccount(initialVerificationScript)</c>,
         /// optionally followed by arbitrary trailing NeoVM instructions for atomic open-and-pay flows.
         /// </summary>

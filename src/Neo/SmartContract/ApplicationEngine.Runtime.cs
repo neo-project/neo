@@ -410,23 +410,30 @@ namespace Neo.SmartContract
                 if (saActive)
                 {
                     bool isOracleResponse = response is not null;
-                    if (authTx.Witnesses is not null && slot >= 0 && slot < authTx.Witnesses.Length
-                        && SmartAccountProtocol.IsProxyVerificationScript(authTx.Witnesses[slot].VerificationScript.Span, out UInt160 saId))
+                    Witness? slotWitness = authTx.Witnesses is not null && slot >= 0 && slot < authTx.Witnesses.Length
+                        ? authTx.Witnesses[slot]
+                        : null;
+                    if (slotWitness is not null
+                        && SmartAccountProtocol.IsProxyVerificationScript(slotWitness.VerificationScript.Span, out UInt160 saId))
                     {
+                        if (SmartAccountProtocol.GetAccountAddress(saId) != hash)
+                            return false;
                         bool isUnsignedDryRun = Trigger == TriggerType.Application
                             && !isOracleResponse
-                            && PersistingBlock is null
-                            && authTx.Witnesses[slot].InvocationScript.IsEmpty;
+                            && IsDryRun
+                            && slotWitness.InvocationScript.IsEmpty;
                         if (!isUnsignedDryRun
                             && !NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(this, authTx, isOracleResponse, slot, saId))
                         {
                             return false;
                         }
                     }
-                    else if ((isOracleResponse || PersistingBlock is not null)
-                        && NativeContract.SmartAccount.IsRegisteredProxyAddress(SnapshotCache, hash))
+                    else if (NativeContract.SmartAccount.IsRegisteredProxyAddress(SnapshotCache, hash))
                     {
-                        return false;
+                        bool hasNonEmptyWitness = slotWitness is not null
+                            && (!slotWitness.VerificationScript.IsEmpty || !slotWitness.InvocationScript.IsEmpty);
+                        if (isOracleResponse || !IsDryRun || hasNonEmptyWitness)
+                            return false;
                     }
                 }
                 return true;

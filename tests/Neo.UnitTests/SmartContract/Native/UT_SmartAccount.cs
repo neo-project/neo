@@ -579,5 +579,267 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
             }
         }
+
+        [TestMethod]
+        public void ApplicationEngineRunDryRunAndNetworkFeeEstimationWorkForRegisteredSmartAccount()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            var kp = new KeyPair(SHA256.HashData("sa-rpc-dryrun"u8));
+            byte[] controller = SmartAccountTemplates.CreateEcdsaControllerScript(kp.PublicKey.EncodePoint(true));
+            UInt160 accountId = SmartAccountProtocol.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            UInt160 recipient = UInt160.Parse("0x1111111111111111111111111111111111111111");
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            var openTx = BuildProxyTx(proxyAddress, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller),
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 0);
+            using (var engine = ExecuteTx(snapshot, openTx, 2))
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+
+            using var transferSb = new ScriptBuilder();
+            transferSb.EmitDynamicCall(NativeContract.GAS.Hash, "transfer", proxyAddress, recipient, (BigInteger)Gas, null);
+            byte[] transferScript = transferSb.ToArray();
+
+            // 1. RpcServer default dry-run via ApplicationEngine.Run with Witnesses = [].
+            var rpcEmptyWitnessTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 101,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = transferScript,
+                Witnesses = []
+            };
+            using (var engine = ApplicationEngine.Run(transferScript, snapshot.CloneCache(), container: rpcEmptyWitnessTx, settings: settings, gas: 5 * Gas))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
+            }
+
+            // 2. Wallet.MakeTransaction dry-run via ApplicationEngine.Run with Witnesses = null!.
+            var walletDryRunTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 102,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = transferScript,
+                Witnesses = null!
+            };
+            using (var engine = ApplicationEngine.Run(transferScript, snapshot.CloneCache(), container: walletDryRunTx, settings: settings, gas: 5 * Gas))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
+            }
+
+            // 3. RpcServer dry-run via ApplicationEngine.Run with unsigned proxy witness (InvocationScript = Empty).
+            var rpcUnsignedProxyTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 103,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = transferScript,
+                Witnesses =
+                [
+                    new Witness
+                    {
+                        InvocationScript = ReadOnlyMemory<byte>.Empty,
+                        VerificationScript = SmartAccountProtocol.CreateProxyScript(accountId)
+                    }
+                ]
+            };
+            using (var engine = ApplicationEngine.Run(transferScript, snapshot.CloneCache(), container: rpcUnsignedProxyTx, settings: settings, gas: 5 * Gas))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
+            }
+
+            // 4. Real block persistence (PersistingBlock != null, non-dry-run) MUST still reject missing or empty proxy witness.
+            using (var engine = ExecuteTx(snapshot.CloneCache(), WithSysFee(rpcEmptyWitnessTx, 5 * Gas), 3))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsFalse(engine.ResultStack.Pop().GetBoolean());
+            }
+            using (var engine = ExecuteTx(snapshot.CloneCache(), WithSysFee(rpcUnsignedProxyTx, 5 * Gas), 3))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsFalse(engine.ResultStack.Pop().GetBoolean());
+            }
+
+            // 5. NetworkFee estimation with a dummy-sized proof push matches the exact signed verification cost.
+            var signedSpendTx = BuildProxyTx(proxyAddress, accountId, transferScript,
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 1);
+            var dummySpendTx = new Transaction
+            {
+                Version = signedSpendTx.Version,
+                Nonce = signedSpendTx.Nonce,
+                SystemFee = signedSpendTx.SystemFee,
+                ValidUntilBlock = signedSpendTx.ValidUntilBlock,
+                Signers = signedSpendTx.Signers,
+                Attributes = signedSpendTx.Attributes,
+                Script = signedSpendTx.Script,
+                Witnesses =
+                [
+                    new Witness
+                    {
+                        InvocationScript = SmartAccountTemplates.CreateDummyInvocationScript(64),
+                        VerificationScript = SmartAccountProtocol.CreateProxyScript(accountId)
+                    }
+                ]
+            };
+            long estimatedNetFee = dummySpendTx.CalculateNetworkFee(snapshot, settings, _ => null!);
+            Assert.IsTrue(signedSpendTx.VerifyWitness(settings, snapshot, proxyAddress, signedSpendTx.Witnesses[0], estimatedNetFee, out long verifyFee));
+            long expectedNetFee = verifyFee + signedSpendTx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
+            Assert.AreEqual(expectedNetFee, estimatedNetFee);
+        }
+
+        private static Transaction WithSysFee(Transaction template, long sysFee) => new()
+        {
+            Version = template.Version,
+            Nonce = template.Nonce,
+            SystemFee = sysFee,
+            NetworkFee = template.NetworkFee,
+            ValidUntilBlock = template.ValidUntilBlock,
+            Signers = template.Signers,
+            Attributes = template.Attributes,
+            Script = template.Script,
+            Witnesses = template.Witnesses
+        };
+
+        [TestMethod]
+        public void CrossAccountProxyWitnessSpoofingIsRejected()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            var victimKp = new KeyPair(SHA256.HashData("sa-victim"u8));
+            var attackerKp = new KeyPair(SHA256.HashData("sa-attacker"u8));
+            byte[] victimController = SmartAccountTemplates.CreateEcdsaControllerScript(victimKp.PublicKey.EncodePoint(true));
+            byte[] attackerController = SmartAccountTemplates.CreateEcdsaControllerScript(attackerKp.PublicKey.EncodePoint(true));
+
+            UInt160 victimId = SmartAccountProtocol.GetAccountId(victimController);
+            UInt160 victimProxy = SmartAccountProtocol.GetAccountAddress(victimId);
+            UInt160 attackerId = SmartAccountProtocol.GetAccountId(attackerController);
+            UInt160 attackerProxy = SmartAccountProtocol.GetAccountAddress(attackerId);
+            MintGas(snapshot, victimProxy, 20 * Gas);
+            MintGas(snapshot, attackerProxy, 20 * Gas);
+
+            using (var e1 = ExecuteTx(snapshot, BuildProxyTx(victimProxy, victimId,
+                SmartAccountTemplates.BuildCreateAccountPrefixScript(victimController),
+                d => Crypto.Sign(d, victimKp.PrivateKey, ECCurve.Secp256r1), version: 0), 2))
+                Assert.AreEqual(VMState.HALT, e1.State);
+            using (var e2 = ExecuteTx(snapshot, BuildProxyTx(attackerProxy, attackerId,
+                SmartAccountTemplates.BuildCreateAccountPrefixScript(attackerController),
+                d => Crypto.Sign(d, attackerKp.PrivateKey, ECCurve.Secp256r1), version: 0), 2))
+                Assert.AreEqual(VMState.HALT, e2.State);
+
+            using var cwSb = new ScriptBuilder();
+            cwSb.EmitPush(victimProxy);
+            cwSb.EmitSysCall(ApplicationEngine.System_Runtime_CheckWitness);
+            byte[] cwScript = cwSb.ToArray();
+
+            // Attacker signs a transaction whose Signer[0] is victimProxy, attaching attacker's own valid proxy witness.
+            var spoofTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 202,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = victimProxy, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = cwScript,
+                Witnesses = []
+            };
+            byte[] attackerDigest = SmartAccountProtocol.ComputeSigningDigest(
+                settings.Network, NativeContract.SmartAccount.Hash, attackerId, 1UL, spoofTx.Hash.GetSpan());
+            byte[] attackerProof = Crypto.Sign(attackerDigest, attackerKp.PrivateKey, ECCurve.Secp256r1);
+            spoofTx.Witnesses =
+            [
+                new Witness
+                {
+                    InvocationScript = SmartAccountProtocol.EncodeDataPush(attackerProof),
+                    VerificationScript = SmartAccountProtocol.CreateProxyScript(attackerId)
+                }
+            ];
+
+            // Must fail in ApplicationEngine.Run (RPC invokescript with custom witnesses), consensus block engine, and direct helper.
+            using (var dryEngine = ApplicationEngine.Run(cwScript, snapshot.CloneCache(), container: spoofTx, settings: settings, gas: Gas))
+            {
+                Assert.AreEqual(VMState.HALT, dryEngine.State);
+                Assert.IsFalse(dryEngine.ResultStack.Pop().GetBoolean());
+            }
+            using (var blockEngine = ExecuteTx(snapshot.CloneCache(), spoofTx, 3))
+            {
+                Assert.AreEqual(VMState.HALT, blockEngine.State);
+                Assert.IsFalse(blockEngine.ResultStack.Pop().GetBoolean());
+                Assert.IsFalse(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(blockEngine, spoofTx, false, 0, attackerId));
+            }
+
+            // Attaching a non-proxy standard ECDSA witness to victimProxy in RPC dry-run must also be rejected.
+            var nonProxySpoofTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 203,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = victimProxy, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = cwScript,
+                Witnesses =
+                [
+                    new Witness
+                    {
+                        InvocationScript = ReadOnlyMemory<byte>.Empty,
+                        VerificationScript = Contract.CreateSignatureRedeemScript(attackerKp.PublicKey)
+                    }
+                ]
+            };
+            using (var dryEngine = ApplicationEngine.Run(cwScript, snapshot.CloneCache(), container: nonProxySpoofTx, settings: settings, gas: Gas))
+            {
+                Assert.AreEqual(VMState.HALT, dryEngine.State);
+                Assert.IsFalse(dryEngine.ResultStack.Pop().GetBoolean());
+            }
+        }
+
+        [TestMethod]
+        public void CreateAccountPopulatesOpeningLiveCacheAndRequiresCanonicalPrefix()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            var kp = new KeyPair(SHA256.HashData("sa-create-cache"u8));
+            byte[] controller = SmartAccountTemplates.CreateEcdsaControllerScript(kp.PublicKey.EncodePoint(true));
+            UInt160 accountId = SmartAccountProtocol.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            // Non-canonical prefix (leading NOP before createAccount) is rejected even if CreateAccount is invoked directly.
+            byte[] nonCanonicalScript = [(byte)OpCode.NOP, .. SmartAccountTemplates.BuildCreateAccountPrefixScript(controller)];
+            var nonCanonicalTx = BuildProxyTx(proxyAddress, accountId, nonCanonicalScript,
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 0);
+            using (var badEngine = ExecuteTx(snapshot.CloneCache(), nonCanonicalTx, 2))
+            {
+                Assert.AreEqual(VMState.FAULT, badEngine.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, badEngine.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // Canonical createAccount populates (slot=0, accountId, version=0) cache and marks free live check used.
+            var openTx = BuildProxyTx(proxyAddress, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller),
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 0);
+            using (var engine = ExecuteTx(snapshot, openTx, 2))
+            {
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+                Assert.IsTrue(engine.TryGetProxyWitnessCache(0, accountId, 0UL, out bool cached) && cached);
+                Assert.IsFalse(engine.TryConsumeFreeLiveWitnessCheck(0, accountId));
+            }
+        }
     }
 }

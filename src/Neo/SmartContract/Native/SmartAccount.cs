@@ -107,8 +107,9 @@ namespace Neo.SmartContract.Native
                 && !proof.IsEmpty;
         }
 
-        private static bool TryFindProxyProof(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId, out ReadOnlyMemory<byte> proof)
+        private static bool TryFindProxyProof(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId, out int slot, out ReadOnlyMemory<byte> proof)
         {
+            slot = -1;
             proof = default;
             if (tx.Signers is null || tx.Witnesses is null || tx.Signers.Length != tx.Witnesses.Length)
                 return false;
@@ -118,7 +119,10 @@ namespace Neo.SmartContract.Native
                 if (!SmartAccountProtocol.IsProxyVerificationScript(tx.Witnesses[i].VerificationScript.Span, out UInt160 witnessId)
                     || witnessId != expectedAccountId)
                     return false;
-                return TryReadProxyProof(tx, i, out proof);
+                if (!TryReadProxyProof(tx, i, out proof))
+                    return false;
+                slot = i;
+                return true;
             }
             return false;
         }
@@ -150,6 +154,9 @@ namespace Neo.SmartContract.Native
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
             if (verificationScript is null || !SmartAccountProtocol.IsValidControllerScript(verificationScript))
                 throw new ArgumentException(SmartAccountProtocol.ErrorScriptInvalid, nameof(verificationScript));
+            if (!SmartAccountProtocol.TryReadCreateAccountPrefix(tx.Script, out ReadOnlyMemory<byte> prefixScript)
+                || !prefixScript.Span.SequenceEqual(verificationScript))
+                throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
 
             UInt160 accountId = SmartAccountProtocol.GetAccountId(verificationScript);
             UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
@@ -159,11 +166,14 @@ namespace Neo.SmartContract.Native
             if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorAccountAlreadyExists);
 
-            if (!TryFindProxyProof(tx, proxyAddress, accountId, out ReadOnlyMemory<byte> proof))
+            if (!TryFindProxyProof(tx, proxyAddress, accountId, out int slot, out ReadOnlyMemory<byte> proof))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
 
             if (!engine.VerifyControllerScript(accountId, 0UL, verificationScript, proof, freeLive: false))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
+
+            _ = engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
+            engine.SetProxyWitnessCache(slot, accountId, 0UL, true);
 
             WriteStorageWithFee(engine, VersionKey(accountId), EncodeVersion(1UL));
             WriteStorageWithFee(engine, ScriptKey(accountId), verificationScript);
@@ -283,10 +293,18 @@ namespace Neo.SmartContract.Native
         /// </summary>
         internal bool IsProxyWitnessLiveInSnapshot(ApplicationEngine engine, Transaction authTx, bool isOracleResponse, int slot, UInt160 accountId)
         {
-            if (accountId == UInt160.Zero || !TryReadProxyProof(authTx, slot, out ReadOnlyMemory<byte> proof))
+            if (accountId == UInt160.Zero
+                || authTx.Signers is null
+                || slot < 0
+                || slot >= authTx.Signers.Length
+                || !TryReadProxyProof(authTx, slot, out ReadOnlyMemory<byte> proof))
                 return false;
 
             UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            if (authTx.Signers[slot].Account != proxyAddress
+                || !SmartAccountProtocol.IsProxyVerificationScript(authTx.Witnesses![slot].VerificationScript.Span, out UInt160 witnessAccountId)
+                || witnessAccountId != accountId)
+                return false;
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))
             {
                 // If this transaction opened the account (createAccount prefix) and has not rotated it yet (version == 1
