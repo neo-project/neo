@@ -308,15 +308,15 @@ namespace Neo.SmartContract.Native
 
             // The native verify and finish wrappers each execute PUSH0, SYSCALL and RET.
             // All opcodes here have static prices, except the no-op callback's INITSLOT.
-            long OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, default);
+            ulong OpcodePrice(OpCode opcode) => engine.GetOpcodeV1Price(1, opcode, default);
             var wrapperPrice = OpcodePrice(OpCode.PUSH0) + OpcodePrice(OpCode.SYSCALL) + OpcodePrice(OpCode.RET)
-                + ApplicationEngine.System_Contract_CallNative.GetPrice(engine.IsHardforkEnabled);
+                + (ulong)ApplicationEngine.System_Contract_CallNative.GetPrice(engine.IsHardforkEnabled);
             var methods = GetContractMethods(engine).Values;
             var verifyCpu = methods.Single(p => p.Descriptor.Name == "verify").CpuFee;
             var finishCpu = methods.Single(p => p.Descriptor.Name == "finish").CpuFee;
             var denominator = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
-            long NativeFee(long cpuFee, long scriptPrice) =>
-                (long)((wrapperPrice + cpuFee * ApplicationEngine.OpcodePriceMultiplier + scriptPrice)
+            long NativeFee(long cpuFee, ulong scriptPrice) =>
+                (long)(((BigInteger)wrapperPrice + cpuFee * ApplicationEngine.OpcodePriceMultiplier + scriptPrice)
                     * engine.ExecFeePicoFactor).DivideCeiling(denominator);
             var verifyFee = NativeFee(verifyCpu, 0);
 
@@ -326,8 +326,8 @@ namespace Neo.SmartContract.Native
             callbackStats.CollectOpLength(4);
             var finishPrice = OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
                 + 2 * OpcodePrice(OpCode.PUSHDATA1) + OpcodePrice(OpCode.SYSCALL)
-                + ApplicationEngine.System_Contract_Call.GetPrice(engine.IsHardforkEnabled)
-                + engine.OpcodeV1(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
+                + (ulong)ApplicationEngine.System_Contract_Call.GetPrice(engine.IsHardforkEnabled)
+                + engine.GetOpcodeV1Price(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
             var finishFee = NativeFee(finishCpu, finishPrice);
 
             // The role is limited to 32 nodes, so the counts use PUSH1..PUSH16

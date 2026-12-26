@@ -67,17 +67,20 @@ namespace Neo.SmartContract
         public static OnInstanceHandlerEvent? InstanceHandler;
 
         private static Dictionary<uint, InteropDescriptor>? services;
-        // Total amount of GAS spent to execute.
-        // In the unit of femtoGAS, 1 femtoGAS = 1e-15 GAS
-        private readonly BigInteger _feeAmount;
-        private BigInteger _feeConsumed;
+        // Initial budget in datoshi, capped to MaxGas. All charges and running totals are in femtoGAS.
+        private readonly long _gas;
+        private readonly ulong _feeLimit;
+        private ulong _feeConsumed;
+        private readonly uint _legacyFeeFactor;
         // Decimals for fee calculation
-        public static readonly BigInteger FeeFactor = 10000;
+        private const int PicoGasPerDatoshi = 10000;
+        private const ulong FemtoGasPerDatoshi = PicoGasPerDatoshi * OpcodePriceMultiplier;
+        public static readonly BigInteger FeeFactor = PicoGasPerDatoshi;
         /// <summary>
         /// The largest datoshi budget whose femtoGAS value fits in a <see cref="ulong"/>:
         /// 1,844,674,407,370 datoshi (18,446.74407370 GAS).
         /// </summary>
-        public const long MaxGas = (long)(ulong.MaxValue / (10000UL * OpcodePriceMultiplier));
+        public const long MaxGas = (long)(ulong.MaxValue / FemtoGasPerDatoshi);
         private Dictionary<Type, object>? states;
         private readonly DataCache originalSnapshotCache;
         private List<NotifyEventArgs>? notifications;
@@ -164,10 +167,8 @@ namespace Neo.SmartContract
         {
             get
             {
-                var consumed = _feeConsumed.DivideCeiling(FeeFactor * OpcodePriceMultiplier);
-                if (consumed > long.MaxValue)
-                    return (long)(_feeAmount / (FeeFactor * OpcodePriceMultiplier));
-                return (long)consumed;
+                var (whole, remainder) = ulong.DivRem(_feeConsumed, FemtoGasPerDatoshi);
+                return (long)whole + (remainder == 0 ? 0 : 1);
             }
         }
 
@@ -185,10 +186,8 @@ namespace Neo.SmartContract
         {
             get
             {
-                if (_feeConsumed >= _feeAmount)
-                    return 0;
-                var left = (_feeAmount - _feeConsumed) / (FeeFactor * OpcodePriceMultiplier);
-                return left > long.MaxValue ? long.MaxValue : (long)left;
+                // The budget is in whole datoshi, so subtracting the rounded-up fee rounds down the balance.
+                return _gas <= 0 ? 0 : Math.Max(0, _gas - FeeConsumed);
             }
         }
 
@@ -258,9 +257,11 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
-            if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
-                gas = Math.Min(gas, MaxGas);
-            _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
+            if (snapshotCache is not null)
+                _hardforkChecks.Record(Hardfork.HF_Iara, ReferenceEquals(Limits, ExecutionEngineLimits.Default));
+            gas = Math.Min(gas, MaxGas);
+            _gas = gas;
+            _feeLimit = gas > 0 ? (ulong)gas * FemtoGasPerDatoshi : 0;
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
             nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
@@ -280,18 +281,31 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            var huyao = settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
+            var huyao = settings is not null && settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
             _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
             if (!huyao)
+            {
+                var factor = _execFeeFactor * OpcodePriceMultiplier;
+                if (factor > 0 && factor <= uint.MaxValue)
+                    _legacyFeeFactor = (uint)factor;
+
                 _preExecuteInstruction = instruction =>
-                    AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
+                {
+                    long price = OpCodePriceTable[(byte)instruction.OpCode];
+                    // Two unsigned 32-bit operands always have an exact 64-bit product.
+                    if (_legacyFeeFactor != 0 && price is >= 0 and <= uint.MaxValue)
+                        AddFemtoGas(_legacyFeeFactor * (ulong)price);
+                    else
+                        AddFee(_execFeeFactor * price, false);
+                };
+            }
             else
             {
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();
-                    long price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
-                    AddFemtoGas(price, false);
+                    ulong price = instruction is null ? 0 : GetOpcodeV1Price((long)_execFeeFactor, instruction.OpCode, stats);
+                    AddFemtoGas(price);
                 };
             }
 
@@ -494,20 +508,31 @@ namespace Neo.SmartContract
         /// <param name="applyFactor">Indicates whether to apply the fee factor to the gas argument.</param>
         protected internal void AddFemtoGas(BigInteger gas, bool applyFactor)
         {
-            if (gas < 0)
-            {
-                throw new InvalidOperationException("AddFemtoGas can't be negative.");
-            }
+            if (gas < 0) ThrowNegativeFee();
 
             if (applyFactor)
-            {
                 gas *= FeeFactor;
+
+            if (gas.GetBitLength() > 64)
+            {
+                _feeConsumed = ulong.MaxValue;
+                ThrowInsufficientGas();
             }
 
-            _feeConsumed = _feeConsumed + gas;
-            if (_feeConsumed > _feeAmount)
-                throw new InvalidOperationException("Insufficient GAS.");
+            AddFemtoGas((ulong)gas);
         }
+
+        private void AddFemtoGas(ulong gas)
+        {
+            _feeConsumed = gas > ulong.MaxValue - _feeConsumed ? ulong.MaxValue : _feeConsumed + gas;
+            if (_feeConsumed > _feeLimit || _gas < 0) ThrowInsufficientGas();
+        }
+
+        private static void ThrowNegativeFee() =>
+            throw new InvalidOperationException("AddFemtoGas can't be negative.");
+
+        private static void ThrowInsufficientGas() =>
+            throw new InvalidOperationException("Insufficient GAS.");
 
         protected override void OnFault(Exception ex)
         {
