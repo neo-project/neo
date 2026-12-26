@@ -22,12 +22,27 @@ namespace Neo.SmartContract.Iterators
         private readonly IEnumerator<(StorageKey Key, StorageItem Value)> enumerator;
         private readonly int prefixLength;
         private readonly FindOptions options;
+        private readonly int fieldIndex;
+        private readonly bool deserializeField;
 
         public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options)
         {
             this.enumerator = enumerator;
             this.prefixLength = prefixLength;
             this.options = options;
+            fieldIndex = (options & (FindOptions.PickField0 | FindOptions.PickField1)) switch
+            {
+                FindOptions.PickField0 => 0,
+                FindOptions.PickField1 => 1,
+                _ => -1
+            };
+        }
+
+        public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options,
+            ApplicationEngine engine) : this(enumerator, prefixLength, options)
+        {
+            // Stopping early changes both malformed-value handling and the Iterator.Value fee.
+            deserializeField = fieldIndex >= 0 && engine.IsHardforkEnabled(Hardfork.HF_Iara);
         }
 
         public void Dispose()
@@ -52,14 +67,17 @@ namespace Neo.SmartContract.Iterators
             if (options.HasFlag(FindOptions.KeysOnly))
                 return key;
 
-            var item = options.HasFlag(FindOptions.DeserializeValues)
-                ? BinarySerializer.Deserialize(value, ExecutionEngineLimits.Default, out bytesDeserialized)
-                : value;
-
-            if (options.HasFlag(FindOptions.PickField0))
-                item = ((Array)item)[0];
-            else if (options.HasFlag(FindOptions.PickField1))
-                item = ((Array)item)[1];
+            StackItem item;
+            if (deserializeField)
+                item = BinarySerializer.DeserializeField(value, ExecutionEngineLimits.Default, fieldIndex, out bytesDeserialized);
+            else if (options.HasFlag(FindOptions.DeserializeValues))
+            {
+                item = BinarySerializer.Deserialize(value, ExecutionEngineLimits.Default, out bytesDeserialized);
+                if (fieldIndex >= 0)
+                    item = ((Array)item)[fieldIndex];
+            }
+            else
+                item = value;
 
             if (options.HasFlag(FindOptions.ValuesOnly))
                 return item;

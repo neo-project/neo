@@ -29,8 +29,10 @@ namespace Neo.SmartContract.Iterators
         /// <summary>
         /// Gets the element in the collection at the current position of the iterator.
         /// </summary>
-        /// <param name="bytesDeserialized">The total length of <see cref="ByteString"/> and <see cref="VM.Types.Buffer"/>
-        /// items deserialized to produce the element, 0 if no deserialization is performed.</param>
+        /// <param name="bytesDeserialized">The byte count charged by Iterator.Value.
+        /// From Iara, field selection counts all encoded bytes through the selected field.
+        /// Full deserialization counts only <see cref="ByteString"/> and <see cref="VM.Types.Buffer"/>
+        /// payloads. The count is zero when no deserialization is performed.</param>
         /// <returns>The element in the collection at the current position of the iterator.</returns>
         StackItem Value(out int bytesDeserialized);
     }

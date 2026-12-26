@@ -72,6 +72,85 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Deserializes one field of an array or struct without reading subsequent fields.
+        /// Counts every encoded byte from the container header through the selected field.
+        /// </summary>
+        internal static StackItem DeserializeField(ReadOnlyMemory<byte> data, ExecutionEngineLimits limits, int index, out int bytesRead)
+        {
+            var reader = new MemoryReader(data);
+            if ((StackItemType)reader.ReadByte() is not (StackItemType.Array or StackItemType.Struct))
+                throw new InvalidCastException("Expected an array or struct.");
+
+            var count = reader.ReadVarInt(limits.MaxStackSize);
+            if ((uint)index >= count)
+                throw new ArgumentOutOfRangeException(nameof(index));
+
+            var maxSize = (uint)Math.Min(data.Length, limits.MaxItemSize);
+            var remaining = limits.MaxStackSize - 1u; // Count the outer container.
+            for (var i = 0; i < index; i++)
+                SkipItem(ref reader, maxSize, ref remaining);
+            var field = Deserialize(ref reader, maxSize, remaining);
+            bytesRead = reader.Position;
+            return field;
+        }
+
+        private static void SkipItem(ref MemoryReader reader, uint maxSize, ref uint remaining)
+        {
+            // Map keys must be valid even when we skip the field instead of building VM objects.
+            Stack<(int Pending, bool IsMap)>? parents = null;
+            var pending = 1;
+            var isMap = false;
+            while (pending > 0)
+            {
+                if (remaining == 0)
+                    throw new FormatException("Stack item limit exceeded.");
+                remaining--;
+                var isKey = isMap && (pending & 1) == 0;
+                pending--;
+                var type = (StackItemType)reader.ReadByte();
+                if (isKey && type is not (StackItemType.Boolean or StackItemType.Integer or StackItemType.ByteString))
+                    throw new InvalidCastException("Expected a primitive map key.");
+                switch (type)
+                {
+                    case StackItemType.Any:
+                        break;
+                    case StackItemType.Boolean:
+                        reader.ReadBoolean();
+                        break;
+                    case StackItemType.Integer:
+                        reader.ReadVarMemory(Integer.MaxSize);
+                        break;
+                    case StackItemType.ByteString:
+                    case StackItemType.Buffer:
+                        var memory = reader.ReadVarMemory((int)maxSize);
+                        if (isKey && memory.Length > Map.MaxKeySize)
+                            throw new ArgumentException($"Map key exceeds {Map.MaxKeySize} bytes.");
+                        break;
+                    case StackItemType.Array:
+                    case StackItemType.Struct:
+                    case StackItemType.Map:
+                        var childIsMap = type == StackItemType.Map;
+                        var count = childIsMap ? (int)reader.ReadVarInt(remaining / 2) * 2 : (int)reader.ReadVarInt(remaining);
+                        if (count == 0) break;
+
+                        // Arrays and structs can be flattened unless a map boundary needs to be preserved.
+                        if (pending > 0 && (isMap || childIsMap))
+                        {
+                            (parents ??= new()).Push((pending, isMap));
+                            pending = 0;
+                        }
+                        isMap = childIsMap;
+                        pending += count;
+                        break;
+                    default:
+                        throw new FormatException($"Invalid StackItemType({type})");
+                }
+                if (pending == 0 && parents?.Count > 0)
+                    (pending, isMap) = parents.Pop();
+            }
+        }
+
+        /// <summary>
         /// Deserializes a <see cref="StackItem"/> from <see cref="MemoryReader"/>.
         /// </summary>
         /// <param name="reader">The <see cref="MemoryReader"/> for reading data.</param>
