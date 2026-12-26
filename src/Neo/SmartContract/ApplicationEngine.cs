@@ -304,9 +304,8 @@ namespace Neo.SmartContract
                 _postExecuteInstruction = (instruction, runStats) =>
                 {
                     var stats = runStats ?? new RunStats();
-                    long price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
-                    if (price < 0) ThrowNegativeFee();
-                    AddFemtoGas((ulong)price);
+                    ulong price = instruction is null ? 0 : OpcodeV1((long)_execFeeFactor, instruction.OpCode, stats);
+                    AddFemtoGas(price);
                 };
             }
 

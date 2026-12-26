@@ -220,12 +220,14 @@ namespace Neo.SmartContract
         /// <param name="opcode">The opcode.</param>
         /// <param name="param">The price parameters.</param>
         /// <returns>The price in femtoGAS.</returns>
-        public long OpcodeV1(long baseFee, OpCode opcode, RunStats param)
+        public ulong OpcodeV1(long baseFee, OpCode opcode, RunStats param)
         {
             var calculator = DynamicPriceTable[opcode];
             long price = calculator is not null ? calculator(param) : StaticCoefficients[(byte)opcode];
 
-            return baseFee * price;
+            long total = baseFee * price;
+            if (total < 0) ThrowNegativeFee();
+            return (ulong)total;
         }
 
         private static long AppendGas(RunStats args) => AppendW.Evaluate(args);
