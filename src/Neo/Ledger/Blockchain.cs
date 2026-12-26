@@ -115,7 +115,7 @@ namespace Neo.Ledger
         /// </summary>
         private const int MaxParkedCopiesPerHash = 2;
         private readonly NeoSystem _system;
-        private readonly Dictionary<UInt256, Block> _blockCache = [];
+        private readonly Dictionary<UInt256, (Block Block, IActorRef? Source)> _blockCache = [];
         private readonly Dictionary<uint, UnverifiedBlocksList> _blockCacheUnverified = [];
         private int _unverifiedBlockCount;
         private long _unverifiedBlockCacheSize;
@@ -147,17 +147,38 @@ namespace Neo.Ledger
         private void OnImport(IEnumerable<Block> blocks, bool verify)
         {
             var currentHeight = NativeContract.Ledger.CurrentIndex(_system.StoreView);
+            var iaraEnabled = false;
             foreach (var block in blocks)
             {
                 if (block.Index <= currentHeight) continue;
                 if (block.Index != currentHeight + 1)
                     throw new InvalidOperationException();
-                if (verify && !block.Verify(_system.Settings, _system.StoreView))
-                    throw new InvalidOperationException();
+                if (verify)
+                {
+                    // Read for every block until the hardfork is active: until then its height can still be
+                    // postponed by one of the imported blocks, from then on it is fixed.
+                    if (!iaraEnabled)
+                        iaraEnabled = PolicyContract.IsHardforkEnabled(_system.Settings, _system.StoreView, Hardfork.HF_Iara, block.Index);
+                    if (iaraEnabled ? block.HasTransactionOverScriptLimits() : block.HasTransactionOverLegacyScriptLimits())
+                        throw new InvalidOperationException();
+                    if (!block.Verify(_system.Settings, _system.StoreView))
+                        throw new InvalidOperationException();
+                }
                 Persist(block);
                 ++currentHeight;
             }
             Sender.Tell(new ImportCompleted());
+        }
+
+        /// <summary>
+        /// Determines whether the scripts and witnesses of a block, its header's included, are within the limits
+        /// that apply to it. From <see cref="Hardfork.HF_Iara"/> the wider script limits are the absolute ceilings
+        /// already enforced when the block was received, so only the legacy limits before it have to be checked here.
+        /// </summary>
+        private bool VerifyBlockScriptLimits(Block block, DataCache snapshot)
+        {
+            return PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, block.Index)
+                || (!block.Header.Witness.ExceedsLegacyScriptLimits() && !block.HasTransactionOverLegacyScriptLimits());
         }
 
         private void AddUnverifiedBlockToCache(Block block, IActorRef? source)
@@ -328,6 +349,17 @@ namespace Neo.Ledger
             IActorRef? source = Sender == ActorRefs.NoSender ? null : Sender;
             if (block.Index <= currentHeight)
                 return (VerifyResult.AlreadyExists, null);
+            // A transaction or header witness over the absolute ceilings is invalid in every hardfork state.
+            // Reject it before it can take a cache slot away from an honest copy of the same hash.
+            if (block.HasTransactionOverScriptLimits() || block.Header.Witness.ExceedsScriptLimits())
+                return (VerifyResult.Invalid, source);
+            // A script or witness, the header's included, may exceed the legacy limits only from HF_Iara. Because
+            // an earlier unpersisted block can still schedule or reschedule HF_Iara earlier (ActivateHardfork), only
+            // judge a block against the legacy limits when it is the next one to be persisted; cached successors are
+            // checked in the persist loop. Once HF_Iara is active it cannot be postponed, so the check above
+            // already covers every later block.
+            if (block.Index == currentHeight + 1 && !VerifyBlockScriptLimits(block, snapshot))
+                return (VerifyResult.Invalid, source);
             if (block.Index - 1 > headerHeight)
             {
                 AddUnverifiedBlockToCache(block, source);
@@ -351,18 +383,18 @@ namespace Neo.Ledger
                 if (!header.Witness.Equals(block.Witness) && !block.Header.VerifyWitness(_system.Settings, snapshot, _system.HeaderCache))
                     return (VerifyResult.Invalid, source);
             }
-            _blockCache.TryAdd(blockHash, block);
+            _blockCache.TryAdd(blockHash, (block, source));
             if (block.Index == currentHeight + 1)
             {
-                var blockPersist = block;
-                var blocksToPersistList = new List<Block>();
+                var cachedPersist = (Block: block, Source: source);
+                var blocksToPersistList = new List<(Block Block, IActorRef? Source)>();
                 while (true)
                 {
-                    blocksToPersistList.Add(blockPersist);
-                    if (blockPersist.Index + 1 > headerHeight) break;
-                    var header = _system.HeaderCache[blockPersist.Index + 1];
+                    blocksToPersistList.Add(cachedPersist);
+                    if (cachedPersist.Block.Index + 1 > headerHeight) break;
+                    var header = _system.HeaderCache[cachedPersist.Block.Index + 1];
                     if (header == null) break;
-                    if (!_blockCache.TryGetValue(header.Hash, out blockPersist)) break;
+                    if (!_blockCache.TryGetValue(header.Hash, out cachedPersist)) break;
                 }
 
                 var blocksPersisted = 0;
@@ -370,10 +402,22 @@ namespace Neo.Ledger
                 var extraRelayingBlocks = timePerBlock.TotalMilliseconds < ProtocolSettings.Default.MillisecondsPerBlock
                     ? (ProtocolSettings.Default.MillisecondsPerBlock - (uint)timePerBlock.TotalMilliseconds) / 1000
                     : 0;
-                foreach (var blockToPersist in blocksToPersistList)
+                uint nextIndex = block.Index + 1;
+                foreach (var (blockToPersist, blockSource) in blocksToPersistList)
                 {
+                    // The first block was checked when it was received. The cached ones that follow it are checked
+                    // here against the latest store state, now that preceding blocks have been persisted.
+                    if (blockToPersist != block && !VerifyBlockScriptLimits(blockToPersist, _system.StoreView))
+                    {
+                        // The copy kept for the hash is the one that failed: drop it and report its sender
+                        // without blaming the valid block that triggered persistence.
+                        _blockCache.Remove(blockToPersist.Hash);
+                        Context.System.EventStream.Publish(new RelayResult(blockToPersist, VerifyResult.Invalid) { Source = blockSource });
+                        break;
+                    }
                     RemoveUnverifiedBlocksFromCache(blockToPersist.Index, notifyTaskManager: false);
                     Persist(blockToPersist);
+                    nextIndex = blockToPersist.Index + 1;
 
                     if (blocksPersisted++ < blocksToPersistList.Count - (2 + extraRelayingBlocks)) continue;
                     // Empirically calibrated for relaying the most recent 2 blocks persisted with 15s network
@@ -382,7 +426,6 @@ namespace Neo.Ledger
                     if (blockToPersist.Index + 99 >= headerHeight)
                         _system.LocalNode.Tell(new LocalNode.RelayDirectly(blockToPersist));
                 }
-                var nextIndex = blocksToPersistList[^1].Index + 1;
                 if (RemoveUnverifiedBlocksFromCache(nextIndex, notifyTaskManager: false) is { } unverifiedBlocks)
                 {
                     // The block is replayed as the node that sent it, so that a failure of its witness

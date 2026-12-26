@@ -1457,6 +1457,8 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.IsNotNull(beforeIara.Manifest.Abi.GetMethod(name, -1), name);
                 Assert.IsNull(atIara.Manifest.Abi.GetMethod(name, -1), name);
             }
+            Assert.IsTrue(beforeIara.Manifest.Abi.Events.Any(e => e.Name == "WhitelistFeeChanged"));
+            Assert.IsFalse(atIara.Manifest.Abi.Events.Any(e => e.Name == "WhitelistFeeChanged"));
         }
 
         [TestMethod]

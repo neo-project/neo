@@ -122,8 +122,11 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void RuntimeLog_InvalidUtf8_Throws()
         {
-            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
-            Assert.ThrowsExactly<ArgumentException>(() => engine.RuntimeLog([0xFF, 0xFE]));
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_Log, new byte[] { 0xFF, 0xFE });
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, script.ToArray());
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<ArgumentException>(engine.FaultException.GetBaseException());
         }
 
         [TestMethod]

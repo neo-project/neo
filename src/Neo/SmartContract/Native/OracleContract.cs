@@ -302,10 +302,9 @@ namespace Neo.SmartContract.Native
             var n = RoleManagement.GetDesignatedByRole(engine.SnapshotCache, Role.Oracle, index).Length;
             if (n == 0) return MinGasForResponse;
             var m = n - (n - 1) / 3;
-            var parameters = new MultiSigContractParameters(m, n,
+            var multisigFee = PreverifiedWitness.MultiSignature.EstimateFee(engine.ProtocolSettings, index, engine.ExecFeePicoFactor, m, n,
                 m <= 16 ? (OpCode)((byte)OpCode.PUSH0 + m) : OpCode.PUSHINT8,
                 n <= 16 ? (OpCode)((byte)OpCode.PUSH0 + n) : OpCode.PUSHINT8);
-            var multisigFee = Helper.MultiSignatureContractCost(engine.ProtocolSettings, index, engine.ExecFeePicoFactor, parameters);
 
             // The native verify and finish wrappers each execute PUSH0, SYSCALL and RET.
             // All opcodes here have static prices, except the no-op callback's INITSLOT.

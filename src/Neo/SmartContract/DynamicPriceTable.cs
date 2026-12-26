@@ -10,19 +10,19 @@
 // modifications are permitted.
 
 using Neo.VM;
+using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace Neo.SmartContract
 {
     /// <summary>
-    /// A table of per-opcode dynamic price calculators, indexed by <see cref="OpCode"/>.
+    /// An immutable mapping from opcodes to dynamic price calculators.
     /// </summary>
     /// <remarks>
-    /// Concurrent reads and <see cref="Clone"/> calls on an unmodified shared instance
-    /// (such as <c>ApplicationEngine.DefaultDynamicPriceTable</c>) are thread-safe.
-    /// Mutations on an individual table instance are not synchronized for concurrent access.
+    /// Calculators can be shared across engines and should depend only on the supplied runtime stats.
     /// </remarks>
-    public class DynamicPriceTable
+    public sealed class DynamicPriceTable
     {
         /// <summary>
         /// Computes the dynamic price of an opcode from the runtime stats collected while executing it.
@@ -31,61 +31,35 @@ namespace Neo.SmartContract
         /// <returns>The price coefficient for the opcode.</returns>
         public delegate long PriceFunc(RunStats stats);
 
-        private PriceFunc?[] _table;
-        private volatile bool _shared;
+        private readonly PriceFunc?[] _table = new PriceFunc?[byte.MaxValue + 1];
 
         /// <summary>
-        /// Gets or sets the price calculator for the specified opcode.
+        /// Creates an empty price table that uses static pricing for every opcode.
         /// </summary>
-        /// <param name="opCode">The opcode.</param>
+        public DynamicPriceTable()
+        {
+        }
+
+        /// <summary>
+        /// Creates a price table by copying the supplied entries over optional defaults.
+        /// </summary>
+        /// <param name="prices">Calculators indexed by opcode. A null entry selects static pricing.</param>
+        /// <param name="defaults">The table to use for opcodes omitted from <paramref name="prices"/>.</param>
+        public DynamicPriceTable(IReadOnlyDictionary<OpCode, PriceFunc?> prices, DynamicPriceTable? defaults = null)
+        {
+            ArgumentNullException.ThrowIfNull(prices);
+            defaults?._table.CopyTo(_table, 0);
+            foreach (var (opcode, price) in prices)
+                _table[(byte)opcode] = price;
+        }
+
+        /// <summary>
+        /// Gets the calculator for the specified opcode, or null for static pricing.
+        /// </summary>
         public PriceFunc? this[OpCode opCode]
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => _table[(byte)opCode];
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set
-            {
-                if (_shared)
-                {
-                    var copy = (PriceFunc?[])_table.Clone();
-                    copy[(byte)opCode] = value;
-                    _table = copy;
-                    _shared = false;
-                }
-                else
-                {
-                    _table[(byte)opCode] = value;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Creates a copy of this table, so mutating the copy does not affect the original.
-        /// </summary>
-        /// <remarks>
-        /// The clone shares the backing array until either table is modified. Concurrent
-        /// <see cref="Clone"/> and read operations on an unmodified shared instance are thread-safe,
-        /// while mutations on an individual table instance are not synchronized for concurrent access.
-        /// </remarks>
-        public DynamicPriceTable Clone()
-        {
-            if (!_shared)
-                _shared = true;
-            return new DynamicPriceTable(_table);
-        }
-
-        /// <summary>
-        /// Creates an empty price table.
-        /// </summary>
-        public DynamicPriceTable()
-        {
-            _table = new PriceFunc?[byte.MaxValue + 1];
-        }
-
-        private DynamicPriceTable(PriceFunc?[] table)
-        {
-            _table = table;
-            _shared = true;
         }
     }
 }

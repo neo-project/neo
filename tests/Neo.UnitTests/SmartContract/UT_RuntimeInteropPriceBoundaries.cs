@@ -430,7 +430,8 @@ namespace Neo.UnitTests.SmartContract
 
         private static void InvokeRegister(string handler)
         {
-            var method = typeof(ApplicationEngine).GetMethod("Register", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var method = typeof(ApplicationEngine).GetMethod("Register", BindingFlags.NonPublic | BindingFlags.Static,
+                [typeof(string), typeof(string), typeof(long), typeof(CallFlags), typeof(Hardfork?)])!;
             try
             {
                 method.Invoke(null, ["Coverage." + handler, handler, 1L, CallFlags.None, null]);

@@ -64,6 +64,9 @@ namespace Neo.SmartContract.Iterators
                 key = key[prefixLength..];
 
             bytesDeserialized = 0;
+            if (options.HasFlag(FindOptions.KeysOnly))
+                return key;
+
             StackItem item;
             if (deserializeField)
                 item = BinarySerializer.DeserializeField(value, ExecutionEngineLimits.Default, fieldIndex, out bytesDeserialized);
@@ -76,8 +79,6 @@ namespace Neo.SmartContract.Iterators
             else
                 item = value;
 
-            if (options.HasFlag(FindOptions.KeysOnly))
-                return key;
             if (options.HasFlag(FindOptions.ValuesOnly))
                 return item;
             return new Struct() { key, item };

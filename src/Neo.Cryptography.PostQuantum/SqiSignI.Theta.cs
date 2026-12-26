@@ -59,7 +59,7 @@ namespace Neo.Cryptography.PostQuantum
             // Splitting the remaining length in half requires ceil(log2(n)) + 1 slots.
             int capacity = BitOperations.Log2((uint)(ResponseBits - 1)) + 2;
             Span<int> remaining = stackalloc int[capacity];
-            var kernel = new ThetaPair[capacity];
+            Span<ThetaPair> kernel = stackalloc ThetaPair[capacity];
             if (!TryGlue(challengeA, challengeBasis, auxA, auxBasis, kernel, remaining,
                 out int top, out Theta origin))
                 return false;

@@ -30,6 +30,17 @@ namespace Neo.SmartContract
         public const int MaxStorageValueSize = ushort.MaxValue;
 
         /// <summary>
+        /// The maximum size of storage values from <see cref="Hardfork.HF_Iara"/>.
+        /// </summary>
+        /// <remarks>
+        /// A post-quantum public key has to fit into a single storage value together with its metadata:
+        /// UOV-Is-pkc needs 66,576 bytes, which is beyond <see cref="MaxStorageValueSize"/> and would otherwise
+        /// force a contract to split one key across several entries. The limit is 96 KiB, and it stays well
+        /// within the largest item the VM can hold, so that a contract can read the value back.
+        /// </remarks>
+        public const int MaxStorageValueSizeFromIara = 98304;
+
+        /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Storage.GetContext.
         /// Gets the storage context for the current contract.
         /// </summary>
@@ -113,11 +124,11 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 12200)]
         protected internal StorageContext GetStorageContext()
         {
-            ContractState contract = NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!)
+            int contractId = NativeContract.ContractManagement.GetContractId(SnapshotCache, CurrentScriptHash!)
                 ?? throw new InvalidOperationException("This method can only be called by a deployed contract.");
             return new StorageContext
             {
-                Id = contract.Id,
+                Id = contractId,
                 IsReadOnly = false
             };
         }
@@ -130,11 +141,11 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 11933)]
         protected internal StorageContext GetReadOnlyContext()
         {
-            ContractState contract = NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!)
+            int contractId = NativeContract.ContractManagement.GetContractId(SnapshotCache, CurrentScriptHash!)
                 ?? throw new InvalidOperationException("This method can only be called by a deployed contract.");
             return new StorageContext
             {
-                Id = contract.Id,
+                Id = contractId,
                 IsReadOnly = true
             };
         }
@@ -304,8 +315,14 @@ namespace Neo.SmartContract
         {
             if (key.Length > MaxStorageKeySize)
                 throw new ArgumentException($"Key length {key.Length} exceeds maximum allowed size of {MaxStorageKeySize} bytes.", nameof(key));
+            // The hardfork only has to be consulted when the value is beyond the legacy limit, which keeps
+            // the common path of small writes free of the hardfork lookup.
             if (value.Length > MaxStorageValueSize)
-                throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {MaxStorageValueSize} bytes.", nameof(value));
+            {
+                int maxValueSize = IsHardforkEnabled(Hardfork.HF_Iara) ? MaxStorageValueSizeFromIara : MaxStorageValueSize;
+                if (value.Length > maxValueSize)
+                    throw new ArgumentException($"Value length {value.Length} exceeds maximum allowed size of {maxValueSize} bytes.", nameof(value));
+            }
             if (context.IsReadOnly) throw new ArgumentException("StorageContext is read-only", nameof(context));
 
             StorageKey skey = new()
