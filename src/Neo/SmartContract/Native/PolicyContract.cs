@@ -575,7 +575,7 @@ namespace Neo.SmartContract.Native
 
         internal async ContractTask<bool> BlockAccountInternal(ApplicationEngine engine, UInt160 account)
         {
-            if (IsNative(account)) throw new InvalidOperationException("Cannot block a native contract.");
+            if (IsNative(engine, account)) throw new InvalidOperationException("Cannot block a native contract.");
 
             var key = CreateStorageKey(Prefix_BlockedAccount, account);
 

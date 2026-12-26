@@ -25,10 +25,10 @@ namespace Neo.Network.P2P.Payloads
     {
         // The invocation and verification scripts of every witness, whether it belongs to a transaction, a
         // block header or an extensible payload, are bounded by these limits from HF_Iara. 2 KiB holds the
-        // 1,283-byte push of a Falcon-padded-1024 signature and the 60-byte SmartAccount proxy script (or a
-        // standalone Falcon verification script). Larger keys, such as the 66,576-byte UOV-Is-pkc public key,
-        // are stored on-chain inside a SmartAccount controller verification script and authorized via the
-        // fixed 60-byte proxy script.
+        // 1,283-byte push of a Falcon-padded-1024 signature and the roughly 1,879-byte Falcon verification
+        // script that embeds the public key, so a Falcon account needs no deployed contract. A key too large
+        // for the verification script, such as the 66,576-byte UOV-Is-pkc public key, is registered on-chain
+        // instead and the account is a deployed contract used as the signer.
         public const int MaxInvocationScript = 2048;
         public const int MaxVerificationScript = 2048;
 

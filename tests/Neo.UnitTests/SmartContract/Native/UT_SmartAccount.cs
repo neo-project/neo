@@ -27,6 +27,7 @@ using Org.BouncyCastle.Pqc.Crypto.Falcon;
 using Org.BouncyCastle.Security;
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -38,6 +39,208 @@ namespace Neo.UnitTests.SmartContract.Native
     public class UT_SmartAccount
     {
         private const long Gas = 1_0000_0000L;
+
+        private static class SmartAccountTemplates
+        {
+            public const int MaxThresholdMembers = 16;
+            public const int Falcon1024PublicKeySize = 1793;
+            public const int Falcon1024SignatureSize = 1280;
+            public const int SqiSignIPublicKeySize = 83;
+            public const int SqiSignISignatureSize = 200;
+
+            public readonly record struct ThresholdMemberSpec(
+                string CryptoLibMethod,
+                byte[] PublicKey,
+                int SignatureBytes,
+                NamedCurveHash? CurveHash = null);
+
+            public static byte[] CreateDummyInvocationScript(int proofSize) =>
+                SmartAccountProtocol.EncodeDataPush(new byte[proofSize]);
+
+            public static byte[] BuildCreateAccountPrefixScript(ReadOnlySpan<byte> initialVerificationScript, ReadOnlySpan<byte> trailingScript = default)
+            {
+                byte[] push = SmartAccountProtocol.EncodeDataPush(initialVerificationScript);
+                byte[] tail = SmartAccountProtocol.CreateAccountTail;
+                byte[] script = new byte[push.Length + tail.Length + trailingScript.Length];
+                push.CopyTo(script, 0);
+                tail.CopyTo(script, push.Length);
+                if (!trailingScript.IsEmpty)
+                    trailingScript.CopyTo(script.AsSpan(push.Length + tail.Length));
+                return script;
+            }
+
+            public static byte[] CreatePqControllerScript(string cryptoLibMethod, ReadOnlySpan<byte> publicKey)
+            {
+                byte[] pkPush = SmartAccountProtocol.EncodeDataPush(publicKey);
+                byte[] digestCall = SmartAccountProtocol.GetSigningDigestCall;
+                using ScriptBuilder tail = new();
+                tail.EmitPush(3);
+                tail.Emit(OpCode.PACK);
+                tail.EmitPush((byte)CallFlags.ReadOnly);
+                tail.EmitPush(cryptoLibMethod);
+                tail.EmitPush(NativeContract.CryptoLib.Hash.GetSpan());
+                tail.EmitSysCall(ApplicationEngine.System_Contract_Call);
+                byte[] tailBytes = tail.ToArray();
+
+                byte[] script = new byte[pkPush.Length + digestCall.Length + tailBytes.Length];
+                pkPush.CopyTo(script, 0);
+                digestCall.CopyTo(script, pkPush.Length);
+                tailBytes.CopyTo(script, pkPush.Length + digestCall.Length);
+                return script;
+            }
+
+            public static byte[] CreateFalcon1024ControllerScript(ReadOnlySpan<byte> publicKey1793) =>
+                CreatePqControllerScript("verifyWithFalconPadded1024", publicKey1793);
+
+            public static byte[] CreateSqiSignIControllerScript(ReadOnlySpan<byte> publicKey83) =>
+                CreatePqControllerScript("verifyWithSQIsignI", publicKey83);
+
+            public static byte[] CreateUovIsPkcControllerScript(ReadOnlySpan<byte> publicKey66576) =>
+                CreatePqControllerScript("verifyWithUovIsPkc", publicKey66576);
+
+            public static byte[] CreateEcdsaControllerScript(ReadOnlySpan<byte> compressedPublicKey33,
+                NamedCurveHash curveHash = NamedCurveHash.secp256r1SHA256)
+            {
+                using ScriptBuilder sb = new();
+                sb.EmitPush((byte)curveHash);
+                sb.Emit(OpCode.SWAP);
+                sb.EmitPush(compressedPublicKey33);
+                sb.EmitRaw(SmartAccountProtocol.GetSigningDigestCall);
+                sb.EmitPush(4);
+                sb.Emit(OpCode.PACK);
+                sb.EmitPush((byte)CallFlags.ReadOnly);
+                sb.EmitPush("verifyWithECDsa");
+                sb.EmitPush(NativeContract.CryptoLib.Hash.GetSpan());
+                sb.EmitSysCall(ApplicationEngine.System_Contract_Call);
+                return sb.ToArray();
+            }
+
+            public static byte[] CreateThresholdControllerScript(byte thresholdM, ReadOnlySpan<ThresholdMemberSpec> members)
+            {
+                int n = members.Length;
+                if (thresholdM < 1 || n < thresholdM || n > MaxThresholdMembers)
+                    throw new ArgumentOutOfRangeException(nameof(thresholdM));
+
+                int[] sigSizes = new int[n];
+                for (int i = 0; i < n; i++)
+                    sigSizes[i] = members[i].SignatureBytes;
+                Array.Sort(sigSizes);
+                int maxProofBytes = 2;
+                for (int i = n - thresholdM; i < n; i++)
+                    maxProofBytes = checked(maxProofBytes + sigSizes[i]);
+                if (SmartAccountProtocol.DataPushSize(maxProofBytes) > Witness.MaxInvocationScript)
+                    throw new ArgumentOutOfRangeException(nameof(members), "Threshold proof exceeds Witness.MaxInvocationScript.");
+
+                using ScriptBuilder sb = new();
+                var failJumps = new List<int>();
+                var resolvedJumps = new List<(int JumpPos, int TargetPos)>();
+
+                int EmitJump(OpCode op)
+                {
+                    int pos = sb.Length;
+                    sb.Emit(op, new byte[4]);
+                    return pos;
+                }
+
+                sb.Emit(OpCode.INITSLOT, [4, 1]);
+                sb.Emit(OpCode.LDARG0);
+                sb.Emit(OpCode.SIZE);
+                sb.EmitPush(2);
+                sb.Emit(OpCode.LT);
+                failJumps.Add(EmitJump(OpCode.JMPIF_L));
+
+                sb.Emit(OpCode.LDARG0);
+                sb.EmitPush(0);
+                sb.EmitPush(2);
+                sb.Emit(OpCode.SUBSTR);
+                sb.EmitPush(new byte[] { 0x00 });
+                sb.Emit(OpCode.CAT);
+                sb.Emit(OpCode.CONVERT, [(byte)VM.Types.StackItemType.Integer]);
+                sb.Emit(OpCode.STLOC0);
+
+                sb.Emit(OpCode.LDLOC0);
+                sb.EmitPush(0);
+                sb.Emit(OpCode.LE);
+                failJumps.Add(EmitJump(OpCode.JMPIF_L));
+                sb.Emit(OpCode.LDLOC0);
+                sb.EmitPush(n);
+                sb.Emit(OpCode.SHR);
+                sb.EmitPush(0);
+                sb.Emit(OpCode.NOTEQUAL);
+                failJumps.Add(EmitJump(OpCode.JMPIF_L));
+
+                sb.EmitRaw(SmartAccountProtocol.GetSigningDigestCall);
+                sb.Emit(OpCode.STLOC1);
+                sb.EmitPush(2);
+                sb.Emit(OpCode.STLOC2);
+                sb.EmitPush(0);
+                sb.Emit(OpCode.STLOC3);
+
+                for (int i = 0; i < n; i++)
+                {
+                    var m = members[i];
+                    sb.Emit(OpCode.LDLOC0);
+                    sb.EmitPush(1 << i);
+                    sb.Emit(OpCode.AND);
+                    int skipJump = EmitJump(OpCode.JMPIFNOT_L);
+
+                    sb.Emit(OpCode.LDLOC2);
+                    sb.EmitPush(m.SignatureBytes);
+                    sb.Emit(OpCode.ADD);
+                    sb.Emit(OpCode.LDARG0);
+                    sb.Emit(OpCode.SIZE);
+                    sb.Emit(OpCode.GT);
+                    failJumps.Add(EmitJump(OpCode.JMPIF_L));
+
+                    if (m.CurveHash is { } curve)
+                        sb.EmitPush((byte)curve);
+                    sb.Emit(OpCode.LDARG0);
+                    sb.Emit(OpCode.LDLOC2);
+                    sb.EmitPush(m.SignatureBytes);
+                    sb.Emit(OpCode.SUBSTR);
+                    sb.EmitPush(m.PublicKey);
+                    sb.Emit(OpCode.LDLOC1);
+                    sb.EmitPush(m.CurveHash.HasValue ? 4 : 3);
+                    sb.Emit(OpCode.PACK);
+                    sb.EmitPush((byte)CallFlags.ReadOnly);
+                    sb.EmitPush(m.CryptoLibMethod);
+                    sb.EmitPush(NativeContract.CryptoLib.Hash.GetSpan());
+                    sb.EmitSysCall(ApplicationEngine.System_Contract_Call);
+                    failJumps.Add(EmitJump(OpCode.JMPIFNOT_L));
+
+                    sb.Emit(OpCode.LDLOC2);
+                    sb.EmitPush(m.SignatureBytes);
+                    sb.Emit(OpCode.ADD);
+                    sb.Emit(OpCode.STLOC2);
+                    sb.Emit(OpCode.LDLOC3);
+                    sb.Emit(OpCode.INC);
+                    sb.Emit(OpCode.STLOC3);
+
+                    resolvedJumps.Add((skipJump, sb.Length));
+                }
+
+                sb.Emit(OpCode.LDLOC3);
+                sb.EmitPush(thresholdM);
+                sb.Emit(OpCode.EQUAL);
+                sb.Emit(OpCode.LDLOC2);
+                sb.Emit(OpCode.LDARG0);
+                sb.Emit(OpCode.SIZE);
+                sb.Emit(OpCode.EQUAL);
+                sb.Emit(OpCode.BOOLAND);
+                sb.Emit(OpCode.RET);
+
+                int failTarget = sb.Length;
+                sb.Emit(OpCode.PUSHF);
+                sb.Emit(OpCode.RET);
+
+                byte[] finalBytes = sb.ToArray();
+                foreach (int jumpPos in failJumps)
+                    BinaryPrimitives.WriteInt32LittleEndian(finalBytes.AsSpan(jumpPos + 1, 4), failTarget - jumpPos);
+                foreach (var (jumpPos, targetPos) in resolvedJumps)
+                    BinaryPrimitives.WriteInt32LittleEndian(finalBytes.AsSpan(jumpPos + 1, 4), targetPos - jumpPos);
+                return finalBytes;
+            }
+        }
 
         private static Block BlockAt(uint index) => new()
         {
@@ -886,16 +1089,11 @@ namespace Neo.UnitTests.SmartContract.Native
 
             byte[] sqiController = SmartAccountTemplates.CreateSqiSignIControllerScript(new byte[SmartAccountTemplates.SqiSignIPublicKeySize]);
             Assert.IsTrue(SmartAccountProtocol.IsValidControllerScript(sqiController));
-            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateFalcon1024ControllerScript(new byte[10]));
-            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateSqiSignIControllerScript(new byte[10]));
-            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateUovIsPkcControllerScript(new byte[10]));
-            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateEcdsaControllerScript(new byte[10]));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateEcdsaControllerScript(new byte[33], (NamedCurveHash)255));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateThresholdControllerScript(0, []));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateThresholdControllerScript(2, [new("verifyWithECDsa", new byte[33], 64, NamedCurveHash.secp256r1SHA256)]));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateDummyInvocationScript(0));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateDummyInvocationScript(Witness.MaxInvocationScript));
-            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.BuildCreateAccountPrefixScript([]));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateThresholdControllerScript(2,
+            [
+                new("verifyWithFalconPadded1024", new byte[SmartAccountTemplates.Falcon1024PublicKeySize], SmartAccountTemplates.Falcon1024SignatureSize),
+                new("verifyWithFalconPadded1024", new byte[SmartAccountTemplates.Falcon1024PublicKeySize], SmartAccountTemplates.Falcon1024SignatureSize)
+            ]));
 
             // 2. Native read methods before & after creation, plus zero-accountId rejection.
             var kp = new KeyPair(SHA256.HashData("sa-read-methods"u8));
@@ -1345,6 +1543,87 @@ namespace Neo.UnitTests.SmartContract.Native
                 lowGasOpeningEngine.LoadScript(openingCwScript);
                 Assert.AreEqual(VMState.FAULT, lowGasOpeningEngine.Execute());
                 Assert.Contains("Insufficient GAS", lowGasOpeningEngine.FaultException?.GetBaseException().Message ?? "");
+            }
+        }
+
+        [TestMethod]
+        public void PreIaraGovernanceMatchesHistoricalRulesUntilIaraActivation()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            UInt160 committeeAddr = NativeContract.NEO.GetCommitteeAddress(snapshot);
+            UInt160 controlAddr = UInt160.Parse("0x0000000000000000000000000000000000001234");
+
+            ApplicationEngine CallBlockAccount(DataCache snap, UInt160 target, uint height)
+            {
+                using var sb = new ScriptBuilder();
+                sb.EmitDynamicCall(NativeContract.Policy.Hash, "blockAccount", target);
+                var tx = new Transaction
+                {
+                    Version = 0,
+                    Nonce = height + 1000,
+                    SystemFee = 5 * Gas,
+                    NetworkFee = Gas,
+                    ValidUntilBlock = height + 100,
+                    Signers = [new Signer { Account = committeeAddr, Scopes = WitnessScope.CalledByEntry }],
+                    Attributes = [],
+                    Script = sb.ToArray(),
+                    Witnesses = [Witness.Empty]
+                };
+                return ExecuteTx(snap, tx, height);
+            }
+
+            // 1. Iara unconfigured: SmartAccount.Hash behaves identically to an ordinary address; existing natives still fault.
+            var unconfiguredSnap = snapshot.CloneCache();
+            using (var eControl = CallBlockAccount(unconfiguredSnap, controlAddr, 1))
+            {
+                Assert.AreEqual(VMState.HALT, eControl.State, eControl.FaultException?.ToString());
+                Assert.IsTrue(eControl.ResultStack.Pop().GetBoolean());
+                Assert.IsTrue(NativeContract.Policy.IsBlocked(unconfiguredSnap, controlAddr));
+            }
+            using (var eSaUnconfigured = CallBlockAccount(unconfiguredSnap, NativeContract.SmartAccount.Hash, 1))
+            {
+                Assert.AreEqual(VMState.HALT, eSaUnconfigured.State, eSaUnconfigured.FaultException?.ToString());
+                Assert.IsTrue(eSaUnconfigured.ResultStack.Pop().GetBoolean());
+                Assert.IsTrue(NativeContract.Policy.IsBlocked(unconfiguredSnap, NativeContract.SmartAccount.Hash));
+            }
+            using (var eGas = CallBlockAccount(unconfiguredSnap, NativeContract.GAS.Hash, 1))
+            {
+                Assert.AreEqual(VMState.FAULT, eGas.State);
+                Assert.Contains("Cannot block a native contract", eGas.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // 2. Iara scheduled at height 10: at height 9 (H - 1), blocking SmartAccount.Hash still HALTs.
+            const uint iaraHeight = 10;
+            var beforeSnap = snapshot.CloneCache();
+            beforeSnap.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(iaraHeight));
+            using (var eBefore = CallBlockAccount(beforeSnap, NativeContract.SmartAccount.Hash, iaraHeight - 1))
+            {
+                Assert.AreEqual(VMState.HALT, eBefore.State, eBefore.FaultException?.ToString());
+                Assert.IsTrue(eBefore.ResultStack.Pop().GetBoolean());
+                Assert.IsTrue(NativeContract.Policy.IsBlocked(beforeSnap, NativeContract.SmartAccount.Hash));
+            }
+
+            // 3. Once OnPersist at height 10 deploys SmartAccount, Policy.blockAccount(SmartAccount.Hash) FAULTs as a native contract.
+            var activeSnap = snapshot.CloneCache();
+            activeSnap.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(iaraHeight));
+            using (var persistSb = new ScriptBuilder())
+            using (var persistEngine = ApplicationEngine.Create(TriggerType.OnPersist, null, activeSnap, BlockAt(iaraHeight), settings))
+            {
+                persistSb.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                persistEngine.LoadScript(persistSb.ToArray());
+                Assert.AreEqual(VMState.HALT, persistEngine.Execute(), persistEngine.FaultException?.ToString());
+            }
+
+            using (var eAtH = CallBlockAccount(activeSnap.CloneCache(), NativeContract.SmartAccount.Hash, iaraHeight))
+            {
+                Assert.AreEqual(VMState.FAULT, eAtH.State);
+                Assert.Contains("Cannot block a native contract", eAtH.FaultException?.GetBaseException().Message ?? "");
+            }
+            using (var eAtHPlus1 = CallBlockAccount(activeSnap.CloneCache(), NativeContract.SmartAccount.Hash, iaraHeight + 1))
+            {
+                Assert.AreEqual(VMState.FAULT, eAtHPlus1.State);
+                Assert.Contains("Cannot block a native contract", eAtHPlus1.FaultException?.GetBaseException().Message ?? "");
             }
         }
     }

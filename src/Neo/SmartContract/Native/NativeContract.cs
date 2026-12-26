@@ -512,6 +512,23 @@ namespace Neo.SmartContract.Native
             return s_contractsDictionary.ContainsKey(hash);
         }
 
+        internal static bool IsNative(ApplicationEngine engine, UInt160 hash)
+        {
+            if (!s_contractsDictionary.TryGetValue(hash, out var contract))
+                return false;
+            return contract != SmartAccount || engine.IsHardforkEnabled(Hardfork.HF_Iara);
+        }
+
+        internal static bool IsNative(UInt160 hash, ProtocolSettings settings, IReadOnlyStore? snapshot, uint blockHeight)
+        {
+            if (!s_contractsDictionary.TryGetValue(hash, out var contract))
+                return false;
+            return contract != SmartAccount
+                || (snapshot is null
+                    ? settings.IsHardforkEnabled(Hardfork.HF_Iara, blockHeight)
+                    : PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, blockHeight));
+        }
+
         internal virtual ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardFork)
         {
             return ContractTask.CompletedTask;

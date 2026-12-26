@@ -314,13 +314,18 @@ namespace Neo.SmartContract
         {
             fee = 0;
             if (witness is null) return false;
+            uint candidateHeight = 0;
+            if (snapshot is not null)
+            {
+                uint parentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+                if (parentHeight == uint.MaxValue) return false;
+                candidateHeight = parentHeight + 1;
+            }
             if (verifiable is Transaction
                 && SmartAccountProtocol.IsProxyVerificationScript(witness.VerificationScript.Span, out _))
             {
                 if (snapshot is null) return false;
-                uint parentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
-                if (parentHeight == uint.MaxValue) return false;
-                if (!SmartAccount.ProxyServiceReady(settings, snapshot, parentHeight + 1)
+                if (!SmartAccount.ProxyServiceReady(settings, snapshot, candidateHeight)
                     || !SmartAccountProtocol.TryReadSingleDataPush(witness.InvocationScript, Witness.MaxInvocationScript, out var proof)
                     || proof.IsEmpty)
                     return false;
@@ -334,7 +339,7 @@ namespace Neo.SmartContract
             {
                 return false;
             }
-            using (ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, verifiable, snapshot.CloneCache(), null, settings, datoshi))
+            using (ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, verifiable, snapshot?.CloneCache()!, null, settings, datoshi))
             {
                 if (witness.VerificationScript.Length == 0)
                 {
@@ -347,7 +352,7 @@ namespace Neo.SmartContract
                 }
                 else
                 {
-                    if (NativeContract.IsNative(hash)) return false;
+                    if (NativeContract.IsNative(hash, settings, snapshot, candidateHeight)) return false;
                     if (hash != witness.ScriptHash) return false;
                     Script verificationScript;
                     try
