@@ -253,8 +253,7 @@ namespace Neo.UnitTests.SmartContract
             long before = Run(Syscall(ApplicationEngine.System_Runtime_CurrentSigners), Settings(HuyaoHeight), 1_000_000, BlockAt(HuyaoHeight - 1)).Fee;
             long after = Run(Syscall(ApplicationEngine.System_Runtime_CurrentSigners), Settings(HuyaoHeight), 1_000_000, BlockAt(HuyaoHeight)).Fee;
 
-            // The per-reference charge is applied at both heights; only the base syscall price changes.
-            Assert.AreEqual(LegacyDatoshi(1 << 4) + HuyaoDatoshi(2892), before);
+            Assert.AreEqual(LegacyDatoshi(1 << 4), before);
             // No container, so a single Null is pushed: 2892 per reference + 18429.
             Assert.AreEqual(HuyaoDatoshi(2892 + 18429), after);
         }

@@ -199,7 +199,7 @@ namespace Neo.SmartContract
         public static readonly InteropDescriptor System_Runtime_CurrentSigners = Register("System.Runtime.CurrentSigners", nameof(RuntimeCurrentSigners), 1 << 4, CallFlags.None, stateLess: true);
 
         /// <summary>
-        /// The price of System.Runtime.CurrentSigners per reference pushed onto the stack,
+        /// The price of System.Runtime.CurrentSigners per reference pushed onto the stack since Huyao hardfork,
         /// in the unit of 1e-11 GAS.
         /// </summary>
         private const long CurrentSignersPricePerRef = 2892;
@@ -601,8 +601,14 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
-            var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
-            AddFemtoGas(price * _execFeeFactor, false);
+            // Note (#4941): TestNet block 3,953,517, tx
+            // 0xed1d5081dcef12d2c437ae8566d8040cf0a475e7e354c9acbd0f674a372106f8
+            // HALTs with this gate but FAULTs when the per-reference fee is always charged.
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+            {
+                var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
+                AddFemtoGas(price * _execFeeFactor, false);
+            }
         }
 
         private static bool CheckItemType(StackItem item, ContractParameterType type)
