@@ -25,6 +25,26 @@ namespace Neo.SmartContract
 {
     partial class ApplicationEngine
     {
+        private Dictionary<(int Slot, UInt160 AccountId, ulong AccountVersion), bool>? _proxyWitnessLivenessCache;
+        private HashSet<(int Slot, UInt160 AccountId)>? _proxyWitnessFreeLiveUsed;
+
+        internal bool TryGetProxyWitnessCache(int slot, UInt160 accountId, ulong accountVersion, out bool valid)
+        {
+            if (_proxyWitnessLivenessCache is not null
+                && _proxyWitnessLivenessCache.TryGetValue((slot, accountId, accountVersion), out valid))
+                return true;
+            valid = false;
+            return false;
+        }
+
+        internal void SetProxyWitnessCache(int slot, UInt160 accountId, ulong accountVersion, bool valid)
+        {
+            (_proxyWitnessLivenessCache ??= new())[(slot, accountId, accountVersion)] = valid;
+        }
+
+        internal bool TryConsumeFreeLiveWitnessCheck(int slot, UInt160 accountId) =>
+            (_proxyWitnessFreeLiveUsed ??= new()).Add((slot, accountId));
+
         /// <summary>
         /// The maximum length of event name.
         /// </summary>
@@ -330,41 +350,86 @@ namespace Neo.SmartContract
         private bool CheckWitnessInternal(UInt160 hash, out int rulesCount)
         {
             rulesCount = 0;
+            bool saActive = IsHardforkEnabled(Hardfork.HF_Iara);
+            if (saActive && hash == NativeContract.SmartAccount.Hash)
+                return false;
             if (hash.Equals(CallingScriptHash)) return true;
 
             if (ScriptContainer is Transaction tx)
             {
-                Signer[] signers;
+                Transaction? authTx;
                 OracleResponse? response = tx.GetAttribute<OracleResponse>();
                 if (response is null)
                 {
-                    signers = tx.Signers;
+                    authTx = tx;
                 }
                 else
                 {
-                    OracleRequest request = NativeContract.Oracle.GetRequest(SnapshotCache, response.Id)!;
-                    signers = NativeContract.Ledger.GetTransaction(SnapshotCache, request.OriginalTxid)!.Signers;
+                    OracleRequest? request = NativeContract.Oracle.GetRequest(SnapshotCache, response.Id);
+                    authTx = request is null ? null : NativeContract.Ledger.GetTransaction(SnapshotCache, request.OriginalTxid);
                 }
-                Signer? signer = signers.FirstOrDefault(p => p.Account.Equals(hash));
+                if (authTx?.Signers is not { } signers) return false;
+                Signer? signer = null;
+                int slot = -1;
+                for (int i = 0; i < signers.Length; i++)
+                {
+                    if (signers[i].Account.Equals(hash))
+                    {
+                        signer = signers[i];
+                        slot = i;
+                        break;
+                    }
+                }
                 if (signer is null) return false;
+                bool scopeAllowed = false;
+                bool scopeMatched = false;
                 foreach (WitnessRule rule in signer.GetScopeRules())
                 {
                     if (rule.Condition.Match(this))
-                        return rule.Action == WitnessRuleAction.Allow;
+                    {
+                        scopeAllowed = rule.Action == WitnessRuleAction.Allow;
+                        scopeMatched = true;
+                        break;
+                    }
                 }
-                if (signer.Scopes.HasFlag(WitnessScope.WitnessRules))
+                if (!scopeMatched && signer.Scopes.HasFlag(WitnessScope.WitnessRules))
                 {
                     for (int i = 0; i < signer.Rules!.Length; i++)
                     {
                         if (signer.Rules[i].Condition.Match(this))
                         {
                             rulesCount = i + 1;
-                            return signer.Rules[i].Action == WitnessRuleAction.Allow;
+                            scopeAllowed = signer.Rules[i].Action == WitnessRuleAction.Allow;
+                            scopeMatched = true;
+                            break;
                         }
                     }
-                    rulesCount = signer.Rules.Length;
+                    if (!scopeMatched) rulesCount = signer.Rules.Length;
                 }
-                return false;
+                if (!scopeAllowed) return false;
+                if (saActive)
+                {
+                    bool isOracleResponse = response is not null;
+                    if (authTx.Witnesses is not null && slot >= 0 && slot < authTx.Witnesses.Length
+                        && SmartAccountProtocol.IsProxyVerificationScript(authTx.Witnesses[slot].VerificationScript.Span, out UInt160 saId))
+                    {
+                        bool isUnsignedDryRun = Trigger == TriggerType.Application
+                            && !isOracleResponse
+                            && PersistingBlock is null
+                            && authTx.Witnesses[slot].InvocationScript.IsEmpty;
+                        if (!isUnsignedDryRun
+                            && !NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(this, authTx, isOracleResponse, slot, saId))
+                        {
+                            return false;
+                        }
+                    }
+                    else if ((isOracleResponse || PersistingBlock is not null)
+                        && NativeContract.SmartAccount.IsRegisteredProxyAddress(SnapshotCache, hash))
+                    {
+                        return false;
+                    }
+                }
+                return true;
             }
 
             // If we don't have the ScriptContainer, we consider that there are no script hashes for verifying

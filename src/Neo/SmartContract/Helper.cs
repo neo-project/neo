@@ -314,6 +314,17 @@ namespace Neo.SmartContract
         {
             fee = 0;
             if (witness is null) return false;
+            if (verifiable is Transaction
+                && SmartAccountProtocol.IsProxyVerificationScript(witness.VerificationScript.Span, out _))
+            {
+                if (snapshot is null) return false;
+                uint parentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+                if (parentHeight == uint.MaxValue) return false;
+                if (!SmartAccount.ProxyServiceReady(settings, snapshot, parentHeight + 1)
+                    || !SmartAccountProtocol.TryReadSingleDataPush(witness.InvocationScript, Witness.MaxInvocationScript, out var proof)
+                    || proof.IsEmpty)
+                    return false;
+            }
             Script invocationScript;
             try
             {
