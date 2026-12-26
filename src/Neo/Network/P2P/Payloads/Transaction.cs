@@ -194,6 +194,7 @@ namespace Neo.Network.P2P.Payloads
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
             if (count == 0) return [];
+            if (count == 1) return [TransactionAttribute.DeserializeFrom(ref reader)];
             TransactionAttribute[] attributes = new TransactionAttribute[count];
             HashSet<TransactionAttributeType> hashset = new();
             for (int i = 0; i < count; i++)
