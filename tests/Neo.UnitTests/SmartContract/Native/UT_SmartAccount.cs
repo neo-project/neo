@@ -1483,7 +1483,8 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // Controller returning Integer(1) instead of Boolean(true), or two Booleans, must fail verification.
+            // Controller returning Integer(1) instead of Boolean(true), two Booleans, zero items, Null,
+            // uncaught THROW, or ABORT must fail verification; a subroutine CALL returning true must succeed.
             byte[] intOneController = [(byte)OpCode.DROP, (byte)OpCode.PUSH1];
             UInt160 intOneId = SmartAccountProtocol.GetAccountId(intOneController);
             UInt160 intOneProxy = SmartAccountProtocol.GetAccountAddress(intOneId);
@@ -1500,15 +1501,41 @@ namespace Neo.UnitTests.SmartContract.Native
                 _ => [0x01], version: 0);
             Assert.AreEqual(VerifyResult.Invalid, twoBoolTx.VerifyStateDependent(settings, snapshot, new(), []));
 
-            // Direct VerifyControllerScript guard branches (empty, no container, bad script).
+            foreach (byte[] badController in new byte[][]
+            {
+                [(byte)OpCode.DROP],
+                [(byte)OpCode.DROP, (byte)OpCode.PUSHNULL],
+                [(byte)OpCode.DROP, (byte)OpCode.PUSH1, (byte)OpCode.THROW],
+                [(byte)OpCode.DROP, (byte)OpCode.ABORT],
+            })
+            {
+                UInt160 badId = SmartAccountProtocol.GetAccountId(badController);
+                UInt160 badProxy = SmartAccountProtocol.GetAccountAddress(badId);
+                MintGas(snapshot, badProxy, 10 * Gas);
+                var badTx = BuildProxyTx(badProxy, badId, SmartAccountTemplates.BuildCreateAccountPrefixScript(badController),
+                    _ => [0x01], version: 0);
+                Assert.AreEqual(VerifyResult.Invalid, badTx.VerifyStateDependent(settings, snapshot, new(), []));
+            }
+
+            // Controller using an internal CALL subroutine returns true cleanly through ContractTask awaiting.
+            // Layout: DROP (1B), CALL +3 (2B -> offset 4), RET (1B), PUSHT (1B), RET (1B).
+            byte[] callSubController = [(byte)OpCode.DROP, (byte)OpCode.CALL, 3, (byte)OpCode.RET, (byte)OpCode.PUSHT, (byte)OpCode.RET];
+            UInt160 callSubId = SmartAccountProtocol.GetAccountId(callSubController);
+            UInt160 callSubProxy = SmartAccountProtocol.GetAccountAddress(callSubId);
+            MintGas(snapshot, callSubProxy, 10 * Gas);
+            var callSubTx = BuildProxyTx(callSubProxy, callSubId, SmartAccountTemplates.BuildCreateAccountPrefixScript(callSubController),
+                _ => [0x01], version: 0);
+            Assert.AreEqual(VerifyResult.Succeed, callSubTx.VerifyStateDependent(settings, snapshot, new(), []));
+
+            // Direct VerifyControllerScriptAsync guard branches (empty, no container, bad script).
             using (var guardEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), BlockAt(3), settings, 0))
             {
-                Assert.IsFalse(SmartAccount.VerifyControllerScript(guardEngine, accountId, 1UL, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }));
-                Assert.IsFalse(SmartAccount.VerifyControllerScript(guardEngine, accountId, 1UL, controller, new byte[] { 1 }));
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, 1UL, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, 1UL, controller, new byte[] { 1 }).GetAwaiter().GetResult());
             }
             using (var badScriptEngine = ApplicationEngine.Create(TriggerType.Application, openTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
-                Assert.IsFalse(SmartAccount.VerifyControllerScript(badScriptEngine, accountId, 1UL, new byte[] { 0xff }, new byte[] { 1 }));
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(badScriptEngine, accountId, 1UL, new byte[] { 0xff }, new byte[] { 1 }).GetAwaiter().GetResult());
             }
 
             // 4. OracleResponse callbacks follow standard CheckWitness semantics (original tx signers & scopes).
@@ -1664,10 +1691,8 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsGreaterThan(0L, verifyFee);
             Assert.IsFalse(signedTx.VerifyWitness(settings, snapshot, proxyAddress, signedTx.Witnesses[0], verifyFee / 2, out _));
 
-            // 3. Exact-remaining-gas boundary: TryGetRemainingGas returns false when zero gas remains.
-            using var exactGasEngine = ApplicationEngine.Create(TriggerType.Verification, signedTx, snapshot.CloneCache(), persistingBlock: null, settings, 0);
-            Assert.IsFalse(exactGasEngine.TryGetRemainingGas(Neo.SmartContract.Helper.MaxVerificationGas, out long remaining));
-            Assert.AreEqual(0L, remaining);
+            // 3. Zero-gas boundary: VerifyWitness fails when zero gas is available.
+            Assert.IsFalse(signedTx.VerifyWitness(settings, snapshot, proxyAddress, signedTx.Witnesses[0], 0, out _));
         }
 
         [TestMethod]

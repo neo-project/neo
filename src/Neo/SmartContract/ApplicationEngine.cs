@@ -495,26 +495,6 @@ namespace Neo.SmartContract
                 throw new InvalidOperationException("Insufficient GAS.");
         }
 
-        internal bool TryGetRemainingGas(long maxGas, out long remainingDatoshi)
-        {
-            BigInteger remainingFemto = _feeAmount - _feeConsumed;
-            if (remainingFemto <= 0)
-            {
-                remainingDatoshi = 0;
-                return false;
-            }
-            BigInteger unit = FeeFactor * OpcodePriceMultiplier;
-            BigInteger ceilDatoshi = (remainingFemto + unit - 1) / unit;
-            remainingDatoshi = (long)BigInteger.Min(ceilDatoshi, maxGas);
-            return true;
-        }
-
-        internal void ChargeChildFee(ApplicationEngine child)
-        {
-            if (child._feeConsumed > 0)
-                AddFemtoGas(child._feeConsumed, false);
-        }
-
         protected override void OnFault(Exception ex)
         {
             FaultException = ex;
@@ -597,6 +577,33 @@ namespace Neo.SmartContract
             var contextNew = CallContractInternal(hash, method, CallFlags.All, true, args);
             var state = contextNew.GetState<ExecutionContextState>();
             state.NativeCallingScriptHash = callingScriptHash;
+            ContractTask<T> task = new();
+            contractTasks.Add(contextNew, task.GetAwaiter());
+            return task;
+        }
+
+        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, ReadOnlyMemory<byte> script, CallFlags callFlags, params StackItem[] args)
+        {
+            if ((callFlags & ~CallFlags.All) != 0)
+                throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
+
+            BigInteger loadFee = GetSysCallPrice(System_Runtime_LoadScript);
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                loadFee += LoadScriptPricePerByte * script.Length * _execFeeFactor;
+            AddFemtoGas(loadFee, false);
+
+            Script parsedScript = new(script, true);
+            ExecutionContext currentContext = CurrentContext!;
+            CallFlags callingFlags = currentContext.GetState<ExecutionContextState>().CallFlags;
+            ExecutionContext contextNew = LoadScript(parsedScript, rvcount: 1, configureState: p =>
+            {
+                p.CallingContext = currentContext;
+                p.NativeCallingScriptHash = callingScriptHash;
+                p.CallFlags = callFlags & callingFlags & CallFlags.ReadOnly;
+                p.CallType = ExecutionContextCallType.LoadedScript;
+            });
+            for (int i = args.Length - 1; i >= 0; i--)
+                contextNew.EvaluationStack.Push(args[i]);
             ContractTask<T> task = new();
             contractTasks.Add(contextNew, task.GetAwaiter());
             return task;
@@ -993,21 +1000,11 @@ namespace Neo.SmartContract
 
         public T GetState<T>(Func<T> factory) where T : notnull
         {
-            if (states is null)
-            {
-                T state = factory();
-                SetState(state);
-                return state;
-            }
-            else
-            {
-                if (!states.TryGetValue(typeof(T), out object? state))
-                {
-                    state = factory();
-                    SetState(state);
-                }
+            if (states is not null && states.TryGetValue(typeof(T), out object? state))
                 return (T)state;
-            }
+            T value = factory();
+            SetState(value);
+            return value;
         }
 
         public void SetState<T>(T state) where T : notnull
