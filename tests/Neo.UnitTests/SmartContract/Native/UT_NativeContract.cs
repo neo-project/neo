@@ -401,6 +401,11 @@ namespace Neo.UnitTests.SmartContract.Native
             // all hardforks enabled.
             foreach (var ctr in NativeContract.Contracts)
             {
+                if (ctr == NativeContract.SmartAccount)
+                {
+                    Assert.IsNull(NativeContract.ContractManagement.GetContract(snapshot, ctr.Hash));
+                    continue;
+                }
                 var state = Call_GetContract(snapshot, ctr.Hash, persistingBlock);
                 Assert.AreEqual(_nativeStates[ctr.Name], state.ToJson().ToString(), message: $"{ctr.Name} is wrong: {state.ToJson().ToString()}");
             }

@@ -509,6 +509,26 @@ namespace Neo.SmartContract
                 throw new InvalidOperationException("Insufficient GAS.");
         }
 
+        internal bool TryGetRemainingGas(long maxGas, out long remainingDatoshi)
+        {
+            BigInteger remainingFemto = _feeAmount - _feeConsumed;
+            if (remainingFemto <= 0)
+            {
+                remainingDatoshi = 0;
+                return false;
+            }
+            BigInteger unit = FeeFactor * OpcodePriceMultiplier;
+            BigInteger ceilDatoshi = (remainingFemto + unit - 1) / unit;
+            remainingDatoshi = (long)BigInteger.Min(ceilDatoshi, maxGas);
+            return true;
+        }
+
+        internal void ChargeChildFee(ApplicationEngine child)
+        {
+            if (child._feeConsumed > 0)
+                AddFemtoGas(child._feeConsumed, false);
+        }
+
         protected override void OnFault(Exception ex)
         {
             FaultException = ex;
