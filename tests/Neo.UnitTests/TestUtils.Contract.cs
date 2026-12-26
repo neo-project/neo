@@ -40,7 +40,14 @@ namespace Neo.UnitTests
                         }
                     ]
                 },
-                Permissions = [ContractPermission.DefaultPermission],
+                Permissions =
+                [
+                    new ContractPermission
+                    {
+                        Contract = ContractPermissionDescriptor.CreateWildcard(),
+                        Methods = WildcardContainer<string>.CreateWildcard()
+                    }
+                ],
                 Trusts = WildcardContainer<ContractPermissionDescriptor>.Create(),
                 Extra = null
             };
