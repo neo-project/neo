@@ -199,7 +199,7 @@ namespace Neo.SmartContract
         public static readonly InteropDescriptor System_Runtime_CurrentSigners = Register("System.Runtime.CurrentSigners", nameof(RuntimeCurrentSigners), 1 << 4, CallFlags.None, stateLess: true);
 
         /// <summary>
-        /// The price of System.Runtime.CurrentSigners per reference pushed onto the stack since Huyao hardfork,
+        /// The price of System.Runtime.CurrentSigners per reference pushed onto the stack,
         /// in the unit of 1e-11 GAS.
         /// </summary>
         private const long CurrentSignersPricePerRef = 2892;
