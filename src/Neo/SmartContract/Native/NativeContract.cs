@@ -512,12 +512,8 @@ namespace Neo.SmartContract.Native
             return s_contractsDictionary.ContainsKey(hash);
         }
 
-        internal static bool IsNative(ApplicationEngine engine, UInt160 hash)
-        {
-            if (!s_contractsDictionary.TryGetValue(hash, out var contract))
-                return false;
-            return contract != SmartAccount || engine.IsHardforkEnabled(Hardfork.HF_Iara);
-        }
+        internal static bool IsNative(ApplicationEngine engine, UInt160 hash) =>
+            IsNative(hash, engine.ProtocolSettings, engine.SnapshotCache, engine.GetPersistingIndex());
 
         internal static bool IsNative(UInt160 hash, ProtocolSettings settings, IReadOnlyStore? snapshot, uint blockHeight)
         {

@@ -1625,6 +1625,87 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual(VMState.FAULT, eAtHPlus1.State);
                 Assert.Contains("Cannot block a native contract", eAtHPlus1.FaultException?.GetBaseException().Message ?? "");
             }
+
+            // 4. NativeContract.IsNative hardfork helper and VerifyWitness guard coverage across null/pre-Iara/post-Iara snapshots.
+            Assert.IsFalse(NativeContract.IsNative(controlAddr, settings, null, 0));
+            Assert.IsTrue(NativeContract.IsNative(NativeContract.GAS.Hash, settings, null, 0));
+            Assert.AreEqual(settings.IsHardforkEnabled(Hardfork.HF_Iara, 0),
+                NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, null, 0));
+            Assert.IsFalse(NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, beforeSnap, iaraHeight - 1));
+            Assert.IsTrue(NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, activeSnap, iaraHeight));
+
+            // 5. Additional SmartAccount guard branches: non-Application trigger on mutating call, mismatched witness in CreateAccount,
+            //    and uninitialized Verify / live CheckWitness with missing or mismatched createAccount prefix.
+            var guardSnap = CreateIaraActivatedSnapshot(1);
+            var kpGuard = new KeyPair(SHA256.HashData("sa-extra-guards"u8));
+            byte[] cGuard = SmartAccountTemplates.CreateEcdsaControllerScript(kpGuard.PublicKey.EncodePoint(true));
+            UInt160 idGuard = SmartAccountProtocol.GetAccountId(cGuard);
+            UInt160 proxyGuard = SmartAccountProtocol.GetAccountAddress(idGuard);
+            MintGas(guardSnap, proxyGuard, 20 * Gas);
+
+            byte[] openGuardScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(cGuard);
+            using (var nonAppEngine = ApplicationEngine.Create(TriggerType.Verification, null, guardSnap.CloneCache(), persistingBlock: null, settings, 2 * Gas))
+            {
+                nonAppEngine.LoadScript(openGuardScript, configureState: p => p.CallFlags = CallFlags.All);
+                Assert.AreEqual(VMState.FAULT, nonAppEngine.Execute());
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, nonAppEngine.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // CreateAccount with Signers.Length != Witnesses.Length and with mismatched witness script -> SA_UNAUTHORIZED.
+            var mismatchLenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 801,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyGuard, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = openGuardScript,
+                Witnesses = []
+            };
+            using (var e = ExecuteTx(guardSnap.CloneCache(), mismatchLenTx, 2))
+                Assert.AreEqual(VMState.FAULT, e.State);
+
+            var wrongWitnessTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 802,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyGuard, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = openGuardScript,
+                Witnesses = [Witness.Empty]
+            };
+            using (var e = ExecuteTx(guardSnap.CloneCache(), wrongWitnessTx, 2))
+                Assert.AreEqual(VMState.FAULT, e.State);
+
+            var emptyProofWitnessTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 803,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyGuard, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = openGuardScript,
+                Witnesses = [new Witness { InvocationScript = ReadOnlyMemory<byte>.Empty, VerificationScript = SmartAccountProtocol.CreateProxyScript(idGuard) }]
+            };
+            using (var e = ExecuteTx(guardSnap.CloneCache(), emptyProofWitnessTx, 2))
+                Assert.AreEqual(VMState.FAULT, e.State);
+
+            // Uninitialized account with non-createAccount tx.Script fails both VerifyWitness and IsProxyWitnessLiveInSnapshot.
+            var noPrefixUninitTx = BuildProxyTx(proxyGuard, idGuard, [(byte)OpCode.PUSH1], _ => new byte[64], version: 0);
+            Assert.IsFalse(noPrefixUninitTx.VerifyWitnesses(settings, guardSnap, Gas));
+            using (var liveGuardEngine = ApplicationEngine.Create(TriggerType.Application, noPrefixUninitTx, guardSnap.CloneCache(), BlockAt(2), settings, Gas))
+            {
+                Assert.IsFalse(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(liveGuardEngine, noPrefixUninitTx, false, 0, idGuard));
+                Assert.IsFalse(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(liveGuardEngine, noPrefixUninitTx, false, -1, idGuard));
+                Assert.IsFalse(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(liveGuardEngine, noPrefixUninitTx, false, 0, UInt160.Zero));
+            }
         }
     }
 }
