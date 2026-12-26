@@ -305,8 +305,7 @@ namespace Neo.SmartContract.Native
                 GetMinimumDeploymentFee(engine.SnapshotCache)), true);
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
-            ContractManifest parsedManifest = ContractManifest.Parse(manifest.Span,
-                engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
+            ContractManifest parsedManifest = ContractManifest.Parse(manifest.Span);
             Script script = new(nef.Script, true);
             Helper.Check(script, parsedManifest.Abi);
             nef.Script = script;
@@ -399,8 +398,7 @@ namespace Neo.SmartContract.Native
                 if (manifest.Length == 0)
                     throw new ArgumentException($"Manifest length cannot be zero.");
 
-                var manifestNew = ContractManifest.Parse(manifest,
-                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
+                var manifestNew = ContractManifest.Parse(manifest);
                 if (manifestNew.Name != contract.Manifest.Name)
                     throw new InvalidOperationException("The name of the contract can't be changed.");
                 if (!manifestNew.IsValid(engine.Limits, contract.Hash))
