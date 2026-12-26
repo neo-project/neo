@@ -33,10 +33,10 @@ namespace Neo.UnitTests.Extensions
             UInt160 expected = "0x9f8f056a53e39585c7bb52886418c7bed83d126b";
 
             var accounts = NativeContract.GAS.GetAccounts(_system.StoreView);
-            var (Address, Balance) = accounts.FirstOrDefault();
+            var (address, balance) = accounts.FirstOrDefault();
 
-            Assert.AreEqual(expected, Address);
-            Assert.AreEqual(5200000000000000, Balance);
+            Assert.AreEqual(expected, address);
+            Assert.AreEqual(5200000000000000, balance);
         }
     }
 }
