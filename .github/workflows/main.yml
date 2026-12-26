@@ -8,6 +8,10 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   DOTNET_VERSION: 10.0.x
 
@@ -21,13 +25,39 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+    - name: Detect docs-only changes
+      id: changes
+      shell: bash
+      run: |
+        set -euo pipefail
+        docs_only=false
+        if [[ "${{ github.event_name }}" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+          changed_files=$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)
+          if [[ -n "$changed_files" ]] && ! grep -qivE '(^|/)[^/]*\.md$|^docs/|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$|^\.github/CODEOWNERS$' <<< "$changed_files"; then
+            docs_only=true
+            echo "Docs-only PR detected; skipping dependency scan."
+          fi
+        fi
+        echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
     - name: Setup .NET
+      if: steps.changes.outputs.docs_only != 'true'
       uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      if: steps.changes.outputs.docs_only != 'true'
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+        restore-keys: ${{ runner.os }}-nuget-
     - name: Restore
+      if: steps.changes.outputs.docs_only != 'true'
       run: dotnet restore
     - name: Scan for Vulnerable Dependencies
+      if: steps.changes.outputs.docs_only != 'true'
       run: dotnet list package --vulnerable --include-transitive
 
   Test:
@@ -44,37 +74,109 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
+      with:
+        fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+    - name: Detect docs-only changes
+      id: changes
+      shell: bash
+      run: |
+        set -euo pipefail
+        docs_only=false
+        if [[ "${{ github.event_name }}" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+          changed_files=$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)
+          if [[ -n "$changed_files" ]] && ! grep -qivE '(^|/)[^/]*\.md$|^docs/|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$|^\.github/CODEOWNERS$' <<< "$changed_files"; then
+            docs_only=true
+            echo "Docs-only PR detected; skipping build and tests."
+          fi
+        fi
+        echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
     - name: Setup .NET
+      if: steps.changes.outputs.docs_only != 'true'
       uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
     - name: Cache NuGet packages
-      uses: actions/cache@v5
+      if: steps.changes.outputs.docs_only != 'true'
+      uses: actions/cache@v6.1.0
       with:
         path: ~/.nuget/packages
         key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
         restore-keys: ${{ runner.os }}-nuget-
+    - name: Cache dotnet-coverage
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.dotnet/tools
+        key: ${{ runner.os }}-dotnet-coverage-18.12.0
+    - name: Restore
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      run: dotnet restore
     - name: Check Format (*.cs)
-      if: matrix.os == 'ubuntu-latest'
-      run: dotnet format --verify-no-changes --verbosity diagnostic
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "${{ github.event_name }}" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+          changed_files=$(git diff --name-only HEAD^1 HEAD)
+          if ! grep -qE '(^|/)\.editorconfig$|Directory\.Build\.(props|targets)$|Directory\.Packages\.props$|\.(csproj|sln|slnx|globalconfig)$|^global\.json$' <<< "$changed_files"; then
+            mapfile -d '' -t cs_files < <(git diff --name-only -z --diff-filter=ACMR HEAD^1 HEAD -- '*.cs')
+            if (( ${#cs_files[@]} == 0 )); then
+              echo "No C# files changed; skipping format check."
+              exit 0
+            fi
+            dotnet format --no-restore --verify-no-changes --verbosity minimal --include "${cs_files[@]}"
+            exit 0
+          fi
+        fi
+        dotnet format --no-restore --verify-no-changes --verbosity minimal
     - name: Test (ALL OS)
-      if: matrix.os != 'ubuntu-latest'
+      if: matrix.os != 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
       run: |
-        dotnet test ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
+        dotnet test -c Release ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
     - name: Test (ubuntu)
-      if: matrix.os == 'ubuntu-latest'
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      shell: bash
       run: |
-        find tests -name *.csproj | xargs -I % dotnet add % package coverlet.msbuild
-        dotnet test ${{ env.TEST_FILTER_ARGS }} /p:GITHUB_ACTIONS=true /p:CollectCoverage=true /p:CoverletOutput='${{ github.workspace }}/TestResults/coverage/' /p:MergeWith='${{ github.workspace }}/TestResults/coverage/coverage.json' /p:CoverletOutputFormat=\"lcov,json\" -m:1 --binaryLogger:${{ matrix.os }}.binlog
+        set -euo pipefail
+        if [ ! -x "$HOME/.dotnet/tools/dotnet-coverage" ]; then
+          dotnet tool install --tool-path "$HOME/.dotnet/tools" dotnet-coverage --version 18.12.0
+        fi
+        dotnet build --no-restore -p:GITHUB_ACTIONS=true -p:DeterministicSourcePaths=false
+        mkdir -p "${{ github.workspace }}/TestResults/coverage"
+        cat <<'EOF' > "$RUNNER_TEMP/coverage.xml"
+        <?xml version="1.0" encoding="utf-8"?>
+        <Configuration>
+          <CodeCoverage>
+            <ModulePaths>
+              <Include>
+                <ModulePath>.*[/\\]Neo(\..+)?\.dll$</ModulePath>
+              </Include>
+              <Exclude>
+                <ModulePath>.*(Tests|UnitTests|Benchmarks)\.dll$</ModulePath>
+              </Exclude>
+            </ModulePaths>
+          </CodeCoverage>
+        </Configuration>
+        EOF
+        test_cmd="dotnet test --no-build -nr:false"
+        if [[ -n "${TEST_FILTER_ARGS:-}" ]]; then
+          test_cmd+=" ${TEST_FILTER_ARGS}"
+        fi
+        test_cmd+=" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true"
+        "$HOME/.dotnet/tools/dotnet-coverage" collect --nologo \
+          -f cobertura \
+          -o "${{ github.workspace }}/TestResults/coverage/coverage.cobertura.xml" \
+          -s "$RUNNER_TEMP/coverage.xml" \
+          "$test_cmd"
     - name: Codecov
-      if: matrix.os == 'ubuntu-latest'
-      uses: codecov/codecov-action@v6
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      uses: codecov/codecov-action@v7.2.0
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
-        files: ${{ github.workspace }}/TestResults/coverage/coverage.info
+        files: ${{ github.workspace }}/TestResults/coverage/coverage.cobertura.xml
         fail_ci_if_error: false
     - name: Publish Test Results (Actions Summary)
-      if: matrix.os != 'ubuntu-latest' && always()
+      if: matrix.os != 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true' && always()
       uses: test-summary/action@dist
       with:
         paths: |
@@ -85,6 +187,8 @@ jobs:
   CheckNuGetPublish:
     if: startsWith(github.repository, 'neo-project/') && github.base_ref == 'master-n3' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
+    env:
+      NuGetAudit: 'false'
     permissions:
       contents: read
     steps:
@@ -96,6 +200,12 @@ jobs:
       uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+        restore-keys: ${{ runner.os }}-nuget-
     - name: Pack without publishing
       run: |
         dotnet pack -o out -c Release
@@ -106,6 +216,8 @@ jobs:
     if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: [Test]
     runs-on: ubuntu-latest
+    env:
+      NuGetAudit: 'false'
     steps:
     - name: Checkout
       uses: actions/checkout@v7.0.1
@@ -115,6 +227,12 @@ jobs:
       uses: actions/setup-dotnet@v6.1.0
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key         : ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+        restore-keys: ${{ runner.os }}-nuget-
     - name: Set Version
       run: git rev-list --count HEAD | xargs printf 'CI%05d' | xargs -I{} echo 'VERSION_SUFFIX={}' >> $GITHUB_ENV
     - name : Pack (Everything)
