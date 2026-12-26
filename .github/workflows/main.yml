@@ -34,7 +34,7 @@ jobs:
         set -euo pipefail
         docs_only=false
         if [[ "${{ github.event_name }}" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
-          changed_files=$(git diff --name-only HEAD^1 HEAD)
+          changed_files=$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)
           if [[ -n "$changed_files" ]] && ! grep -qivE '(^|/)[^/]*\.md$|^docs/|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$|^\.github/CODEOWNERS$' <<< "$changed_files"; then
             docs_only=true
             echo "Docs-only PR detected; skipping dependency scan."
@@ -83,7 +83,7 @@ jobs:
         set -euo pipefail
         docs_only=false
         if [[ "${{ github.event_name }}" == "pull_request" ]] && git rev-parse --verify --quiet HEAD^2 >/dev/null; then
-          changed_files=$(git diff --name-only HEAD^1 HEAD)
+          changed_files=$(git -c core.quotepath=false diff --no-renames --name-only HEAD^1 HEAD)
           if [[ -n "$changed_files" ]] && ! grep -qivE '(^|/)[^/]*\.md$|^docs/|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$|^\.github/CODEOWNERS$' <<< "$changed_files"; then
             docs_only=true
             echo "Docs-only PR detected; skipping build and tests."
