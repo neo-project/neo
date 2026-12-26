@@ -601,11 +601,8 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-            {
-                var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
-                AddFemtoGas(price * _execFeeFactor, false);
-            }
+            var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
+            AddFemtoGas(price * _execFeeFactor, false);
         }
 
         private static bool CheckItemType(StackItem item, ContractParameterType type)
