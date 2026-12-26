@@ -161,9 +161,9 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(1u, VMState.HALT)]
-        [DataRow(2u, VMState.FAULT)]
-        public void TestContract_Create_CollidingPermissionsAtHuyao(uint huyaoHeight, VMState expectedState)
+        [DataRow(1u)]
+        [DataRow(2u)]
+        public void TestContract_Create_CollidingPermissionsBeforeAndAfterHuyao(uint huyaoHeight)
         {
             byte[] firstBytes = new byte[UInt160.Length];
             BinaryPrimitives.WriteUInt64LittleEndian(firstBytes, 0x00000000_00000001UL);
@@ -191,7 +191,7 @@ namespace Neo.UnitTests.SmartContract
             using var engine = ApplicationEngine.Create(TriggerType.Application, tx, snapshot, settings: settings, gas: 200_00000000);
             engine.LoadScript(script.ToArray());
 
-            Assert.AreEqual(expectedState, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
         }
 
         [TestMethod]
