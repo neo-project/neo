@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
 
@@ -27,6 +28,22 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(VMState.BREAK, engine.State);
             Assert.AreEqual("", engine.GetEngineStackInfoOnFault());
             Assert.AreEqual("", engine.GetEngineExceptionInfo());
+        }
+
+        [TestMethod]
+        public void FaultHelpers_ReadContractNameWithoutLoadingContractState()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            var contract = TestUtils.GetContract([(byte)OpCode.ABORT]);
+            var key = NativeContract.ContractManagement.CreateStorageKey(8, contract.Hash);
+            snapshot.Add(key, new StorageItem { Value = new StorageItem(contract).Value });
+
+            using var engine = ApplicationEngine.Run(contract.Nef.Script, snapshot);
+            Assert.AreEqual(VMState.FAULT, engine.State);
+            var stackInfo = engine.GetEngineStackInfoOnFault();
+            Assert.Contains($"CurrentScriptHash={contract.Hash}[{contract.Manifest.Name}]", stackInfo);
+            Assert.Contains($" {contract.Hash}[{contract.Manifest.Name}]", stackInfo);
+            Assert.IsNull(engine.SnapshotCache[key].GetCachedInteroperable<ContractState>());
         }
 
         [TestMethod]

@@ -206,6 +206,40 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void GetContractManifest_UsesCachedStateWithoutSealingIt()
+        {
+            var management = NativeContract.ContractManagement;
+            var contract = TestUtils.GetContract();
+            var item = new StorageItem(contract);
+            _snapshot.Add(management.CreateStorageKey(8, contract.Hash), item);
+
+            using (item.GetInteroperable(out ContractState state, false))
+            {
+                Assert.AreSame(state.Manifest, management.GetContractManifest(_snapshot, contract.Hash));
+                state.Manifest.Name = "Updated";
+            }
+
+            Assert.AreEqual("Updated", item.GetInteroperableClone<ContractState>(false).Manifest.Name);
+        }
+
+        [TestMethod]
+        public void GetContractManifest_SkipsNefAndDoesNotCacheState()
+        {
+            var management = NativeContract.ContractManagement;
+            var contract = TestUtils.GetContract();
+            var state = (Neo.VM.Types.Array)contract.ToStackItem();
+            state[3] = System.Array.Empty<byte>(); // Not a valid NEF file.
+            var item = new StorageItem(BinarySerializer.Serialize(state, ExecutionEngineLimits.Default));
+            _snapshot.Add(management.CreateStorageKey(8, contract.Hash), item);
+
+            var manifest = management.GetContractManifest(_snapshot, contract.Hash);
+            Assert.IsNotNull(manifest);
+            Assert.AreEqual(contract.Manifest.ToJson().ToString(), manifest.ToJson().ToString());
+            Assert.IsNull(item.GetCachedInteroperable<ContractState>());
+            Assert.IsNull(management.GetContractManifest(_snapshot, UInt160.Zero));
+        }
+
+        [TestMethod]
         public void GetContractId_DoesNotSealAnUpdateInProgress()
         {
             var contract = TestUtils.GetContract();
