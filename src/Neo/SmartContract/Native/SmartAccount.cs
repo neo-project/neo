@@ -30,10 +30,10 @@ namespace Neo.SmartContract.Native
     {
         private const long BaseCpuFee = SmartAccountProtocol.BaseCpuUnits;
 
-        [ContractEvent(Hardfork.HF_Iara, 0, SmartAccountProtocol.EventAccountCreated,
+        [ContractEvent(0, SmartAccountProtocol.EventAccountCreated,
             "accountId", ContractParameterType.Hash160,
             "receivingAddress", ContractParameterType.Hash160)]
-        [ContractEvent(Hardfork.HF_Iara, 1, SmartAccountProtocol.EventVerificationScriptUpdated,
+        [ContractEvent(1, SmartAccountProtocol.EventVerificationScriptUpdated,
             "accountId", ContractParameterType.Hash160,
             "scriptHash", ContractParameterType.Hash160,
             "version", ContractParameterType.Integer)]
@@ -45,10 +45,6 @@ namespace Neo.SmartContract.Native
         }
 
         public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Iara];
-
-        internal static bool ProxyServiceReady(ProtocolSettings settings, IReadOnlyStore snapshot, uint candidateHeight) =>
-            PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, candidateHeight)
-            && NativeContract.ContractManagement.IsContract(snapshot, NativeContract.SmartAccount.Hash);
 
         private StorageKey VersionKey(UInt160 accountId) => CreateStorageKey(SmartAccountProtocol.PrefixAccountVersion, accountId);
         private StorageKey ScriptKey(UInt160 accountId) => CreateStorageKey(SmartAccountProtocol.PrefixVerificationScript, accountId);
@@ -144,7 +140,7 @@ namespace Neo.SmartContract.Native
         /// Must be called from the transaction entry frame; re-verifies opening authorization under
         /// <paramref name="verificationScript"/> before persisting state and emitting <c>AccountCreated</c>.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
         private void CreateAccount(ApplicationEngine engine, byte[] verificationScript)
         {
             RequireApplicationTransaction(engine);
@@ -186,7 +182,7 @@ namespace Neo.SmartContract.Native
         /// Replaces the stored controller verification script for <paramref name="accountId"/> and increments its version.
         /// Requires live authorization under the current controller verification script.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
         private void UpdateVerificationScript(ApplicationEngine engine, UInt160 accountId, byte[] newVerificationScript)
         {
             RequireApplicationTransaction(engine);
@@ -213,7 +209,7 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Returns the stored controller verification script bytes for <paramref name="accountId"/>, or <see langword="null"/> if absent.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
         private byte[]? GetVerificationScript(IReadOnlyStore snapshot, UInt160 accountId)
         {
             RequireNonZeroAccountId(accountId);
@@ -225,7 +221,7 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Returns the monotonic account version (<c>&gt;= 1</c>) for an initialized account, or <c>0</c> if absent.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
         private BigInteger GetAccountVersion(IReadOnlyStore snapshot, UInt160 accountId)
         {
             RequireNonZeroAccountId(accountId);
@@ -235,7 +231,7 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Returns the permanent receiving script hash for <paramref name="accountId"/>.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.None)]
         private static UInt160 GetAccountAddress(UInt160 accountId)
         {
             RequireNonZeroAccountId(accountId);
@@ -246,7 +242,7 @@ namespace Neo.SmartContract.Native
         /// Returns the canonical 32-byte version-bound transaction digest for the active controller verification execution:
         /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || BE64(version) || txHash32)</c>.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
         private byte[] GetSigningDigest(ApplicationEngine engine)
         {
             if (engine.VerifyingAccountId is not { } accountId || engine.ScriptContainer is not Transaction tx)
@@ -258,18 +254,22 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Proxy witness entry point called by the 60-byte verification script during <see cref="TriggerType.Verification"/>.
         /// </summary>
-        [ContractMethod(Hardfork.HF_Iara, CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadOnly)]
-        private bool Verify(ApplicationEngine engine, UInt160 accountId, byte[] proof)
+        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadOnly)]
+        private bool Verify(ApplicationEngine engine, UInt160 accountId, ReadOnlyMemory<byte> proof)
         {
             if (engine.Trigger != TriggerType.Verification
                 || engine.ScriptContainer is not Transaction tx
                 || accountId is null || accountId == UInt160.Zero
-                || proof is null || proof.Length == 0
+                || proof.IsEmpty
                 || engine.ControllerVerifyDepth >= SmartAccountProtocol.MaxControllerVerifyDepth)
                 return false;
 
             UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
             if (engine.CallingScriptHash != proxyAddress || engine.EntryScriptHash != proxyAddress)
+                return false;
+
+            if (!TryFindProxyProof(tx, proxyAddress, accountId, out _, out ReadOnlyMemory<byte> witnessProof)
+                || !witnessProof.Span.SequenceEqual(proof.Span))
                 return false;
 
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))

@@ -362,7 +362,6 @@ namespace Neo.UnitTests.SmartContract.Native
 
             // Not deployed before HF_Iara.
             Assert.IsNull(NativeContract.ContractManagement.GetContract(snapshot, NativeContract.SmartAccount.Hash));
-            Assert.IsFalse(SmartAccount.ProxyServiceReady(settings, snapshot, height));
 
             // Schedule HF_Iara at height and run OnPersist at height - 1: still absent.
             snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(height));
@@ -386,7 +385,6 @@ namespace Neo.UnitTests.SmartContract.Native
 
             var state = NativeContract.ContractManagement.GetContract(snapshot, NativeContract.SmartAccount.Hash);
             Assert.IsNotNull(state);
-            Assert.IsTrue(SmartAccount.ProxyServiceReady(settings, snapshot, height + 1));
 
             var methodNames = state.Manifest.Abi.Methods.Select(m => m.Name).ToArray();
             Assert.AreSequenceEqual(
@@ -1744,6 +1742,18 @@ namespace Neo.UnitTests.SmartContract.Native
             };
             using (var e = ExecuteTx(guardSnap.CloneCache(), emptyProofWitnessTx, 2))
                 Assert.AreEqual(VMState.FAULT, e.State);
+
+            // Non-canonical invocation script (extra NOP after valid proof push) must be rejected in SmartAccount.Verify.
+            var validOpenTx = BuildProxyTx(proxyGuard, idGuard, openGuardScript, _ => new byte[64], version: 0);
+            var nonCanonicalInvocation = new byte[validOpenTx.Witnesses[0].InvocationScript.Length + 1];
+            validOpenTx.Witnesses[0].InvocationScript.Span.CopyTo(nonCanonicalInvocation);
+            nonCanonicalInvocation[^1] = (byte)OpCode.NOP;
+            validOpenTx.Witnesses[0] = new Witness
+            {
+                InvocationScript = nonCanonicalInvocation,
+                VerificationScript = validOpenTx.Witnesses[0].VerificationScript
+            };
+            Assert.IsFalse(validOpenTx.VerifyWitnesses(settings, guardSnap, Gas));
 
             // Uninitialized account with non-createAccount tx.Script fails both VerifyWitness and IsProxyWitnessLiveInSnapshot.
             var noPrefixUninitTx = BuildProxyTx(proxyGuard, idGuard, [(byte)OpCode.PUSH1], _ => new byte[64], version: 0);
