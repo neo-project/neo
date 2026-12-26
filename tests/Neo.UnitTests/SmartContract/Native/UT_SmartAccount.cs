@@ -1601,7 +1601,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void PreIaraGovernanceMatchesHistoricalRulesUntilIaraActivation()
+        public void SmartAccountIsNativeAndGuardBranchesEnforceInvariants()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = TestBlockchain.GetTestSnapshotCache();
@@ -1627,7 +1627,12 @@ namespace Neo.UnitTests.SmartContract.Native
                 return ExecuteTx(snap, tx, height);
             }
 
-            // 1. Iara unconfigured: SmartAccount.Hash behaves identically to an ordinary address; existing natives still fault.
+            // 1. NativeContract.IsNative recognizes SmartAccount unconditionally (same as other native contracts).
+            Assert.IsFalse(NativeContract.IsNative(controlAddr));
+            Assert.IsTrue(NativeContract.IsNative(NativeContract.GAS.Hash));
+            Assert.IsTrue(NativeContract.IsNative(NativeContract.SmartAccount.Hash));
+
+            // 2. Policy.blockAccount blocks ordinary addresses and rejects native contracts including SmartAccount.
             var unconfiguredSnap = snapshot.CloneCache();
             using (var eControl = CallBlockAccount(unconfiguredSnap, controlAddr, 1))
             {
@@ -1637,9 +1642,8 @@ namespace Neo.UnitTests.SmartContract.Native
             }
             using (var eSaUnconfigured = CallBlockAccount(unconfiguredSnap, NativeContract.SmartAccount.Hash, 1))
             {
-                Assert.AreEqual(VMState.HALT, eSaUnconfigured.State, eSaUnconfigured.FaultException?.ToString());
-                Assert.IsTrue(eSaUnconfigured.ResultStack.Pop().GetBoolean());
-                Assert.IsTrue(NativeContract.Policy.IsBlocked(unconfiguredSnap, NativeContract.SmartAccount.Hash));
+                Assert.AreEqual(VMState.FAULT, eSaUnconfigured.State);
+                Assert.Contains("Cannot block a native contract", eSaUnconfigured.FaultException?.GetBaseException().Message ?? "");
             }
             using (var eGas = CallBlockAccount(unconfiguredSnap, NativeContract.GAS.Hash, 1))
             {
@@ -1647,18 +1651,16 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.Contains("Cannot block a native contract", eGas.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // 2. Iara scheduled at height 10: at height 9 (H - 1), blocking SmartAccount.Hash still HALTs.
+            // 3. Policy.blockAccount(SmartAccount.Hash) continues to fault before and after HF_Iara activation.
             const uint iaraHeight = 10;
             var beforeSnap = snapshot.CloneCache();
             beforeSnap.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(iaraHeight));
             using (var eBefore = CallBlockAccount(beforeSnap, NativeContract.SmartAccount.Hash, iaraHeight - 1))
             {
-                Assert.AreEqual(VMState.HALT, eBefore.State, eBefore.FaultException?.ToString());
-                Assert.IsTrue(eBefore.ResultStack.Pop().GetBoolean());
-                Assert.IsTrue(NativeContract.Policy.IsBlocked(beforeSnap, NativeContract.SmartAccount.Hash));
+                Assert.AreEqual(VMState.FAULT, eBefore.State);
+                Assert.Contains("Cannot block a native contract", eBefore.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // 3. Once OnPersist at height 10 deploys SmartAccount, Policy.blockAccount(SmartAccount.Hash) FAULTs as a native contract.
             var activeSnap = snapshot.CloneCache();
             activeSnap.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(iaraHeight));
             using (var persistSb = new ScriptBuilder())
@@ -1680,15 +1682,7 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.Contains("Cannot block a native contract", eAtHPlus1.FaultException?.GetBaseException().Message ?? "");
             }
 
-            // 4. NativeContract.IsNative hardfork helper and VerifyWitness guard coverage across null/pre-Iara/post-Iara snapshots.
-            Assert.IsFalse(NativeContract.IsNative(controlAddr, settings, null, 0));
-            Assert.IsTrue(NativeContract.IsNative(NativeContract.GAS.Hash, settings, null, 0));
-            Assert.AreEqual(settings.IsHardforkEnabled(Hardfork.HF_Iara, 0),
-                NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, null, 0));
-            Assert.IsFalse(NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, beforeSnap, iaraHeight - 1));
-            Assert.IsTrue(NativeContract.IsNative(NativeContract.SmartAccount.Hash, settings, activeSnap, iaraHeight));
-
-            // 5. Additional SmartAccount guard branches: non-Application trigger on mutating call, mismatched witness in CreateAccount,
+            // 4. Additional SmartAccount guard branches: non-Application trigger on mutating call, mismatched witness in CreateAccount,
             //    and uninitialized Verify / live CheckWitness with missing or mismatched createAccount prefix.
             var guardSnap = CreateIaraActivatedSnapshot(1);
             var kpGuard = new KeyPair(SHA256.HashData("sa-extra-guards"u8));
