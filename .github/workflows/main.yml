@@ -245,6 +245,9 @@ jobs:
   Release:
     if: github.event_name != 'merge_group' && github.ref == 'refs/heads/master-n3' && startsWith(github.repository, 'neo-project/')
     needs: Test
+    concurrency:
+      group: ${{ github.workflow }}-release-${{ github.ref }}
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write
