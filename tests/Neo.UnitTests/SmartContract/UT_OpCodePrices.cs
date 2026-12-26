@@ -108,14 +108,18 @@ namespace Neo.UnitTests.SmartContract
             stats.CollectRefDelta(3);
             stats.CollectClonedItems(2);
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
-            Assert.AreEqual(86UL * 3 + 312 * 5 + 168 * 2 + 4758, engine.OpcodeV1(1, OpCode.VALUES, stats));
-            Assert.AreEqual(77UL * 3 + 134 * 5 + 3218, engine.OpcodeV1(1, OpCode.CONVERT, stats));
-            Assert.AreEqual(93UL * 3 - 15 * 5 + 1515, engine.OpcodeV1(1, OpCode.CLEAR, stats));
-            Assert.AreEqual(2UL * 3153, engine.OpcodeV1(2, OpCode.ADD, stats));
+            Assert.AreEqual(86L * 3 + 312 * 5 + 168 * 2 + 4758, engine.OpcodeV1(1, OpCode.VALUES, stats));
+            Assert.AreEqual(77L * 3 + 134 * 5 + 3218, engine.OpcodeV1(1, OpCode.CONVERT, stats));
+            Assert.AreEqual(93L * 3 - 15 * 5 + 1515, engine.OpcodeV1(1, OpCode.CLEAR, stats));
+            Assert.AreEqual(2L * 3153, engine.OpcodeV1(2, OpCode.ADD, stats));
+            Assert.AreEqual(86UL * 3 + 312 * 5 + 168 * 2 + 4758, engine.GetOpcodeV1Price(1, OpCode.VALUES, stats));
+            Assert.AreEqual(77UL * 3 + 134 * 5 + 3218, engine.GetOpcodeV1Price(1, OpCode.CONVERT, stats));
+            Assert.AreEqual(93UL * 3 - 15 * 5 + 1515, engine.GetOpcodeV1Price(1, OpCode.CLEAR, stats));
+            Assert.AreEqual(2UL * 3153, engine.GetOpcodeV1Price(2, OpCode.ADD, stats));
         }
 
         // Prices for RefsDelta = 7, Length = 33, NClonedItems = 2, taken from the formulas before they moved to OpCodePricesV1.json.
-        private static readonly (OpCode OpCode, StackItemType Type, ulong Price)[] PinnedDynamicPrices =
+        private static readonly (OpCode OpCode, StackItemType Type, long Price)[] PinnedDynamicPrices =
         [
             (OpCode.ASSERT, StackItemType.Any, 2837),
             (OpCode.THROW, StackItemType.Any, 2330),
@@ -206,6 +210,7 @@ namespace Neo.UnitTests.SmartContract
                 stats.CollectClonedItems(2);
                 Assert.IsNotNull(engine.DynamicPriceTable[opcode], $"{opcode} has no dynamic price");
                 Assert.AreEqual(price, engine.OpcodeV1(1, opcode, stats), $"{opcode} ({type}) price mismatch");
+                Assert.AreEqual((ulong)price, engine.GetOpcodeV1Price(1, opcode, stats), $"{opcode} ({type}) ulong price mismatch");
             }
             var pinned = PinnedDynamicPrices.Select(p => p.OpCode).ToHashSet();
             foreach (OpCode opcode in Enum.GetValues<OpCode>())

@@ -308,7 +308,7 @@ namespace Neo.SmartContract.Native
 
             // The native verify and finish wrappers each execute PUSH0, SYSCALL and RET.
             // All opcodes here have static prices, except the no-op callback's INITSLOT.
-            ulong OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, default);
+            ulong OpcodePrice(OpCode opcode) => engine.GetOpcodeV1Price(1, opcode, default);
             var wrapperPrice = OpcodePrice(OpCode.PUSH0) + OpcodePrice(OpCode.SYSCALL) + OpcodePrice(OpCode.RET)
                 + (ulong)ApplicationEngine.System_Contract_CallNative.GetPrice(engine.IsHardforkEnabled);
             var methods = GetContractMethods(engine).Values;
@@ -327,7 +327,7 @@ namespace Neo.SmartContract.Native
             var finishPrice = OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
                 + 2 * OpcodePrice(OpCode.PUSHDATA1) + OpcodePrice(OpCode.SYSCALL)
                 + (ulong)ApplicationEngine.System_Contract_Call.GetPrice(engine.IsHardforkEnabled)
-                + engine.OpcodeV1(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
+                + engine.GetOpcodeV1Price(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
             var finishFee = NativeFee(finishCpu, finishPrice);
 
             // The role is limited to 32 nodes, so the counts use PUSH1..PUSH16
