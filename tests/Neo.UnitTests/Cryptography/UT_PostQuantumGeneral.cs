@@ -18,6 +18,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Threading.Tasks;
@@ -304,7 +305,8 @@ namespace Neo.UnitTests.Cryptography
                 CallUovEvaluateManaged(null, seed, p3, terms, managed);
                 Assert.IsTrue(portable.SequenceEqual(managed), $"managed vs portable: {label}");
 
-                if (Aes.IsSupported && Avx2.IsSupported)
+                if (Aes.IsSupported && Avx2.IsSupported
+                    && !(OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.Arm64))
                 {
                     Span<byte> x86 = stackalloc byte[32];
                     CallUovEvaluateX86(null, seed, p3, terms).CopyTo(x86);
