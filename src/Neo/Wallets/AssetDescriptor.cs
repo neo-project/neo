@@ -51,8 +51,8 @@ namespace Neo.Wallets
         /// <param name="assetId">The id of the asset.</param>
         public AssetDescriptor(DataCache snapshot, ProtocolSettings settings, UInt160 assetId)
         {
-            var manifest = NativeContract.ContractManagement.GetContractManifest(snapshot, assetId);
-            if (manifest is null) throw new ArgumentException($"No asset contract found for assetId {assetId}. Please ensure the assetId is correct and the asset is deployed on the blockchain.", nameof(assetId));
+            var manifest = NativeContract.ContractManagement.GetContractManifest(snapshot, assetId)
+                ?? throw new ArgumentException($"No asset contract found for assetId {assetId}. Please ensure the assetId is correct and the asset is deployed on the blockchain.", nameof(assetId));
 
             byte[] script;
             using (ScriptBuilder sb = new())

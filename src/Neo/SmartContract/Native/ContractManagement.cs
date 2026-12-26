@@ -198,7 +198,7 @@ namespace Neo.SmartContract.Native
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="hash">The contract hash.</param>
         /// <returns>The manifest, or <see langword="null"/> if the contract does not exist.</returns>
-        public ContractManifest? GetContractManifest(IReadOnlyStore snapshot, UInt160 hash)
+        internal ContractManifest? GetContractManifest(IReadOnlyStore snapshot, UInt160 hash)
         {
             if (!snapshot.TryGet(CreateStorageKey(Prefix_Contract, hash), out var item))
                 return null;
