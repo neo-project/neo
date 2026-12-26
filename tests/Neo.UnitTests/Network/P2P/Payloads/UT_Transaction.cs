@@ -1271,6 +1271,22 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void Deserialize_SingleSignerWithCustomContractsAndNoAttributes()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.Signers[0].Scopes = WitnessScope.CustomContracts;
+            tx.Signers[0].AllowedContracts = [NativeContract.GAS.Hash];
+
+            var bytes = tx.ToArray();
+            var decoded = bytes.AsSerializable<Transaction>();
+
+            Assert.HasCount(1, decoded.Signers);
+            Assert.AreSequenceEqual(tx.Signers[0].AllowedContracts, decoded.Signers[0].AllowedContracts);
+            Assert.IsEmpty(decoded.Attributes);
+            Assert.AreSequenceEqual(bytes, decoded.ToArray());
+        }
+
+        [TestMethod]
         public void Transaction_Serialize_Deserialize_DistinctSigners()
         {
             // the `Signers` must be distinct (regarding account)
