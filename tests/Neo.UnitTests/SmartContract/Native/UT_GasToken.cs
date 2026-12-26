@@ -81,14 +81,18 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public async Task OnPersist_ZeroFeeStillRejectsInvalidPrimary()
+        public async Task OnPersist_ZeroRewardDoesNotAccessPrimary()
         {
             var settings = TestProtocolSettings.Default;
             var block = TestUtils.MakeBlock(_snapshotCache, UInt256.Zero, 0);
             block.Header.PrimaryIndex = (byte)settings.ValidatorsCount;
             using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, _snapshotCache, block, settings);
 
-            await Assert.ThrowsExactlyAsync<IndexOutOfRangeException>(async () => await NativeContract.GAS.OnPersistAsync(engine));
+            var supply = NativeContract.GAS.TotalSupply(engine.SnapshotCache);
+
+            await NativeContract.GAS.OnPersistAsync(engine);
+
+            Assert.AreEqual(supply, NativeContract.GAS.TotalSupply(engine.SnapshotCache));
         }
 
         [TestMethod]

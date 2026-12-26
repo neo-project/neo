@@ -53,8 +53,7 @@ namespace Neo.SmartContract.Native
                 }
             }
 
-            // Mint is a no-op for zero. Keep the existing lookup for an out-of-range primary.
-            if (totalNetworkFee == 0 && engine.PersistingBlock.PrimaryIndex < engine.ProtocolSettings.ValidatorsCount)
+            if (totalNetworkFee == 0)
                 return;
 
             ECPoint[] validators = NEO.GetNextBlockValidators(engine.SnapshotCache, engine.ProtocolSettings.ValidatorsCount);
