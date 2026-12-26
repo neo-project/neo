@@ -156,7 +156,7 @@ namespace Neo.Cryptography.PostQuantum
             result = default;
             // Split 65 degree-four steps in halves. At most eight live kernels are needed.
             const int length = ChallengeOrderBits / 2;
-            var pending = new Point[8];
+            Span<Point> pending = stackalloc Point[8];
             Span<int> remaining = stackalloc int[8];
             pending[0] = kernel;
             remaining[0] = length;
