@@ -13,7 +13,6 @@
 // at 3e88bb71457f446fac66a65e1e5c78a89c51b4d0, Copyright (c) 2026 r3e-network (MIT).
 // See THIRD-PARTY-NOTICES.txt for the license terms.
 
-using Org.BouncyCastle.Crypto.Digests;
 using Org.BouncyCastle.Crypto.Engines;
 using Org.BouncyCastle.Crypto.Parameters;
 using System;
@@ -47,16 +46,7 @@ namespace Neo.Cryptography.PostQuantum
         // Field tables depend only on the parameter set. All operands in verification are public.
         private static readonly byte[] s_products = CreateProducts();
         private static readonly ulong[] s_matrices = CreateMatrices();
-        [ThreadStatic]
-        private static ShakeDigest? t_shake;
         private static readonly Lazy<byte[]> s_managedCounters = new(CreateCounters);
-
-        private static ShakeDigest RentShake256()
-        {
-            var shake = t_shake ??= new ShakeDigest(256);
-            shake.Reset();
-            return shake;
-        }
 
         private enum Path { Portable, X86, Arm64, Managed }
 
@@ -117,7 +107,7 @@ namespace Neo.Cryptography.PostQuantum
             }
 
             Span<byte> expected = stackalloc byte[VectorBytes];
-            var shake = RentShake256();
+            var shake = ShakePool.RentShake256();
             shake.BlockUpdate(message);
             shake.BlockUpdate(signature[^SaltBytes..]);
             shake.OutputFinal(expected);
