@@ -13,7 +13,6 @@ using Neo.IO;
 using Neo.IO.Caching;
 using Neo.Json;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;

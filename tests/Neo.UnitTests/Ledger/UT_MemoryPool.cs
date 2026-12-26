@@ -317,7 +317,7 @@ namespace Neo.UnitTests.Ledger
             var mp7 = CreateTransactionWithFeeAndBalanceVerify(txFee);  // mp7 doesn't conflict with anyone
             var tx6 = CreateTransactionWithFeeAndBalanceVerify(txFee);  // in-block tx6 conflicts with mp7, but doesn't include sender of mp7 into signers list => even if tx6 is included into block, mp7 shouldn't be removed from the pool
             tx6.Attributes = new TransactionAttribute[] { new Conflicts() { Hash = mp7.Hash } };
-            tx6.Signers = new Signer[] { new Signer() { Account = new UInt160(Crypto.Hash160(new byte[] { 1, 2, 3 })) }, new Signer() { Account = new UInt160(Crypto.Hash160(new byte[] { 4, 5, 6 })) } };
+            tx6.Signers = new Signer[] { new() { Account = new UInt160(Crypto.Hash160(new byte[] { 1, 2, 3 })) }, new() { Account = new UInt160(Crypto.Hash160(new byte[] { 4, 5, 6 })) } };
             _unit.TryAdd(mp7, engine.SnapshotCache);
 
             // Act: persist block and reverify all mempooled txs.
@@ -377,7 +377,7 @@ namespace Neo.UnitTests.Ledger
 
             var malicious = CreateTransactionWithFeeAndBalanceVerify(3 * txFee);  // malicious conflicts with mp3 and has larger network fee, but different sender
             malicious.Attributes = new TransactionAttribute[] { new Conflicts() { Hash = mp3.Hash } };
-            malicious.Signers = new Signer[] { new Signer() { Account = new UInt160(Crypto.Hash160(new byte[] { 1, 2, 3 })), Scopes = WitnessScope.None } };
+            malicious.Signers = new Signer[] { new() { Account = new UInt160(Crypto.Hash160(new byte[] { 1, 2, 3 })), Scopes = WitnessScope.None } };
 
             var mp5 = CreateTransactionWithFeeAndBalanceVerify(2 * txFee);  // mp5 conflicts with mp4 and has smaller network fee
             mp5.Attributes = new TransactionAttribute[] { new Conflicts() { Hash = mp4.Hash } };
@@ -392,7 +392,7 @@ namespace Neo.UnitTests.Ledger
             mp9.Attributes = new TransactionAttribute[] { new Conflicts() { Hash = mp7.Hash } };
             var mp10malicious = CreateTransactionWithFeeAndBalanceVerify(txFee);
             mp10malicious.Attributes = new TransactionAttribute[] { new Conflicts() { Hash = mp7.Hash } };
-            mp10malicious.Signers = new Signer[] { new Signer() { Account = maliciousSender, Scopes = WitnessScope.None } };
+            mp10malicious.Signers = new Signer[] { new() { Account = maliciousSender, Scopes = WitnessScope.None } };
 
             Assert.AreEqual(3, _unit.SortedTxCount);
             Assert.AreEqual(0, _unit.UnverifiedSortedTxCount);

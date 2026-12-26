@@ -945,8 +945,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             }
 
             // trying global scope
-            var signers = new Signer[]{ new Signer
-                {
+            var signers = new Signer[]{ new() {
                     Account = acc.ScriptHash,
                     Scopes = WitnessScope.Global
                 } };

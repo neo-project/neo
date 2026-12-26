@@ -10,7 +10,6 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM.Types;
 using System.Numerics;

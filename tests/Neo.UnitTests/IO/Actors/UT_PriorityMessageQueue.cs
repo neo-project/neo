@@ -12,7 +12,6 @@
 using Akka.Actor;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.IO.Actors;
-using System.Collections;
 
 namespace Neo.UnitTests.IO.Actors
 {
