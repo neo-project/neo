@@ -36,9 +36,8 @@ namespace Neo.Network.P2P
             using BinaryWriter writer = new(ms);
             verifiable.SerializeUnsigned(writer);
             writer.Flush();
-            ms.Position = 0;
             Span<byte> hash = stackalloc byte[UInt256.Length];
-            SHA256.HashData(ms, hash);
+            SHA256.HashData(ms.GetBuffer().AsSpan(0, (int)ms.Length), hash);
             return new UInt256(hash);
         }
 
