@@ -80,9 +80,6 @@ namespace Neo.SmartContract.Native
             snapshot.Contains(VersionKey(accountId))
             || snapshot.Contains(ProxyIndexKey(SmartAccountProtocol.GetAccountAddress(accountId)));
 
-        internal bool IsRegisteredProxyAddress(IReadOnlyStore snapshot, UInt160 address) =>
-            address != UInt160.Zero && snapshot.Contains(ProxyIndexKey(address));
-
         internal bool TryGetStoredAccount(IReadOnlyStore snapshot, UInt160 accountId, out ulong version, out ReadOnlyMemory<byte> script)
         {
             script = default;
@@ -103,9 +100,8 @@ namespace Neo.SmartContract.Native
                 && !proof.IsEmpty;
         }
 
-        private static bool TryFindProxyProof(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId, out int slot, out ReadOnlyMemory<byte> proof)
+        private static bool TryFindProxyProof(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId, out ReadOnlyMemory<byte> proof)
         {
-            slot = -1;
             proof = default;
             if (tx.Signers is null || tx.Witnesses is null || tx.Signers.Length != tx.Witnesses.Length)
                 return false;
@@ -115,10 +111,7 @@ namespace Neo.SmartContract.Native
                 if (!SmartAccountProtocol.IsProxyVerificationScript(tx.Witnesses[i].VerificationScript.Span, out UInt160 witnessId)
                     || witnessId != expectedAccountId)
                     return false;
-                if (!TryReadProxyProof(tx, i, out proof))
-                    return false;
-                slot = i;
-                return true;
+                return TryReadProxyProof(tx, i, out proof);
             }
             return false;
         }
@@ -162,14 +155,11 @@ namespace Neo.SmartContract.Native
             if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorAccountAlreadyExists);
 
-            if (!TryFindProxyProof(tx, proxyAddress, accountId, out int slot, out ReadOnlyMemory<byte> proof))
+            if (!TryFindProxyProof(tx, proxyAddress, accountId, out ReadOnlyMemory<byte> proof))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
 
-            if (!engine.VerifyControllerScript(accountId, 0UL, verificationScript, proof, freeLive: false))
+            if (!engine.VerifyControllerScript(accountId, 0UL, verificationScript, proof))
                 throw new InvalidOperationException(SmartAccountProtocol.ErrorUnauthorized);
-
-            _ = engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
-            engine.SetProxyWitnessCache(slot, accountId, 0UL, true);
 
             WriteStorageWithFee(engine, VersionKey(accountId), EncodeVersion(1UL));
             WriteStorageWithFee(engine, ScriptKey(accountId), verificationScript);
@@ -180,7 +170,7 @@ namespace Neo.SmartContract.Native
 
         /// <summary>
         /// Replaces the stored controller verification script for <paramref name="accountId"/> and increments its version.
-        /// Requires live authorization under the current controller verification script.
+        /// Requires witness authorization from the account's proxy address.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
         private void UpdateVerificationScript(ApplicationEngine engine, UInt160 accountId, byte[] newVerificationScript)
@@ -268,12 +258,12 @@ namespace Neo.SmartContract.Native
             if (engine.CallingScriptHash != proxyAddress || engine.EntryScriptHash != proxyAddress)
                 return false;
 
-            if (!TryFindProxyProof(tx, proxyAddress, accountId, out _, out ReadOnlyMemory<byte> witnessProof)
+            if (!TryFindProxyProof(tx, proxyAddress, accountId, out ReadOnlyMemory<byte> witnessProof)
                 || !witnessProof.Span.SequenceEqual(proof.Span))
                 return false;
 
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))
-                return engine.VerifyControllerScript(accountId, version, storedScript, proof, freeLive: false);
+                return engine.VerifyControllerScript(accountId, version, storedScript, proof);
 
             // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -284,67 +274,7 @@ namespace Neo.SmartContract.Native
                 || initialScript.Span.ToScriptHash() != accountId)
                 return false;
 
-            return engine.VerifyControllerScript(accountId, 0UL, initialScript, proof, freeLive: false);
-        }
-
-        /// <summary>
-        /// Enforces live snapshot authorization for SmartAccount proxy witnesses during <see cref="TriggerType.Application"/>
-        /// (both direct transactions and <see cref="OracleResponse"/> callbacks), caching by <c>(slot, accountId, version)</c>.
-        /// </summary>
-        internal bool IsProxyWitnessLiveInSnapshot(ApplicationEngine engine, Transaction authTx, bool isOracleResponse, int slot, UInt160 accountId)
-        {
-            if (accountId == UInt160.Zero
-                || authTx.Signers is null
-                || slot < 0
-                || slot >= authTx.Signers.Length
-                || !TryReadProxyProof(authTx, slot, out ReadOnlyMemory<byte> proof))
-                return false;
-
-            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
-            if (authTx.Signers[slot].Account != proxyAddress
-                || !SmartAccountProtocol.IsProxyVerificationScript(authTx.Witnesses![slot].VerificationScript.Span, out UInt160 witnessAccountId)
-                || witnessAccountId != accountId)
-                return false;
-            if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))
-            {
-                // If this transaction opened the account (createAccount prefix) and has not rotated it yet (version == 1
-                // with identical script), its witness was signed for opening version 0.
-                ulong verifyVersion = version;
-                if (version == 1UL
-                    && SmartAccountProtocol.TryReadCreateAccountPrefix(authTx.Script, out ReadOnlyMemory<byte> openingScript)
-                    && openingScript.Span.SequenceEqual(storedScript.Span))
-                {
-                    verifyVersion = 0UL;
-                }
-
-                if (engine.TryGetProxyWitnessCache(slot, accountId, verifyVersion, out bool cached))
-                    return cached;
-
-                bool freeLive = engine.Trigger == TriggerType.Application
-                    && !isOracleResponse
-                    && engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
-                bool valid = engine.VerifyControllerScript(accountId, verifyVersion, storedScript, proof, freeLive, authTx);
-                engine.SetProxyWitnessCache(slot, accountId, verifyVersion, valid);
-                return valid;
-            }
-
-            // Uninitialized account: only valid for a direct (non-Oracle) transaction with matching createAccount prefix.
-            if (isOracleResponse || IsAccountInitialized(engine.SnapshotCache, accountId))
-                return false;
-            if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
-                return false;
-            if (!SmartAccountProtocol.TryReadCreateAccountPrefix(authTx.Script, out ReadOnlyMemory<byte> initialScript)
-                || initialScript.Span.ToScriptHash() != accountId)
-                return false;
-
-            if (engine.TryGetProxyWitnessCache(slot, accountId, 0UL, out bool cachedOpening))
-                return cachedOpening;
-
-            bool freeOpening = engine.Trigger == TriggerType.Application
-                && engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
-            bool openingValid = engine.VerifyControllerScript(accountId, 0UL, initialScript, proof, freeOpening, authTx);
-            engine.SetProxyWitnessCache(slot, accountId, 0UL, openingValid);
-            return openingValid;
+            return engine.VerifyControllerScript(accountId, 0UL, initialScript, proof);
         }
     }
 }

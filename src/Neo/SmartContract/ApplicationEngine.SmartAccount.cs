@@ -9,7 +9,6 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Network.P2P.Payloads;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
@@ -19,7 +18,6 @@ namespace Neo.SmartContract
 {
     public partial class ApplicationEngine
     {
-        internal bool IsDryRun { get; set; }
         internal int ControllerVerifyDepth { get; private set; }
         internal UInt160? VerifyingAccountId { get; private set; }
         internal ulong VerifyingAccountVersion { get; private set; }
@@ -33,26 +31,20 @@ namespace Neo.SmartContract
             UInt160 accountId,
             ulong accountVersion,
             ReadOnlyMemory<byte> scriptBytes,
-            ReadOnlyMemory<byte> proof,
-            bool freeLive = false,
-            IVerifiable? containerOverride = null)
+            ReadOnlyMemory<byte> proof)
         {
             if (ControllerVerifyDepth >= SmartAccountProtocol.MaxControllerVerifyDepth)
                 return false;
             if (scriptBytes.IsEmpty || scriptBytes.Length > SmartAccountProtocol.ControllerScriptMaxBytes)
                 return false;
-            IVerifiable? container = containerOverride ?? ScriptContainer;
-            if (container is null)
+            if (ScriptContainer is null)
                 return false;
 
             // Meter script loading bytes before parsing to prevent free 96 KiB parsing DoS.
-            if (!freeLive)
-            {
-                if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                    AddFemtoGas((LoadScriptBasePrice + LoadScriptPricePerByte * scriptBytes.Length) * _execFeeFactor, false);
-                else
-                    AddFee((1L << 15) * ExecFeePicoFactor, false);
-            }
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas((LoadScriptBasePrice + LoadScriptPricePerByte * scriptBytes.Length) * _execFeeFactor, false);
+            else
+                AddFee((1L << 15) * ExecFeePicoFactor, false);
 
             Script parsedScript;
             try
@@ -64,20 +56,13 @@ namespace Neo.SmartContract
                 return false;
             }
 
-            long childGasBudget;
-            if (freeLive)
-            {
-                childGasBudget = Helper.MaxVerificationGas;
-            }
-            else if (!TryGetRemainingGas(Helper.MaxVerificationGas, out childGasBudget))
-            {
+            if (!TryGetRemainingGas(Helper.MaxVerificationGas, out long childGasBudget))
                 return false;
-            }
 
             // Snapshot is cloned read-only and never committed. PersistingBlock is null to guarantee Verification semantics.
             using ApplicationEngine child = Create(
                 TriggerType.Verification,
-                container,
+                ScriptContainer,
                 SnapshotCache.CloneCache(),
                 persistingBlock: null,
                 settings: ProtocolSettings,
@@ -99,8 +84,7 @@ namespace Neo.SmartContract
             }
             finally
             {
-                if (!freeLive)
-                    ChargeChildFee(child);
+                ChargeChildFee(child);
             }
 
             return child.State == VMState.HALT

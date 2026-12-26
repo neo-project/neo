@@ -247,7 +247,6 @@ namespace Neo.SmartContract
             ScriptContainer = container;
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
-            IsDryRun = trigger == TriggerType.Application && persistingBlock is null;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
             if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
@@ -978,10 +977,8 @@ namespace Neo.SmartContract
         /// <returns>The engine instance created.</returns>
         public static ApplicationEngine Run(ReadOnlyMemory<byte> script, DataCache snapshot, IVerifiable? container = null, Block? persistingBlock = null, ProtocolSettings? settings = null, int offset = 0, long gas = TestModeGas, IDiagnostic? diagnostic = null)
         {
-            bool isDryRun = persistingBlock is null;
             persistingBlock ??= CreateDummyBlock(snapshot, settings ?? ProtocolSettings.Default);
             ApplicationEngine engine = Create(TriggerType.Application, container, snapshot, persistingBlock, settings, gas, diagnostic);
-            engine.IsDryRun = isDryRun;
             engine.LoadScript(script, initialPosition: offset);
             engine.Execute();
             return engine;
