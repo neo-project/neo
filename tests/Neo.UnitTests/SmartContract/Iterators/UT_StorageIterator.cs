@@ -29,6 +29,51 @@ namespace Neo.UnitTests.SmartContract.Iterators
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void KeysOnlyReturnsExpectedKeyWithoutDeserializing(bool removePrefix)
+        {
+            var key = new StorageKey { Key = new byte[] { 1, 2, 3 } };
+            List<(StorageKey, StorageItem)> entries = [(key, new StorageItem(new byte[] { 0xff }))];
+            var options = FindOptions.KeysOnly;
+            if (removePrefix) options |= FindOptions.RemovePrefix;
+            using var iterator = new StorageIterator(entries.GetEnumerator(), 1, options);
+            Assert.IsTrue(iterator.Next());
+            Assert.AreEqual(new ByteString(removePrefix ? key.Key[1..] : key.Key), iterator.Value(out int bytes));
+            Assert.AreEqual(0, bytes);
+            Assert.IsFalse(iterator.Next());
+        }
+
+        [TestMethod]
+        [DataRow(FindOptions.PickField0, 0)]
+        [DataRow(FindOptions.PickField1, 1)]
+        public void DeserializedFieldsCountAllPayloadBytes(FindOptions field, int index)
+        {
+            var fields = new Array { new ByteString(new byte[] { 1, 2 }), new ByteString(new byte[] { 3, 4, 5 }) };
+            var value = BinarySerializer.Serialize(fields, Neo.VM.ExecutionEngineLimits.Default);
+            List<(StorageKey, StorageItem)> entries = [(StorageKey.Create(1, 2), new StorageItem(value))];
+            var options = FindOptions.ValuesOnly | FindOptions.DeserializeValues | field;
+            using var iterator = new StorageIterator(entries.GetEnumerator(), 0, options);
+            Assert.IsTrue(iterator.Next());
+            Assert.AreEqual(fields[index], iterator.Value(out int bytes));
+            Assert.AreEqual(5, bytes);
+        }
+
+        [TestMethod]
+        public void DefaultOptionsReturnTheRawKeyAndValue()
+        {
+            var key = StorageKey.Create(1, 2);
+            var value = new StorageItem(new byte[] { 0xff });
+            List<(StorageKey, StorageItem)> entries = [(key, value)];
+            using var iterator = new StorageIterator(entries.GetEnumerator(), 0, FindOptions.None);
+            Assert.IsTrue(iterator.Next());
+            var pair = (Struct)iterator.Value(out int bytes);
+            Assert.AreEqual(new ByteString(key.Key), pair[0]);
+            Assert.AreEqual(new ByteString(value.Value), pair[1]);
+            Assert.AreEqual(0, bytes);
+        }
+
+        [TestMethod]
         public void TestKeyAndValueAndNext()
         {
             List<(StorageKey, StorageItem)> list = new();

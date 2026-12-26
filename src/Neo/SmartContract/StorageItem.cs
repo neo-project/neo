@@ -25,7 +25,7 @@ namespace Neo.SmartContract
     /// Represents the values in contract storage.
     /// </summary>
     [DebuggerDisplay("{ToString()}")]
-    public class StorageItem : ISerializable
+    public sealed class StorageItem : ISerializable
     {
         private class SealInteroperable(StorageItem item) : IDisposable
         {
@@ -181,6 +181,11 @@ namespace Neo.SmartContract
                 _cache = replica._cache;
             }
         }
+
+        /// <summary>
+        /// Returns the cached object for read-only access without changing the serialized value.
+        /// </summary>
+        internal T? GetCachedInteroperable<T>() where T : class, IInteroperable => _cache as T;
 
         /// <summary>
         /// Gets an <see cref="IInteroperable"/> from the storage.

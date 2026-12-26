@@ -39,8 +39,10 @@ namespace Neo.Cryptography.ECC
 
         public int Size => IsInfinity ? 1 : 33;
 
-        private static ECPointCache PointCacheK1 { get; } = new(1000);
-        private static ECPointCache PointCacheR1 { get; } = new(1000);
+        // Match the default VM stack limit so a full set of public keys fits in each cache.
+        private const int PointCacheCapacity = 2048;
+        private static ECPointCache PointCacheK1 { get; } = new(PointCacheCapacity);
+        private static ECPointCache PointCacheR1 { get; } = new(PointCacheCapacity);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ECPoint"/> class with the secp256r1 curve.

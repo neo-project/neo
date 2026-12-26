@@ -117,26 +117,23 @@ namespace Neo.Wallets
             int size = Transaction.HeaderSize + tx.Signers.GetVarSize() + tx.Attributes.GetVarSize()
                 + tx.Script.GetVarSize() + hashes.Length.GetVarSize();
             int index = -1;
-            var currentIndex = NativeContract.Ledger.CurrentIndex(snapshot);
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, currentIndex);
-            var verificationIndex = currentIndex + 1;
             BigInteger networkFee = 0;
             foreach (var hash in hashes)
             {
                 index++;
                 var witnessScript = accountScript != null ? accountScript(hash) : null;
-                byte[]? invocationScript = null;
+                ReadOnlyMemory<byte>? invocationScript = null;
+                var witness = tx.Witnesses?.Length > index ? tx.Witnesses[index] : null;
 
-                if (tx.Witnesses != null && witnessScript is null)
+                if (witnessScript is null)
                 {
                     // Try to find the script in the witnesses
-                    var witness = tx.Witnesses[index];
                     witnessScript = witness?.VerificationScript.ToArray();
 
                     if (witnessScript is null || witnessScript.Length == 0)
                     {
                         // Then it's a contract-based witness, so try to get the corresponding invocation script for it
-                        invocationScript = witness?.InvocationScript.ToArray();
+                        invocationScript = witness?.InvocationScript;
                     }
                 }
 
@@ -197,31 +194,50 @@ namespace Neo.Wallets
                         snapshot.CloneCache(), settings: settings, gas: maxExecutionCost);
 
                     engine.LoadContract(contract, md, CallFlags.ReadOnly);
-                    if (invocationScript != null) engine.LoadScript(invocationScript, configureState: p => p.CallFlags = CallFlags.None);
+                    if (invocationScript != null) engine.LoadScript(invocationScript.Value, configureState: p => p.CallFlags = CallFlags.None);
                     if (engine.Execute() == VMState.HALT)
                     {
                         // https://github.com/neo-project/neo/issues/2805
                         if (engine.ResultStack.Count != 1) throw new ArgumentException($"Smart contract {contract.Hash} verification fault.");
                         _ = engine.ResultStack.Pop().GetBoolean(); // Ensure that the result is boolean
                     }
-                    maxExecutionCost -= engine.FeeConsumed;
-                    if (maxExecutionCost <= 0) throw new InvalidOperationException("Insufficient GAS.");
-                    networkFee += engine.FeeConsumed;
+                    var feeConsumed = engine.FeeConsumed;
+                    if (feeConsumed > maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    maxExecutionCost -= feeConsumed;
+                    networkFee += feeConsumed;
                 }
                 else
                 {
-                    // Regular signature verification.
-                    if (IsSignatureContract(witnessScript))
+                    // Standard accounts always require M signatures, even when partially signed.
+                    // For nonstandard accounts, execute the actual invocation script.
+                    var m = IsSignatureContract(witnessScript) ? 1 : IsMultiSigContract(witnessScript, out int requiredSignatures, out int _) ? requiredSignatures : 0;
+                    ReadOnlyMemory<byte> witnessInvocationScript;
+                    if (m > 0)
                     {
-                        size += 67 + witnessScript.GetVarSize();
-                        networkFee += SignatureContractCost(settings, verificationIndex, execFeeFactor);
+                        using var stub = new ScriptBuilder();
+                        for (var i = 0; i < m; i++) stub.EmitPush(new byte[64]);
+                        witnessInvocationScript = stub.ToArray();
                     }
-                    else if (IsMultiSigContract(witnessScript, out var parameters))
+                    else
                     {
-                        var sizeInv = 66 * parameters.M;
-                        size += sizeInv.GetVarSize() + sizeInv + witnessScript.GetVarSize();
-                        networkFee += MultiSignatureContractCost(settings, verificationIndex, execFeeFactor, parameters);
+                        witnessInvocationScript = witness?.InvocationScript ?? ReadOnlyMemory<byte>.Empty;
                     }
+                    size += witnessInvocationScript.GetVarSize() + witnessScript.GetVarSize();
+
+                    using ApplicationEngine engine = ApplicationEngine.Create(TriggerType.Verification, tx,
+                        snapshot.CloneCache(), settings: settings, gas: maxExecutionCost);
+
+                    engine.LoadScript(witnessScript, configureState: p =>
+                    {
+                        p.CallFlags = CallFlags.ReadOnly;
+                        p.ScriptHash = hash;
+                    });
+                    engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
+                    engine.Execute();
+                    var feeConsumed = engine.FeeConsumed;
+                    if (feeConsumed > maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    maxExecutionCost -= feeConsumed;
+                    networkFee += feeConsumed;
                 }
             }
             networkFee += size * NativeContract.Policy.GetFeePerByte(snapshot);

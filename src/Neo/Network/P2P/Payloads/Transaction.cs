@@ -26,6 +26,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using static Neo.SmartContract.Helper;
 using Array = Neo.VM.Types.Array;
 
@@ -49,38 +50,38 @@ namespace Neo.Network.P2P.Payloads
         /// <summary>
         /// The version of the transaction.
         /// </summary>
-        public byte Version { get; set { field = value; _hash = null; } }
+        public byte Version { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// The nonce of the transaction.
         /// </summary>
-        public uint Nonce { get; set { field = value; _hash = null; } }
+        public uint Nonce { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// The system fee of the transaction.
         /// </summary>
-        public long SystemFee { get; set { field = value; _hash = null; } }
+        public long SystemFee { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// The network fee of the transaction.
         /// </summary>
-        public long NetworkFee { get; set { field = value; _hash = null; } }
+        public long NetworkFee { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// Indicates that the transaction is only valid before this block height.
         /// </summary>
-        public uint ValidUntilBlock { get; set { field = value; _hash = null; } }
+        public uint ValidUntilBlock { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// The signers of the transaction.
         /// </summary>
-        public required Signer[] Signers { get; set { field = value; _hash = null; _size = 0; } }
+        public required Signer[] Signers { get; set { field = value; InvalidateCaches(); } }
 
         private Dictionary<Type, TransactionAttribute[]>? _attributesCache;
         /// <summary>
         /// The attributes of the transaction.
         /// </summary>
-        public required TransactionAttribute[] Attributes { get; set { field = value; _attributesCache = null; _hash = null; _size = 0; } }
+        public required TransactionAttribute[] Attributes { get; set { field = value; _attributesCache = null; InvalidateCaches(); } }
 
         private Script? _script;
 
@@ -93,12 +94,11 @@ namespace Neo.Network.P2P.Payloads
             set
             {
                 _script = value ?? throw new ArgumentNullException(nameof(value));
-                _hash = null;
-                _size = 0;
+                InvalidateCaches();
             }
         }
 
-        public required Witness[] Witnesses { get; set { field = value; _size = 0; } }
+        public required Witness[] Witnesses { get; set { field = value; InvalidateCaches(); } }
 
         /// <summary>
         /// The size of a transaction header.
@@ -116,6 +116,20 @@ namespace Neo.Network.P2P.Payloads
         public long FeePerByte => NetworkFee / Size;
 
         private UInt256? _hash = null;
+        private PreverifiedWitnessCache? _preverifiedWitnesses;
+
+        /// <summary>
+        /// Invalidates cached transaction data after mutating a signer, witness, or other mutable content in place.
+        /// Mutating a witness without calling this method can reuse a previously verified signature.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void InvalidateCaches()
+        {
+            _hash = null;
+            _preverifiedWitnesses = null;
+            _size = 0;
+            _attributesCache = null;
+        }
 
         /// <inheritdoc/>
         public UInt256 Hash
@@ -143,16 +157,25 @@ namespace Neo.Network.P2P.Payloads
         {
             get
             {
-                if (_size == 0)
-                {
-                    _size = HeaderSize +
-                        Signers.GetVarSize() +      // Signers
-                        Attributes.GetVarSize() +   // Attributes
-                        Script.GetVarSize() +       // Script
-                        Witnesses.GetVarSize();     // Witnesses
-                }
+                if (_size == 0) RefreshSize();
                 return _size;
             }
+        }
+
+        /// <summary>
+        /// Recomputes the serialized size from the current fields and refreshes the cached <see cref="Size"/>.
+        /// The scripts of a witness are public fields that may be filled in place after the size was first
+        /// read, so a limit check has to recompute it instead of relying on the cache.
+        /// </summary>
+        /// <returns>The serialized size of the transaction as it is now.</returns>
+        internal int RefreshSize()
+        {
+            _size = HeaderSize +
+                Signers.GetVarSize() +      // Signers
+                Attributes.GetVarSize() +   // Attributes
+                Script.GetVarSize() +       // Script
+                Witnesses.GetVarSize();     // Witnesses
+            return _size;
         }
 
         void ISerializable.Deserialize(ref MemoryReader reader)
@@ -215,7 +238,7 @@ namespace Neo.Network.P2P.Payloads
             ValidUntilBlock = reader.ReadUInt32();
             Signers = DeserializeSigners(ref reader, MaxTransactionAttributes);
             Attributes = DeserializeAttributes(ref reader, MaxTransactionAttributes - Signers.Length);
-            Script = new Script(reader.ReadVarMemory(ushort.MaxValue));
+            Script = new Script(reader.ReadVarMemory(MaxTransactionSize));
             if (Script.Length == 0) throw new FormatException("Script in Transaction is empty");
         }
 
@@ -253,6 +276,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>All the attributes of this type.</returns>
         public IEnumerable<T> GetAttributes<T>() where T : TransactionAttribute
         {
+            if (Attributes.Length == 0) return Enumerable.Empty<T>();
             _attributesCache ??= Attributes.GroupBy(p => p.GetType()).ToDictionary(p => p.Key, p => p.ToArray());
             if (_attributesCache.TryGetValue(typeof(T), out var result))
                 return result.OfType<T>();
@@ -266,7 +290,7 @@ namespace Neo.Network.P2P.Payloads
 
         public UInt160[] GetScriptHashesForVerifying(DataCache snapshot)
         {
-            return Signers.Select(p => p.Account).ToArray();
+            return System.Array.ConvertAll(Signers, static signer => signer.Account);
         }
 
         void ISerializable.Serialize(BinaryWriter writer)
@@ -303,10 +327,22 @@ namespace Neo.Network.P2P.Payloads
             json["sysfee"] = SystemFee.ToString();
             json["netfee"] = NetworkFee.ToString();
             json["validuntilblock"] = ValidUntilBlock;
-            json["signers"] = Signers.Select(p => p.ToJson()).ToArray();
-            json["attributes"] = Attributes.Select(p => p.ToJson()).ToArray();
+
+            var signers = new JArray();
+            foreach (var signer in Signers)
+                signers.Add(signer.ToJson());
+            json["signers"] = signers;
+
+            var attributes = new JArray();
+            foreach (var attribute in Attributes)
+                attributes.Add(attribute.ToJson());
+            json["attributes"] = attributes;
             json["script"] = Script.ToBase64String();
-            json["witnesses"] = Witnesses.Select(p => p.ToJson()).ToArray();
+
+            var witnesses = new JArray();
+            foreach (var witness in Witnesses)
+                witnesses.Add(witness.ToJson());
+            json["witnesses"] = witnesses;
             return json;
         }
 
@@ -336,17 +372,37 @@ namespace Neo.Network.P2P.Payloads
         public virtual VerifyResult VerifyStateDependent(ProtocolSettings settings, DataCache snapshot, TransactionVerificationContext context, IEnumerable<Transaction> conflictsList)
         {
             uint height = NativeContract.Ledger.CurrentIndex(snapshot);
-            if (SystemFee > ApplicationEngine.MaxGas &&
-                PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1))
+            bool isIaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
+            if (isIaraEnabled && SystemFee > ApplicationEngine.MaxGas)
                 return VerifyResult.Invalid;
             if (ValidUntilBlock <= height)
                 return VerifyResult.Expired;
             if (ValidUntilBlock > height + snapshot.GetMaxValidUntilBlockIncrement(settings))
                 return VerifyResult.NotYetValid;
+            // The total size limit applies regardless of the hardfork, and callers may invoke this method
+            // without VerifyStateIndependent, so it is enforced here as well. The size is recomputed because
+            // the witness scripts may have been filled in place after it was cached.
+            if (RefreshSize() > MaxTransactionSize)
+                return VerifyResult.OverSize;
+            // The script and witness limits depend on HF_Iara for the block the transaction goes into: the
+            // next one. Before it they have to stay within the limits an unupgraded node deserializes, so a
+            // node that has not activated the hardfork never accepts a transaction that an unupgraded node
+            // could not even have deserialized. From it the wider limits apply, but they are still a ceiling:
+            // a transaction built in memory never went through deserialization, so the limits have to be
+            // enforced here as well.
+            if (!isIaraEnabled && Script.Length > ushort.MaxValue)
+                return VerifyResult.OverSize;
+            foreach (Witness witness in Witnesses)
+            {
+                if (isIaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
+                    return VerifyResult.OverSize;
+            }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
             foreach (UInt160 hash in hashes)
                 if (NativeContract.Policy.IsBlocked(snapshot, hash))
                     return VerifyResult.PolicyFail;
+            if (isIaraEnabled && NativeContract.Policy.IsBlocked(snapshot, Script.ToScriptHash()))
+                return VerifyResult.PolicyFail;
             if (!(context?.CheckTransaction(this, conflictsList, snapshot) ?? true)) return VerifyResult.InsufficientFunds;
             long attributesFee = 0;
             foreach (TransactionAttribute attribute in Attributes)
@@ -359,21 +415,18 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
-            var execFeeFactor = NativeContract.Policy.GetExecFeeFactorWithDecimals(settings, snapshot, height);
-            for (int i = 0; i < hashes.Length; i++)
+            var cached = _preverifiedWitnesses;
+            if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
+            for (var i = 0; i < hashes.Length; i++)
             {
-                if (IsSignatureContract(Witnesses[i].VerificationScript.Span) && IsSingleSignatureInvocationScript(Witnesses[i].InvocationScript, out var _))
-                    netFeeDatoshi -= SignatureContractCost(settings, height + 1, execFeeFactor);
-                else if (IsMultiSigContract(Witnesses[i].VerificationScript.Span, out var parameters) && IsMultiSignatureInvocationScript(parameters.M, Witnesses[i].InvocationScript, out var _))
+                long fee;
+                if (cached is not null && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
                 {
-                    netFeeDatoshi -= MultiSignatureContractCost(settings, height + 1, execFeeFactor, parameters);
+                    fee = verified.GetFee(settings, snapshot, height);
                 }
-                else
-                {
-                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out long fee))
-                        return VerifyResult.Invalid;
-                    netFeeDatoshi -= fee;
-                }
+                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee))
+                    return VerifyResult.Invalid;
+                netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
             return VerifyResult.Succeed;
@@ -386,7 +439,9 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The result of the verification.</returns>
         public virtual VerifyResult VerifyStateIndependent(ProtocolSettings settings)
         {
-            if (Size > MaxTransactionSize) return VerifyResult.OverSize;
+            var cached = _preverifiedWitnesses;
+            _preverifiedWitnesses = null;
+            if (RefreshSize() > MaxTransactionSize) return VerifyResult.OverSize;
             if (!Script.IsStrictMode)
             {
                 try
@@ -399,10 +454,17 @@ namespace Neo.Network.P2P.Payloads
                     return VerifyResult.InvalidScript;
                 }
             }
-            UInt160[] hashes = GetScriptHashesForVerifying(null!);
-            for (int i = 0; i < hashes.Length; i++)
+            var hashes = GetScriptHashesForVerifying(null!);
+            if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
+            var verified = new IPreverifiedWitness?[hashes.Length];
+            for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
+                if (cached is not null && cached.Entries[i] is { } previous && previous.Matches(hashes[i], witness))
+                {
+                    verified[i] = previous;
+                    continue;
+                }
                 if (IsSignatureContract(witness.VerificationScript.Span) && IsSingleSignatureInvocationScript(witness.InvocationScript, out var signature))
                 {
                     if (hashes[i] != witness.ScriptHash) return VerifyResult.Invalid;
@@ -411,6 +473,7 @@ namespace Neo.Network.P2P.Payloads
                     {
                         if (!Crypto.VerifySignature(this.GetSignData(settings.Network), signature.Span, pubkey, ECCurve.Secp256r1))
                             return VerifyResult.InvalidSignature;
+                        verified[i] = new PreverifiedWitness.Signature(hashes[i], witness);
                     }
                     catch
                     {
@@ -432,6 +495,7 @@ namespace Neo.Network.P2P.Payloads
                             if (m - x > n - y)
                                 return VerifyResult.InvalidSignature;
                         }
+                        verified[i] = new PreverifiedWitness.MultiSignature(hashes[i], witness, m, n);
                     }
                     catch
                     {
@@ -439,6 +503,7 @@ namespace Neo.Network.P2P.Payloads
                     }
                 }
             }
+            _preverifiedWitnesses = new PreverifiedWitnessCache(settings.Network, verified);
             return VerifyResult.Succeed;
         }
 

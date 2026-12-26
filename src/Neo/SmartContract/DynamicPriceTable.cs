@@ -10,14 +10,19 @@
 // modifications are permitted.
 
 using Neo.VM;
+using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace Neo.SmartContract
 {
     /// <summary>
-    /// A table of per-opcode dynamic price calculators, indexed by <see cref="OpCode"/>.
+    /// An immutable mapping from opcodes to dynamic price calculators.
     /// </summary>
-    public class DynamicPriceTable
+    /// <remarks>
+    /// Calculators can be shared across engines and should depend only on the supplied runtime stats.
+    /// </remarks>
+    public sealed class DynamicPriceTable
     {
         /// <summary>
         /// Computes the dynamic price of an opcode from the runtime stats collected while executing it.
@@ -26,28 +31,35 @@ namespace Neo.SmartContract
         /// <returns>The price coefficient for the opcode.</returns>
         public delegate long PriceFunc(RunStats stats);
 
-        private readonly PriceFunc?[] Table = new PriceFunc?[byte.MaxValue + 1];
+        private readonly PriceFunc?[] _table = new PriceFunc?[byte.MaxValue + 1];
 
         /// <summary>
-        /// Gets or sets the price calculator for the specified opcode.
+        /// Creates an empty price table that uses static pricing for every opcode.
         /// </summary>
-        /// <param name="opCode">The opcode.</param>
-        public PriceFunc? this[OpCode opCode]
+        public DynamicPriceTable()
         {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Table[(byte)opCode];
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set => Table[(byte)opCode] = value;
         }
 
         /// <summary>
-        /// Creates a copy of this table, so mutating the copy does not affect the original.
+        /// Creates a price table by copying the supplied entries over optional defaults.
         /// </summary>
-        public DynamicPriceTable Clone()
+        /// <param name="prices">Calculators indexed by opcode. A null entry selects static pricing.</param>
+        /// <param name="defaults">The table to use for opcodes omitted from <paramref name="prices"/>.</param>
+        public DynamicPriceTable(IReadOnlyDictionary<OpCode, PriceFunc?> prices, DynamicPriceTable? defaults = null)
         {
-            var clone = new DynamicPriceTable();
-            Table.CopyTo(clone.Table, 0);
-            return clone;
+            ArgumentNullException.ThrowIfNull(prices);
+            defaults?._table.CopyTo(_table, 0);
+            foreach (var (opcode, price) in prices)
+                _table[(byte)opcode] = price;
+        }
+
+        /// <summary>
+        /// Gets the calculator for the specified opcode, or null for static pricing.
+        /// </summary>
+        public PriceFunc? this[OpCode opCode]
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _table[(byte)opCode];
         }
     }
 }

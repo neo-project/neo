@@ -158,18 +158,24 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Gets ID of the contract with the specified hash. Does not perform full
-        /// contract state deserialization hence may be used as an optimized version
-        /// of GetContract is only ID is needed.
+        /// Gets the contract ID from the cached state or the first field of the serialized state.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <param name="hash">The contract hash.</param>
-        /// <returns>ID of the contract (if exists).</returns>
+        /// <returns>The contract ID, or <see langword="null"/> if the contract does not exist.</returns>
         public int? GetContractId(IReadOnlyStore snapshot, UInt160 hash)
         {
-            var key = CreateStorageKey(Prefix_Contract, hash);
+            return GetContractId(snapshot, CreateStorageKey(Prefix_Contract, hash));
+        }
+
+        private static int? GetContractId(IReadOnlyStore snapshot, StorageKey key)
+        {
             if (!snapshot.TryGet(key, out var item))
                 return null;
+
+            // Reading Value would serialize the entire contract if only the object is cached.
+            if (item.GetCachedInteroperable<ContractState>() is { } contract)
+                return contract.Id;
 
             MemoryReader reader = new(item.Value);
             var type = (StackItemType)reader.ReadByte(); // ContractState container type.
@@ -263,8 +269,8 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
-        private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest)
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        private ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, ReadOnlyMemory<byte> manifest)
         {
             return Deploy(engine, nefFile, manifest, StackItem.Null);
         }
@@ -277,9 +283,16 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The deployed contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
-        private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, byte[] manifest, StackItem data)
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
+        private async ContractTask<ContractState> Deploy(ApplicationEngine engine, byte[] nefFile, ReadOnlyMemory<byte> manifest, StackItem data)
         {
+            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
+            {
+                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
+                if (!state.CallFlags.HasFlag(CallFlags.All))
+                    throw new InvalidOperationException($"Cannot call Deploy with the flag {state.CallFlags}.");
+            }
             if (engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException();
             if (nefFile.Length == 0)
@@ -292,7 +305,7 @@ namespace Neo.SmartContract.Native
                 GetMinimumDeploymentFee(engine.SnapshotCache)), true);
 
             NefFile nef = nefFile.AsSerializable<NefFile>();
-            ContractManifest parsedManifest = ContractManifest.Parse(manifest,
+            ContractManifest parsedManifest = ContractManifest.Parse(manifest.Span,
                 engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? null : LegacyContractPermissionDescriptorComparer.Instance);
             Script script = new(nef.Script, true);
             Helper.Check(script, parsedManifest.Abi);
@@ -316,7 +329,11 @@ namespace Neo.SmartContract.Native
 
             if (!contract.Manifest.IsValid(engine.Limits, hash)) throw new InvalidOperationException($"Invalid Manifest: {hash}");
 
-            engine.SnapshotCache.Add(key, StorageItem.CreateSealed(contract));
+            // From Iara, keep only the serialized copy. CreateSealed also retains the deployment object.
+            var item = engine.IsHardforkEnabled(Hardfork.HF_Iara)
+                ? new StorageItem(BinarySerializer.Serialize(contract.ToStackItem(), ExecutionEngineLimits.Default))
+                : StorageItem.CreateSealed(contract);
+            engine.SnapshotCache.Add(key, item);
             engine.SnapshotCache.Add(CreateStorageKey(Prefix_ContractHash, contract.Id), new StorageItem(hash.ToArray()));
 
             await OnDeployAsync(engine, contract, data, false);
@@ -331,7 +348,7 @@ namespace Neo.SmartContract.Native
         /// <param name="nefFile">The NEF file of the contract.</param>
         /// <param name="manifest">The manifest of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest)
         {
             return Update(engine, nefFile, manifest, StackItem.Null);
@@ -345,9 +362,16 @@ namespace Neo.SmartContract.Native
         /// <param name="manifest">The manifest of the contract.</param>
         /// <param name="data">The data of the contract.</param>
         /// <returns>The updated contract.</returns>
-        [ContractMethod(RequiredCallFlags = CallFlags.All)]
+        [ContractMethod(RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private ContractTask Update(ApplicationEngine engine, byte[]? nefFile, byte[]? manifest, StackItem data)
         {
+            // Require CallFlags.All flag for post-Aspidochelone transactions, ref. #2653, #2673.
+            if (engine.IsHardforkEnabled(Hardfork.HF_Aspidochelone))
+            {
+                var state = engine.CurrentContext!.GetState<ExecutionContextState>();
+                if (!state.CallFlags.HasFlag(CallFlags.All))
+                    throw new InvalidOperationException($"Cannot call Update with the flag {state.CallFlags}.");
+            }
             if (nefFile is null && manifest is null)
                 throw new ArgumentException("NEF file and manifest cannot both be null.");
 
@@ -431,8 +455,7 @@ namespace Neo.SmartContract.Native
         {
             UInt160 hash = engine.CallingScriptHash!;
             StorageKey ckey = CreateStorageKey(Prefix_Contract, hash);
-            ContractState? contract = engine.SnapshotCache.TryGet(ckey)?.GetInteroperable<ContractState>(false);
-            if (contract is null) return;
+            if (GetContractId(engine.SnapshotCache, ckey) is not int contractId) return;
 
             if (blockBeforeErase)
             {
@@ -442,8 +465,8 @@ namespace Neo.SmartContract.Native
             }
 
             engine.SnapshotCache.Delete(ckey);
-            engine.SnapshotCache.Delete(CreateStorageKey(Prefix_ContractHash, contract.Id));
-            foreach (var (key, _) in engine.SnapshotCache.Find(StorageKey.CreateSearchPrefix(contract.Id, ReadOnlySpan<byte>.Empty)))
+            engine.SnapshotCache.Delete(CreateStorageKey(Prefix_ContractHash, contractId));
+            foreach (var (key, _) in engine.SnapshotCache.Find(StorageKey.CreateSearchPrefix(contractId, ReadOnlySpan<byte>.Empty)))
                 engine.SnapshotCache.Delete(key);
 
             if (!blockBeforeErase)

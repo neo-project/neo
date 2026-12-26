@@ -262,8 +262,8 @@ namespace Neo.SmartContract
             // Only the fast path is capped. The original budget still applies after promotion.
             _feeLimit = ulong.CreateSaturating((BigInteger)gas * FemtoGasPerDatoshi);
             Diagnostic = diagnostic;
-            DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
-            nonceData = container is Transaction tx ? tx.Hash.ToArray()[..16] : new byte[16];
+            DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
+            nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
 
             if (snapshotCache is null || persistingIndex == 0)
             {
@@ -386,7 +386,10 @@ namespace Neo.SmartContract
                         var index = key.GetInteger();
                         if (index < 0 || index >= array.Count)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count})."), out int _);
+                            // Convert once: ExecuteThrow moves this same, already-counted reference.
+                            StackItem message = FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).");
+                            engine.ReferenceCounter.AddStackReference(message);
+                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
                             return;
                         }
                         var i = (int)index;
@@ -419,7 +422,10 @@ namespace Neo.SmartContract
                         var index = key.GetInteger();
                         if (index < 0 || index >= buffer.Size)
                         {
-                            engine.JumpTable.ExecuteThrow(engine, FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size})."), out int _);
+                            // Convert once: ExecuteThrow moves this same, already-counted reference.
+                            StackItem message = FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size}).");
+                            engine.ReferenceCounter.AddStackReference(message);
+                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
                             return;
                         }
                         if (value is not PrimitiveType p)

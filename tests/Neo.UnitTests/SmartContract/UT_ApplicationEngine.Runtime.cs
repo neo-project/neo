@@ -37,13 +37,8 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(TestProtocolSettings.Default.AddressVersion, engine.GetAddressVersion());
         }
 
-        [TestMethod]
-        public void TestNotSupportedNotification()
-        {
-            var snapshot = _snapshotCache.CloneCache();
-            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, _system.GenesisBlock, settings: TestProtocolSettings.Default, gas: 1100_00000000);
-            engine.LoadScript(Array.Empty<byte>());
-            engine.CurrentContext.GetState<ExecutionContextState>().Contract = new()
+        private static ContractState CreateNotificationContract(ContractParameterType type) =>
+            new()
             {
                 Hash = UInt160.Zero,
                 Nef = null!,
@@ -65,7 +60,7 @@ namespace Neo.UnitTests.SmartContract
                                     new ContractParameterDefinition
                                     {
                                         Name = "p1",
-                                        Type = ContractParameterType.Array
+                                        Type = type
                                     }
                                 }
                             }
@@ -75,6 +70,43 @@ namespace Neo.UnitTests.SmartContract
                     Trusts = WildcardContainer<ContractPermissionDescriptor>.CreateWildcard()
                 }
             };
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void NotificationSizeIncludesTypeAndLengthPrefixes(bool legacy)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Basilisk, legacy ? 1u : 0u)
+            };
+            // Array type and count, ByteString type and a three-byte length prefix.
+            const int payloadSize = ApplicationEngine.MaxNotificationSize - 6;
+            foreach (int size in new[] { payloadSize, payloadSize + 1 })
+            {
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
+                    _system.GenesisBlock, settings);
+                using var script = new ScriptBuilder();
+                script.EmitPush(new byte[size]).Emit(OpCode.PUSH1).Emit(OpCode.PACK);
+                script.EmitPush("e1").EmitSysCall(ApplicationEngine.System_Runtime_Notify);
+                engine.LoadScript(script.ToArray()).GetState<ExecutionContextState>().Contract =
+                    CreateNotificationContract(ContractParameterType.ByteArray);
+                Assert.AreEqual(!legacy, engine.IsHardforkEnabled(Hardfork.HF_Basilisk));
+                Assert.AreEqual(size == payloadSize ? VMState.HALT : VMState.FAULT, engine.Execute());
+                if (size == payloadSize)
+                    Assert.HasCount(1, engine.Notifications);
+                else
+                    Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException.GetBaseException());
+            }
+        }
+
+        [TestMethod]
+        public void TestNotSupportedNotification()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, _system.GenesisBlock, settings: TestProtocolSettings.Default, gas: 1100_00000000);
+            engine.LoadScript(Array.Empty<byte>());
+            engine.CurrentContext.GetState<ExecutionContextState>().Contract = CreateNotificationContract(ContractParameterType.Array);
 
             // circular
 
@@ -191,6 +223,49 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreNotEqual(rand_8, rand_3);
             Assert.AreNotEqual(rand_9, rand_4);
             Assert.AreNotEqual(rand_10, rand_5);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RuntimeLogAcceptsUtf8WithOrWithoutSubscriber(bool subscribe)
+        {
+            const string text = "Neo \u20ac \U0001F680";
+            using var script = new ScriptBuilder();
+            script.EmitPush(text).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            string message = null;
+            if (subscribe)
+                engine.Log += (_, args) => message = args.Message;
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(subscribe ? text : null, message);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RuntimeLogRejectsTruncatedUtf8(bool subscribe)
+        {
+            using var script = new ScriptBuilder();
+            script.EmitPush(new byte[] { 0xe2, 0x82 }).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            bool delivered = false;
+            if (subscribe)
+                engine.Log += (_, _) => delivered = true;
+
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsFalse(delivered);
+            Assert.Contains("Invalid UTF-8 sequence", engine.FaultException.GetBaseException().Message);
+        }
+
+        [TestMethod]
+        public void RuntimeLogWithoutSubscriberAcceptsMaximumSize()
+        {
+            using var script = new ScriptBuilder();
+            script.EmitPush(new byte[ApplicationEngine.MaxNotificationSize]).EmitSysCall(ApplicationEngine.System_Runtime_Log);
+            using var engine = TestEngineRunner.CreateWithScript(_snapshotCache, script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
         }
 
         [TestMethod]

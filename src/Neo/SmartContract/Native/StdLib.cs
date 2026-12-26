@@ -53,9 +53,12 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 14)]
-        private static StackItem JsonDeserialize(ApplicationEngine engine, byte[] json)
+        private static StackItem JsonDeserialize(ApplicationEngine engine, ReadOnlyMemory<byte> json)
         {
-            JToken? token = JToken.Parse(json, 10);
+            var checks = engine.IsHardforkEnabled(Hardfork.HF_Iara)
+                ? JsonNumberChecks.RejectUnderflow
+                : JsonNumberChecks.None;
+            JToken? token = JToken.Parse(json.Span, 10, checks);
             if (token is null) return StackItem.Null;
             return JsonSerializer.Deserialize(engine, token, engine.Limits);
         }
@@ -122,9 +125,9 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The byte array to be encoded.</param>
         /// <returns>The encoded <see cref="string"/>.</returns>
         [ContractMethod(CpuFee = 1 << 5)]
-        public static string Base64Encode([MaxLength(MaxInputLength)] byte[] data)
+        public static string Base64Encode([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> data)
         {
-            return Convert.ToBase64String(data);
+            return Convert.ToBase64String(data.Span);
         }
 
         /// <summary>
@@ -166,9 +169,9 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The byte array to be encoded.</param>
         /// <returns>The encoded <see cref="string"/>.</returns>
         [ContractMethod(CpuFee = 1 << 13)]
-        public static string Base58Encode([MaxLength(MaxInputLength)] byte[] data)
+        public static string Base58Encode([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> data)
         {
-            return Base58.Encode(data);
+            return Base58.Encode(data.Span);
         }
 
         /// <summary>
@@ -188,9 +191,9 @@ namespace Neo.SmartContract.Native
         /// <param name="data">The byte array to be encoded.</param>
         /// <returns>The encoded <see cref="string"/>.</returns>
         [ContractMethod(CpuFee = 1 << 16)]
-        public static string Base58CheckEncode([MaxLength(MaxInputLength)] byte[] data)
+        public static string Base58CheckEncode([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> data)
         {
-            return Base58.Base58CheckEncode(data);
+            return Base58.Base58CheckEncode(data.Span);
         }
 
         /// <summary>
@@ -205,7 +208,7 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 5)]
-        private static string HexEncode([MaxLength(MaxInputLength)] byte[] bytes)
+        private static string HexEncode([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> bytes)
         {
             return bytes.ToHexString();
         }
@@ -217,33 +220,33 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 5)]
-        private static int MemoryCompare([MaxLength(MaxInputLength)] byte[] str1, [MaxLength(MaxInputLength)] byte[] str2)
+        private static int MemoryCompare([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> str1, [MaxLength(MaxInputLength)] ReadOnlyMemory<byte> str2)
         {
-            return Math.Sign(str1.AsSpan().SequenceCompareTo(str2));
+            return Math.Sign(str1.Span.SequenceCompareTo(str2.Span));
         }
 
         [ContractMethod(CpuFee = 1 << 6)]
-        private static int MemorySearch([MaxLength(MaxInputLength)] byte[] mem, byte[] value)
+        private static int MemorySearch([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> mem, ReadOnlyMemory<byte> value)
         {
             return MemorySearch(mem, value, 0, false);
         }
 
         [ContractMethod(CpuFee = 1 << 6)]
-        private static int MemorySearch([MaxLength(MaxInputLength)] byte[] mem, byte[] value, int start)
+        private static int MemorySearch([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> mem, ReadOnlyMemory<byte> value, int start)
         {
             return MemorySearch(mem, value, start, false);
         }
 
         [ContractMethod(CpuFee = 1 << 6)]
-        private static int MemorySearch([MaxLength(MaxInputLength)] byte[] mem, byte[] value, int start, bool backward)
+        private static int MemorySearch([MaxLength(MaxInputLength)] ReadOnlyMemory<byte> mem, ReadOnlyMemory<byte> value, int start, bool backward)
         {
             if (backward)
             {
-                return mem.AsSpan(0, start).LastIndexOf(value);
+                return mem.Span[..start].LastIndexOf(value.Span);
             }
             else
             {
-                int index = mem.AsSpan(start).IndexOf(value);
+                int index = mem.Span[start..].IndexOf(value.Span);
                 if (index < 0) return -1;
                 return index + start;
             }

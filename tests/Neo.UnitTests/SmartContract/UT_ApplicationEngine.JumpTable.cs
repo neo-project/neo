@@ -58,8 +58,10 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         [DataRow(5u, false, "The index of VMArray is out of range, -1/[0, 0).")]
         [DataRow(15u, false, "The index of VMArray is out of range, -1/[0, 0).")]
+        [DataRow(20u, false, "The index of VMArray is out of range, -1/[0, 0).")]
         [DataRow(5u, true, "The index of Buffer is out of range, -1/[0, 0).")]
         [DataRow(15u, true, "The index of Buffer is out of range, -1/[0, 0).")]
+        [DataRow(20u, true, "The index of Buffer is out of range, -1/[0, 0).")]
         public void TestSetItemCaughtErrorTextIsCultureInvariant(uint index, bool buffer, string expected)
         {
             var previous = CultureInfo.CurrentCulture;
@@ -91,6 +93,8 @@ namespace Neo.UnitTests.SmartContract
                 var engine = Execute(script.ToArray(), settings, index);
                 Assert.AreEqual(VMState.HALT, engine.State);
                 Assert.AreEqual(expected, Encoding.UTF8.GetString(engine.ResultStack.Peek().GetSpan()));
+                // The caught message stays on the result stack and keeps its reference.
+                Assert.AreEqual(1, engine.ReferenceCounter.Count);
             }
             finally
             {

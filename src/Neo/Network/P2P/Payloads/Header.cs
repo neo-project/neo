@@ -299,6 +299,18 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache, long datoshi = MaxVerificationGas)
         {
             if (Witness is null) return false;
+            // The absolute ceilings hold in every hardfork state, even for a header built in memory whose parent
+            // is not persisted yet: the deserializer reads up to them, so a witness over them is never acceptable.
+            if (Witness.ExceedsScriptLimits()) return false;
+            // Before HF_Iara the witness has to stay within the limits an unupgraded node deserializes, or
+            // accepting one would split the chain. The hardfork state can only be judged when the parent is
+            // already persisted, which is exactly when it is not held by the header cache: while it is, an
+            // unpersisted block can still schedule or reschedule HF_Iara, so the legacy gate is deferred to the
+            // persist loop, which checks the header witness against the state at the persist height.
+            if (headerCache?[Index - 1] is null
+                && !PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index)
+                && Witness.ExceedsLegacyScriptLimits())
+                return false;
             if (Version == 0)
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 
