@@ -409,6 +409,23 @@ namespace Neo.UnitTests.SmartContract.Native
 
             var oneSigTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d => SignMask(d, 0b001), version: 1);
             Assert.AreEqual(VerifyResult.Invalid, oneSigTx.VerifyStateDependent(settings, snapshot, new(), []));
+
+            // Malformed threshold proofs: < 2 bytes, zero mask, out-of-range bit, truncated sig, invalid sig, trailing byte.
+            foreach (byte[] badProof in new byte[][]
+            {
+                [0x01],
+                [0x00, 0x00],
+                [0x08, 0x00, .. new byte[128]],
+                [0x06, 0x00, .. new byte[80]],
+                [0x06, 0x00, .. new byte[128]],
+            })
+            {
+                var badTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], _ => badProof, version: 1);
+                Assert.AreEqual(VerifyResult.Invalid, badTx.VerifyStateDependent(settings, snapshot, new(), []));
+            }
+            var trailingByteTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1],
+                d => [.. SignMask(d, 0b110), 0x00], version: 1);
+            Assert.AreEqual(VerifyResult.Invalid, trailingByteTx.VerifyStateDependent(settings, snapshot, new(), []));
         }
 
         [TestMethod]
@@ -839,6 +856,304 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
                 Assert.IsTrue(engine.TryGetProxyWitnessCache(0, accountId, 0UL, out bool cached) && cached);
                 Assert.IsFalse(engine.TryConsumeFreeLiveWitnessCheck(0, accountId));
+            }
+        }
+
+        [TestMethod]
+        public void ReadMethodsProtocolGuardsNonBooleanReturnAndOracleLivenessAreEnforced()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            // 1. Protocol & template validation guards.
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountProtocol.DataPushSize(-1));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountProtocol.CreateProxyScript(UInt160.Zero));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountProtocol.GetAccountId([]));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountProtocol.GetAccountId([0xff]));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountProtocol.ComputeSigningDigest(1, NativeContract.SmartAccount.Hash, UInt160.Zero, 0, new byte[31]));
+            Assert.IsFalse(SmartAccountProtocol.IsValidControllerScript([]));
+            Assert.IsFalse(SmartAccountProtocol.IsValidControllerScript(new byte[SmartAccountProtocol.ControllerScriptMaxBytes + 1]));
+            Assert.IsFalse(SmartAccountProtocol.IsValidControllerScript([0xff]));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(ReadOnlyMemory<byte>.Empty, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(new byte[Witness.MaxInvocationScript + 1], Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(new byte[] { 0x0d, 0x01 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(new byte[] { 0x0e, 0x01, 0x00 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(new byte[] { 0x0e, 0x00, 0x01, 0x00, 0x00 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadSingleDataPush(new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.PUSH1 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadCreateAccountPrefix(ReadOnlyMemory<byte>.Empty, out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadCreateAccountPrefix(SmartAccountProtocol.EncodeDataPush([(byte)OpCode.PUSH1]), out _));
+            Assert.IsFalse(SmartAccountProtocol.TryReadCreateAccountPrefix((byte[])[.. SmartAccountProtocol.EncodeDataPush([(byte)OpCode.PUSH1]), .. new byte[SmartAccountProtocol.CreateAccountTail.Length]], out _));
+
+            byte[] sqiController = SmartAccountTemplates.CreateSqiSignIControllerScript(new byte[SmartAccountTemplates.SqiSignIPublicKeySize]);
+            Assert.IsTrue(SmartAccountProtocol.IsValidControllerScript(sqiController));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateFalcon1024ControllerScript(new byte[10]));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateSqiSignIControllerScript(new byte[10]));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateUovIsPkcControllerScript(new byte[10]));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.CreateEcdsaControllerScript(new byte[10]));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateEcdsaControllerScript(new byte[33], (NamedCurveHash)255));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateThresholdControllerScript(0, []));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateThresholdControllerScript(2, [new("verifyWithECDsa", new byte[33], 64, NamedCurveHash.secp256r1SHA256)]));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateDummyInvocationScript(0));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SmartAccountTemplates.CreateDummyInvocationScript(Witness.MaxInvocationScript));
+            Assert.ThrowsExactly<ArgumentException>(() => SmartAccountTemplates.BuildCreateAccountPrefixScript([]));
+
+            // 2. Native read methods before & after creation, plus zero-accountId rejection.
+            var kp = new KeyPair(SHA256.HashData("sa-read-methods"u8));
+            byte[] controller = SmartAccountTemplates.CreateEcdsaControllerScript(kp.PublicKey.EncodePoint(true));
+            UInt160 accountId = SmartAccountProtocol.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            using (var preReadSb = new ScriptBuilder())
+            {
+                preReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getAccountAddress", accountId);
+                preReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getAccountVersion", accountId);
+                preReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getVerificationScript", accountId);
+                using var e = ApplicationEngine.Run(preReadSb.ToArray(), snapshot.CloneCache(), settings: settings);
+                Assert.AreEqual(VMState.HALT, e.State, e.FaultException?.ToString());
+                Assert.IsTrue(e.ResultStack.Pop().IsNull);
+                Assert.AreEqual(BigInteger.Zero, e.ResultStack.Pop().GetInteger());
+                Assert.AreEqual(proxyAddress, new UInt160(e.ResultStack.Pop().GetSpan()));
+            }
+
+            using (var zeroIdSb = new ScriptBuilder())
+            {
+                zeroIdSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getAccountVersion", UInt160.Zero);
+                using var e = ApplicationEngine.Run(zeroIdSb.ToArray(), snapshot.CloneCache(), settings: settings);
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorAccountIdInvalid, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // Uninitialized live CheckWitness (before createAccount commits) succeeds with valid opening prefix.
+            byte[] openScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller);
+            var openTx = BuildProxyTx(proxyAddress, accountId, openScript,
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 0);
+            using (var preOpenEngine = ApplicationEngine.Create(TriggerType.Application, openTx, snapshot.CloneCache(), BlockAt(2), settings, 5 * Gas))
+            {
+                Assert.IsTrue(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(preOpenEngine, openTx, false, 0, accountId));
+                // Hit cache on second uninitialized check.
+                Assert.IsTrue(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(preOpenEngine, openTx, false, 0, accountId));
+                // OracleResponse must never authorize an uninitialized SmartAccount.
+                Assert.IsFalse(NativeContract.SmartAccount.IsProxyWitnessLiveInSnapshot(preOpenEngine, openTx, true, 0, accountId));
+            }
+
+            // Commit account creation and verify read methods return stored script and version 1.
+            using (var openEngine = ExecuteTx(snapshot, openTx, 2))
+                Assert.AreEqual(VMState.HALT, openEngine.State, openEngine.FaultException?.ToString());
+
+            using (var postReadSb = new ScriptBuilder())
+            {
+                postReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getAccountVersion", accountId);
+                postReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getVerificationScript", accountId);
+                postReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "verify", accountId, new byte[] { 0x01 });
+                using var e = ApplicationEngine.Run(postReadSb.ToArray(), snapshot.CloneCache(), settings: settings);
+                Assert.AreEqual(VMState.HALT, e.State, e.FaultException?.ToString());
+                // SmartAccount.verify returns false outside TriggerType.Verification.
+                Assert.IsFalse(e.ResultStack.Pop().GetBoolean());
+                Assert.IsTrue(controller.AsSpan().SequenceEqual(e.ResultStack.Pop().GetSpan()));
+                Assert.AreEqual(BigInteger.One, e.ResultStack.Pop().GetInteger());
+            }
+
+            // 3. Error guards on CreateAccount, UpdateVerificationScript, and VerifyControllerScript.
+            using (var createEmptySb = new ScriptBuilder())
+            {
+                createEmptySb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "createAccount", Array.Empty<byte>());
+                using var e = ExecuteTx(snapshot.CloneCache(), BuildProxyTx(proxyAddress, accountId, createEmptySb.ToArray(), _ => [1], 1), 3);
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorScriptInvalid, e.FaultException?.GetBaseException().Message ?? "");
+            }
+            var kpUninit = new KeyPair(SHA256.HashData("sa-create-guards"u8));
+            byte[] cUninit = SmartAccountTemplates.CreateEcdsaControllerScript(kpUninit.PublicKey.EncodePoint(true));
+            UInt160 idUninit = SmartAccountProtocol.GetAccountId(cUninit);
+            UInt160 proxyUninit = SmartAccountProtocol.GetAccountAddress(idUninit);
+            byte[] openUninitScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(cUninit);
+
+            // Missing proxy signer in CreateAccount -> SA_UNAUTHORIZED.
+            var missingSignerOpenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 310,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.None }],
+                Attributes = [],
+                Script = openUninitScript,
+                Witnesses = [Witness.Empty]
+            };
+            using (var e = ExecuteTx(snapshot.CloneCache(), missingSignerOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // Invalid opening proof in CreateAccount -> SA_UNAUTHORIZED.
+            var badProofOpenTx = BuildProxyTx(proxyUninit, idUninit, openUninitScript, _ => new byte[64], version: 0);
+            using (var e = ExecuteTx(snapshot.CloneCache(), badProofOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // OracleResponse transaction rejected by CreateAccount -> SA_UNAUTHORIZED.
+            var oracleOpenTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 311,
+                SystemFee = 2 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyUninit, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [new OracleResponse { Id = 99, Code = OracleResponseCode.Success, Result = ReadOnlyMemory<byte>.Empty }],
+                Script = openUninitScript,
+                Witnesses = badProofOpenTx.Witnesses
+            };
+            using (var e = ExecuteTx(snapshot.CloneCache(), oracleOpenTx, 3))
+            {
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            using (var updateNotFoundSb = new ScriptBuilder())
+            {
+                UInt160 unknownId = UInt160.Parse("0x2222222222222222222222222222222222222222");
+                updateNotFoundSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", unknownId, controller);
+                using var e = ApplicationEngine.Run(updateNotFoundSb.ToArray(), snapshot.CloneCache(), container: openTx, settings: settings);
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorAccountNotFound, e.FaultException?.GetBaseException().Message ?? "");
+            }
+            using (var updateBadScriptSb = new ScriptBuilder())
+            {
+                updateBadScriptSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", accountId, Array.Empty<byte>());
+                using var e = ApplicationEngine.Run(updateBadScriptSb.ToArray(), snapshot.CloneCache(), container: openTx, settings: settings);
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorScriptInvalid, e.FaultException?.GetBaseException().Message ?? "");
+            }
+            var kpOther = new KeyPair(SHA256.HashData("sa-other-unauth"u8));
+            byte[] controller2 = SmartAccountTemplates.CreateEcdsaControllerScript(kpOther.PublicKey.EncodePoint(true));
+            using (var updateUnauthSb = new ScriptBuilder())
+            {
+                updateUnauthSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", accountId, controller2);
+                var unauthTx = new Transaction
+                {
+                    Version = 0,
+                    Nonce = 301,
+                    SystemFee = 2 * Gas,
+                    NetworkFee = Gas,
+                    ValidUntilBlock = 100,
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.None }],
+                    Attributes = [],
+                    Script = updateUnauthSb.ToArray(),
+                    Witnesses = [Witness.Empty]
+                };
+                using var e = ExecuteTx(snapshot.CloneCache(), unauthTx, 3);
+                Assert.AreEqual(VMState.FAULT, e.State);
+                Assert.Contains(SmartAccountProtocol.ErrorUnauthorized, e.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // Controller returning Integer(1) instead of Boolean(true), or two Booleans, must fail verification.
+            byte[] intOneController = [(byte)OpCode.DROP, (byte)OpCode.PUSH1];
+            UInt160 intOneId = SmartAccountProtocol.GetAccountId(intOneController);
+            UInt160 intOneProxy = SmartAccountProtocol.GetAccountAddress(intOneId);
+            MintGas(snapshot, intOneProxy, 10 * Gas);
+            var intOneTx = BuildProxyTx(intOneProxy, intOneId, SmartAccountTemplates.BuildCreateAccountPrefixScript(intOneController),
+                _ => [0x01], version: 0);
+            Assert.AreEqual(VerifyResult.Invalid, intOneTx.VerifyStateDependent(settings, snapshot, new(), []));
+
+            byte[] twoBoolController = [(byte)OpCode.DROP, (byte)OpCode.PUSHT, (byte)OpCode.PUSHT];
+            UInt160 twoBoolId = SmartAccountProtocol.GetAccountId(twoBoolController);
+            UInt160 twoBoolProxy = SmartAccountProtocol.GetAccountAddress(twoBoolId);
+            MintGas(snapshot, twoBoolProxy, 10 * Gas);
+            var twoBoolTx = BuildProxyTx(twoBoolProxy, twoBoolId, SmartAccountTemplates.BuildCreateAccountPrefixScript(twoBoolController),
+                _ => [0x01], version: 0);
+            Assert.AreEqual(VerifyResult.Invalid, twoBoolTx.VerifyStateDependent(settings, snapshot, new(), []));
+
+            // Direct VerifyControllerScript guard branches (oversize, bad script, no container, zero remaining gas).
+            using (var guardEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), BlockAt(3), settings, 0))
+            {
+                Assert.IsFalse(guardEngine.VerifyControllerScript(accountId, 1UL, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }));
+                Assert.IsFalse(guardEngine.VerifyControllerScript(accountId, 1UL, controller, new byte[] { 1 }));
+            }
+            using (var lowGasEngine = ApplicationEngine.Create(TriggerType.Application, openTx, snapshot.CloneCache(), BlockAt(3), settings, 1))
+            {
+                Assert.IsFalse(lowGasEngine.VerifyControllerScript(accountId, 1UL, new byte[] { 0xff }, new byte[] { 1 }, freeLive: true));
+            }
+
+            // 4. OracleResponse liveness: valid while account remains at version 1, rejected once rotated to version 2.
+            using var cwSb = new ScriptBuilder();
+            cwSb.EmitPush(proxyAddress);
+            cwSb.EmitSysCall(ApplicationEngine.System_Runtime_CheckWitness);
+            var origTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 400,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = cwSb.ToArray(),
+                Witnesses = []
+            };
+            byte[] globalDigest = SmartAccountProtocol.ComputeSigningDigest(
+                settings.Network, NativeContract.SmartAccount.Hash, accountId, 1UL, origTx.Hash.GetSpan());
+            origTx.Witnesses =
+            [
+                new Witness
+                {
+                    InvocationScript = SmartAccountProtocol.EncodeDataPush(Crypto.Sign(globalDigest, kp.PrivateKey, ECCurve.Secp256r1)),
+                    VerificationScript = SmartAccountProtocol.CreateProxyScript(accountId)
+                }
+            ];
+
+            // Persist origTx and an OracleRequest referencing origTx.Hash in Ledger + Oracle storage.
+            const ulong requestId = 1UL;
+            var oracleSnap = snapshot.CloneCache();
+            oracleSnap.Add(new KeyBuilder(NativeContract.Ledger.Id, 11).Add(origTx.Hash),
+                new StorageItem(new TransactionState { BlockIndex = 2, Transaction = origTx }));
+            oracleSnap.Add(new KeyBuilder(NativeContract.Oracle.Id, 7).AddBigEndian(requestId),
+                new StorageItem(new OracleRequest
+                {
+                    OriginalTxid = origTx.Hash,
+                    GasForResponse = Gas,
+                    Url = "https://example.org",
+                    CallbackContract = proxyAddress,
+                    CallbackMethod = "cb",
+                    UserData = []
+                }));
+
+            var oracleRespTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 401,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = NativeContract.Oracle.Hash, Scopes = WitnessScope.None }],
+                Attributes = [new OracleResponse { Id = requestId, Code = OracleResponseCode.Success, Result = ReadOnlyMemory<byte>.Empty }],
+                Script = cwSb.ToArray(),
+                Witnesses = [Witness.Empty]
+            };
+
+            // Before rotation (version == 1): OracleResponse live CheckWitness(proxyAddress) succeeds.
+            using (var okOracleEngine = ExecuteTx(oracleSnap.CloneCache(), oracleRespTx, 3))
+            {
+                Assert.AreEqual(VMState.HALT, okOracleEngine.State, okOracleEngine.FaultException?.ToString());
+                Assert.IsTrue(okOracleEngine.ResultStack.Pop().GetBoolean());
+            }
+
+            // Rotate account to controller2 (version == 2), then execute the delayed OracleResponse: MUST return false.
+            using var rotSb = new ScriptBuilder();
+            rotSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", accountId, controller2);
+            var rotTx = BuildProxyTx(proxyAddress, accountId, rotSb.ToArray(),
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 1);
+            using (var rotEngine = ExecuteTx(oracleSnap, rotTx, 3))
+                Assert.AreEqual(VMState.HALT, rotEngine.State, rotEngine.FaultException?.ToString());
+
+            using (var staleOracleEngine = ExecuteTx(oracleSnap.CloneCache(), oracleRespTx, 4))
+            {
+                Assert.AreEqual(VMState.HALT, staleOracleEngine.State, staleOracleEngine.FaultException?.ToString());
+                Assert.IsFalse(staleOracleEngine.ResultStack.Pop().GetBoolean());
             }
         }
     }
