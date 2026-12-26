@@ -601,6 +601,9 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
+            // Note (#4941): TestNet block 3,953,517, tx
+            // 0xed1d5081dcef12d2c437ae8566d8040cf0a475e7e354c9acbd0f674a372106f8
+            // HALTs with this gate but FAULTs when the per-reference fee is always charged.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
