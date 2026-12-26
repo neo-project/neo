@@ -326,8 +326,33 @@ namespace Neo.SmartContract
 
             table[OpCode.SYSCALL] = OnSysCall;
             table[OpCode.CALLT] = OnCallT;
+            table[OpCode.RET] = OnRet;
 
             return table;
+        }
+
+        private static void OnRet(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
+        {
+            if (engine is not ApplicationEngine app || app.IsHardforkEnabled(Hardfork.HF_Iara))
+            {
+                DefaultJumpTable.Ret(engine, instruction, ref runStats);
+                return;
+            }
+
+            // Preserve the previous RET implementation when replaying blocks before Iara.
+            var context = app.InvocationStack.Pop();
+            var stack = app.InvocationStack.Count == 0 ? app.ResultStack : app.InvocationStack.Peek().EvaluationStack;
+            if (context.EvaluationStack != stack)
+            {
+                if (context.RVCount >= 0 && context.EvaluationStack.Count != context.RVCount)
+                    throw new InvalidOperationException($"Return value count mismatch: expected {context.RVCount}, but got {context.EvaluationStack.Count} items on the evaluation stack");
+                foreach (var item in context.EvaluationStack)
+                    stack.PushItemCounted(item, 0);
+            }
+            if (app.InvocationStack.Count == 0)
+                app.State = VMState.HALT;
+            app.ContextUnloaded(context);
+            app.isJumping = true;
         }
 
         public static JumpTable ComposeNotHuyaoJumpTable()
