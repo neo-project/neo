@@ -66,8 +66,8 @@ namespace Neo.Network.P2P.Payloads.Conditions
         public override bool Match(ApplicationEngine engine)
         {
             engine.ValidateCallFlags(CallFlags.ReadStates);
-            var groups = NativeContract.ContractManagement.GetContractGroups(engine, engine.CurrentScriptHash!);
-            return groups is not null && groups.Any(p => p.PubKey.Equals(Group));
+            var manifest = NativeContract.ContractManagement.GetContractManifest(engine.SnapshotCache, engine.CurrentScriptHash!);
+            return manifest is not null && manifest.Groups.Any(p => p.PubKey.Equals(Group));
         }
 
         protected override void SerializeWithoutType(BinaryWriter writer)

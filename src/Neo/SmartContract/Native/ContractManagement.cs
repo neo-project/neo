@@ -206,31 +206,7 @@ namespace Neo.SmartContract.Native
             if (item.GetCachedInteroperable<ContractState>() is { } contract)
                 return contract.Manifest;
 
-            return DeserializeManifest(item.Value);
-        }
-
-        private sealed class WitnessGroups : Dictionary<ReadOnlyMemory<byte>, ContractGroup[]> { }
-
-        internal ContractGroup[]? GetContractGroups(ApplicationEngine engine, UInt160 hash)
-        {
-            if (!engine.SnapshotCache.TryGet(CreateStorageKey(Prefix_Contract, hash), out var item))
-                return null;
-
-            if (item.GetCachedInteroperable<ContractState>() is { } contract)
-                return contract.Manifest.Groups;
-
-            // CheckWitness can run repeatedly. Key by the serialized state so an update
-            // or rollback in the same execution cannot reuse stale groups.
-            var groups = engine.GetState(static () => new WitnessGroups());
-            var value = item.Value;
-            if (!groups.TryGetValue(value, out var result))
-                groups[value] = result = DeserializeManifest(value).Groups;
-            return result;
-        }
-
-        private static ContractManifest DeserializeManifest(ReadOnlyMemory<byte> value)
-        {
-            return BinarySerializer.DeserializeField(value, ExecutionEngineLimits.Default, 4, out _)
+            return BinarySerializer.DeserializeField(item.Value, ExecutionEngineLimits.Default, 4, out _)
                 .ToInteroperable<ContractManifest>();
         }
 

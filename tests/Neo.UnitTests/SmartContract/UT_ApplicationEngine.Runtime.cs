@@ -29,7 +29,7 @@ namespace Neo.UnitTests.SmartContract
     public partial class UT_ApplicationEngine
     {
         [TestMethod]
-        public void GroupConditions_ReuseGroupsUntilContractChanges()
+        public void GroupConditions_ReadCurrentAndCallingManifestsFromSnapshot()
         {
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
                 _system.GenesisBlock, TestProtocolSettings.Default);
@@ -48,8 +48,6 @@ namespace Neo.UnitTests.SmartContract
             var item = new StorageItem { Value = new StorageItem(contract).Value };
             engine.SnapshotCache.Add(key, item);
             Assert.IsTrue(current.Match(engine));
-            var groups = management.GetContractGroups(engine, contract.Hash);
-            Assert.AreSame(groups, management.GetContractGroups(engine, contract.Hash));
             Assert.IsNull(item.GetCachedInteroperable<ContractState>());
 
             engine.LoadScript(new byte[] { (byte)OpCode.NOP }, configureState: state => state.CallingContext = context);
