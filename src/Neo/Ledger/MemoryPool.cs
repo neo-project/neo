@@ -538,10 +538,18 @@ namespace Neo.Ledger
         // Note: this must only be called from a single thread (the Blockchain actor)
         internal void UpdatePoolForBlockPersisted(Block block, DataCache snapshot)
         {
-            var conflictingItems = new List<Transaction>();
+            List<Transaction> conflictingItems;
             _txRwLock.EnterWriteLock();
             try
             {
+                // During initial sync there may be no transactions to remove or reverify.
+                if (_unsortedTransactions.Count == 0 && _unverifiedTransactions.Count == 0)
+                {
+                    InvalidateVerifiedTransactions();
+                    return;
+                }
+
+                conflictingItems = new List<Transaction>();
                 Dictionary<UInt256, List<UInt160>> conflicts = new Dictionary<UInt256, List<UInt160>>();
                 // First remove the transactions verified in the block.
                 // No need to modify VerificationContext as it will be reset afterwards.

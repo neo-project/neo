@@ -900,6 +900,23 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        public void UpdatePoolForBlockPersisted_EmptyPoolStillAcceptsTransactions()
+        {
+            var snapshot = GetSnapshot();
+            var block = TestUtils.MakeBlock(snapshot, UInt256.Zero, 1);
+            var pending = CreateTransactionWithFee(1000);
+            block.Transactions[0].Attributes = [new Conflicts { Hash = pending.Hash }];
+            var removals = 0;
+            _unit.TransactionRemoved += (_, _) => removals++;
+
+            _unit.UpdatePoolForBlockPersisted(block, snapshot);
+
+            Assert.IsEmpty(_unit);
+            Assert.AreEqual(0, removals);
+            Assert.AreEqual(VerifyResult.Succeed, _unit.TryAdd(pending, snapshot));
+        }
+
+        [TestMethod]
         public void TestUpdatePoolForBlockPersisted()
         {
             var snapshot = GetSnapshot();
