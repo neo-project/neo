@@ -316,8 +316,7 @@ namespace Neo.Network.P2P.Payloads
             if (Version == 0)
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 
-            Header? prevPrev = headerCache?[Index - 2];
-            UInt160? previousConsensus = prevPrev is not null && prevPrev.Hash == prev.PrevHash
+            UInt160? previousConsensus = headerCache?[Index - 2] is Header prevPrev && prevPrev.Hash == prev.PrevHash
                 ? prevPrev.NextConsensus
                 : NativeContract.Ledger.GetHeaderNextConsensus(snapshot, prev.PrevHash);
 
