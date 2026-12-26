@@ -125,5 +125,48 @@ namespace Neo.UnitTests.Cryptography
             truncated[0] = 0x3a;
             Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, publicKey, truncated));
         }
+
+        [TestMethod]
+        public void FalconPublicKeyChecksEveryFourteenBitLane()
+        {
+            static void SetCoeff(byte[] key, int index, int value)
+            {
+                int bitOffset = index * 14;
+                for (int b = 0; b < 14; b++)
+                {
+                    int pos = bitOffset + b;
+                    int byteIdx = 1 + (pos >> 3);
+                    int bitMask = 1 << (7 - (pos & 7));
+                    if (((value >> (13 - b)) & 1) != 0)
+                        key[byteIdx] |= (byte)bitMask;
+                    else
+                        key[byteIdx] &= (byte)~bitMask;
+                }
+            }
+
+            var message = new byte[32];
+            var padded = new byte[1280];
+            padded[0] = 0x3a;
+            padded.AsSpan(41).Fill(0x01);
+
+            var key = new byte[1793];
+            key[0] = 0x0a;
+            Assert.IsTrue(LatticeSignatures.IsValidPublicKey(key));
+
+            foreach (int coeff in new[] { 0, 1, 2, 3, 4, 511, 512, 1020, 1021, 1022, 1023 })
+            {
+                SetCoeff(key, coeff, 12288);
+                Assert.IsTrue(LatticeSignatures.IsValidPublicKey(key), $"coeff {coeff} = 12288");
+
+                SetCoeff(key, coeff, 12289);
+                Assert.IsFalse(LatticeSignatures.IsValidPublicKey(key), $"coeff {coeff} = 12289");
+                Assert.IsFalse(LatticeSignatures.VerifyFalconPadded1024(message, key, padded), $"verify coeff {coeff} = 12289");
+
+                SetCoeff(key, coeff, 16383);
+                Assert.IsFalse(LatticeSignatures.IsValidPublicKey(key), $"coeff {coeff} = 16383");
+
+                SetCoeff(key, coeff, 0);
+            }
+        }
     }
 }

@@ -58,7 +58,8 @@ namespace Neo.Cryptography.PostQuantum
             encoded.Clear();
             commitmentA.Re.TryWriteBytes(encoded[..FieldBytes], out _, isUnsigned: true);
             commitmentA.Im.TryWriteBytes(encoded[FieldBytes..], out _, isUnsigned: true);
-            var hash = new ShakeDigest(256);
+            var hash = t_shake ??= new ShakeDigest(256);
+            hash.Reset();
             hash.BlockUpdate("SQI"u8);
             hash.BlockUpdate(publicKey);
             hash.BlockUpdate(encoded);
@@ -67,6 +68,9 @@ namespace Neo.Cryptography.PostQuantum
             hash.OutputFinal(expected);
             return CryptographicOperations.FixedTimeEquals(challenge, expected);
         }
+
+        [ThreadStatic]
+        private static ShakeDigest? t_shake;
 
         private static BigInteger ReadInteger(ReadOnlySpan<byte> input) => new(input, isUnsigned: true);
 
