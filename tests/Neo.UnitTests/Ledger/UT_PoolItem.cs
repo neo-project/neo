@@ -19,7 +19,6 @@ using System.Threading;
 namespace Neo.UnitTests.Ledger
 {
     [TestClass]
-    [DoNotParallelize]
     public class UT_PoolItem
     {
         private static readonly ThreadLocal<Random> TestRandom = new(() => new Random(1337));// use fixed seed for guaranteed determinism

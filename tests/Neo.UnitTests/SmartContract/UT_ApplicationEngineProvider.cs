@@ -20,7 +20,6 @@ using System.Reflection;
 namespace Neo.UnitTests.SmartContract
 {
     [TestClass]
-    [DoNotParallelize]
     public class UT_ApplicationEngineProvider
     {
         private DataCache _snapshotCache;

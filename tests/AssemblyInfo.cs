@@ -13,10 +13,10 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 // Test projects that wish to enable parallelization should add the following in csproj:
 // <PropertyGroup>
-//   <DefineConstants>$(DefineConstants);ENABLE_TEST_PARALLELIZATION</DefineConstants>
+//   <DefineConstants>$(DefineConstants);DISABLE_TEST_PARALLELIZATION</DefineConstants>
 // </PropertyGroup>
 #if ENABLE_TEST_PARALLELIZATION
-[assembly: Parallelize(Workers = 0, Scope = ExecutionScope.ClassLevel)]
+[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
 #else
 [assembly: DoNotParallelize]
 #endif

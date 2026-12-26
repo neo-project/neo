@@ -15,7 +15,6 @@ using System;
 namespace Neo.UnitTests
 {
     [TestClass]
-    [DoNotParallelize]
     public class UT_TimeProvider
     {
         [TestCleanup]

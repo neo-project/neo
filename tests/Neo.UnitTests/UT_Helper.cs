@@ -113,8 +113,7 @@ namespace Neo.UnitTests
         [TestMethod]
         public void TestGetVersion()
         {
-            // Ensure the runtime dynamic methods assembly (version 0.0.0.0) is loaded even when run standalone.
-            System.Linq.Expressions.Expression.Lambda<Action>(System.Linq.Expressions.Expression.Empty()).Compile();
+            // assembly without version
 
             var asm = AppDomain.CurrentDomain.GetAssemblies()
                 .Where(u => u.FullName == "Anonymously Hosted DynamicMethods Assembly, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null")

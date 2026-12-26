@@ -18,7 +18,6 @@ using System.Reflection;
 namespace Neo.UnitTests.Plugins
 {
     [TestClass]
-    [DoNotParallelize]
     public class UT_Plugin
     {
         private static readonly object s_locker = new();

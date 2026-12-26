@@ -249,19 +249,10 @@ namespace Neo.SmartContract.Native
             // Get allowed methods and nef script
             var allowedMethods = GetAllowedMethods(hfChecker, settings, snapshot, blockHeight);
 
-            var methods = new ContractMethodDescriptor[allowedMethods.Count];
-            var i = 0;
             using var builder = new ScriptBuilder();
             foreach (var (offset, method) in allowedMethods)
             {
-                methods[i++] = new ContractMethodDescriptor
-                {
-                    Name = method.Descriptor.Name,
-                    Parameters = method.Descriptor.Parameters,
-                    ReturnType = method.Descriptor.ReturnType,
-                    Offset = offset - MethodStub.SyscallOffset,
-                    Safe = method.Descriptor.Safe
-                };
+                method.Descriptor.Offset = offset - MethodStub.SyscallOffset;
                 builder.EmitRaw(MethodStub.Code);
             }
 
@@ -288,7 +279,8 @@ namespace Neo.SmartContract.Native
                     Events = _eventsDescriptors
                         .Where(u => IsActive(u, hfChecker, settings, snapshot, blockHeight))
                         .Select(p => p.Descriptor).ToArray(),
-                    Methods = methods
+                    Methods = allowedMethods.Values
+                        .Select(p => p.Descriptor).ToArray()
                 },
                 Permissions = [ContractPermission.DefaultPermission],
                 Trusts = WildcardContainer<ContractPermissionDescriptor>.Create(),
