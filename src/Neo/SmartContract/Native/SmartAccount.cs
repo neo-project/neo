@@ -48,7 +48,7 @@ namespace Neo.SmartContract.Native
 
         internal static bool ProxyServiceReady(ProtocolSettings settings, IReadOnlyStore snapshot, uint candidateHeight) =>
             PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, candidateHeight)
-            && NativeContract.ContractManagement.GetContract(snapshot, NativeContract.SmartAccount.Hash) is not null;
+            && NativeContract.ContractManagement.IsContract(snapshot, NativeContract.SmartAccount.Hash);
 
         private StorageKey VersionKey(UInt160 accountId) => CreateStorageKey(SmartAccountProtocol.PrefixAccountVersion, accountId);
         private StorageKey ScriptKey(UInt160 accountId) => CreateStorageKey(SmartAccountProtocol.PrefixVerificationScript, accountId);
@@ -320,7 +320,9 @@ namespace Neo.SmartContract.Native
                 if (engine.TryGetProxyWitnessCache(slot, accountId, verifyVersion, out bool cached))
                     return cached;
 
-                bool freeLive = !isOracleResponse && engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
+                bool freeLive = engine.Trigger == TriggerType.Application
+                    && !isOracleResponse
+                    && engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
                 bool valid = engine.VerifyControllerScript(accountId, verifyVersion, storedScript, proof, freeLive, authTx);
                 engine.SetProxyWitnessCache(slot, accountId, verifyVersion, valid);
                 return valid;
@@ -338,7 +340,8 @@ namespace Neo.SmartContract.Native
             if (engine.TryGetProxyWitnessCache(slot, accountId, 0UL, out bool cachedOpening))
                 return cachedOpening;
 
-            bool freeOpening = engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
+            bool freeOpening = engine.Trigger == TriggerType.Application
+                && engine.TryConsumeFreeLiveWitnessCheck(slot, accountId);
             bool openingValid = engine.VerifyControllerScript(accountId, 0UL, initialScript, proof, freeOpening, authTx);
             engine.SetProxyWitnessCache(slot, accountId, 0UL, openingValid);
             return openingValid;

@@ -432,7 +432,7 @@ namespace Neo.SmartContract
                     {
                         bool hasNonEmptyWitness = slotWitness is not null
                             && (!slotWitness.VerificationScript.IsEmpty || !slotWitness.InvocationScript.IsEmpty);
-                        if (isOracleResponse || !IsDryRun || hasNonEmptyWitness)
+                        if (Trigger != TriggerType.Application || isOracleResponse || !IsDryRun || hasNonEmptyWitness)
                             return false;
                     }
                 }

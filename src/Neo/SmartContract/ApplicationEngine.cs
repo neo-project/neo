@@ -247,7 +247,7 @@ namespace Neo.SmartContract
             ScriptContainer = container;
             originalSnapshotCache = snapshotCache;
             PersistingBlock = persistingBlock;
-            IsDryRun = persistingBlock is null;
+            IsDryRun = trigger == TriggerType.Application && persistingBlock is null;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
             if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))

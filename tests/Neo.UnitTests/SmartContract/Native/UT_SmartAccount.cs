@@ -1156,5 +1156,196 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.IsFalse(staleOracleEngine.ResultStack.Pop().GetBoolean());
             }
         }
+
+        [TestMethod]
+        public void VerificationTriggerDisablesDryRunAndMetersSmartAccountCheckWitness()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            var kp = new KeyPair(SHA256.HashData("sa-verification-trigger"u8));
+            byte[] controller = SmartAccountTemplates.CreateEcdsaControllerScript(kp.PublicKey.EncodePoint(true));
+            UInt160 accountId = SmartAccountProtocol.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            // 1. IsDryRun must be false for TriggerType.Verification even when persistingBlock is null.
+            using (var verifyFlagEngine = ApplicationEngine.Create(TriggerType.Verification, null, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+                Assert.IsFalse(verifyFlagEngine.IsDryRun);
+            using (var appDryFlagEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+                Assert.IsTrue(appDryFlagEngine.IsDryRun);
+
+            // Register the SmartAccount on-chain (version 1).
+            var openTx = BuildProxyTx(proxyAddress, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller),
+                d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1), version: 0);
+            using (var openEngine = ExecuteTx(snapshot, openTx, 2))
+                Assert.AreEqual(VMState.HALT, openEngine.State, openEngine.FaultException?.ToString());
+
+            using var cwSb = new ScriptBuilder();
+            cwSb.EmitPush(proxyAddress);
+            cwSb.EmitSysCall(ApplicationEngine.System_Runtime_CheckWitness);
+            byte[] cwScript = cwSb.ToArray();
+
+            // 2. During TriggerType.Verification, CheckWitness(registeredSmartAccountAddress) with empty or absent witness MUST return false.
+            var emptyWitnessTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 500,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.NOP },
+                Witnesses = [Witness.Empty]
+            };
+            using (var emptyVerifyEngine = ApplicationEngine.Create(TriggerType.Verification, emptyWitnessTx, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+            {
+                Assert.IsFalse(emptyVerifyEngine.IsDryRun);
+                emptyVerifyEngine.LoadScript(cwScript);
+                Assert.AreEqual(VMState.HALT, emptyVerifyEngine.Execute(), emptyVerifyEngine.FaultException?.ToString());
+                Assert.IsFalse(emptyVerifyEngine.ResultStack.Pop().GetBoolean());
+            }
+
+            var absentWitnessTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 501,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.NOP },
+                Witnesses = []
+            };
+            using (var absentVerifyEngine = ApplicationEngine.Create(TriggerType.Verification, absentWitnessTx, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+            {
+                absentVerifyEngine.LoadScript(cwScript);
+                Assert.AreEqual(VMState.HALT, absentVerifyEngine.Execute(), absentVerifyEngine.FaultException?.ToString());
+                Assert.IsFalse(absentVerifyEngine.ResultStack.Pop().GetBoolean());
+            }
+
+            // 3. Baseline CheckWitness cost for a regular signer during TriggerType.Verification (no controller execution).
+            UInt160 regularSigner = Contract.CreateSignatureRedeemScript(kp.PublicKey).ToScriptHash();
+            using var regularCwSb = new ScriptBuilder();
+            regularCwSb.EmitPush(regularSigner);
+            regularCwSb.EmitSysCall(ApplicationEngine.System_Runtime_CheckWitness);
+            var regularTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 502,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = regularSigner, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.NOP },
+                Witnesses = [Witness.Empty]
+            };
+            long baselineFee;
+            using (var baselineEngine = ApplicationEngine.Create(TriggerType.Verification, regularTx, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+            {
+                baselineEngine.LoadScript(regularCwSb.ToArray());
+                Assert.AreEqual(VMState.HALT, baselineEngine.Execute(), baselineEngine.FaultException?.ToString());
+                Assert.IsTrue(baselineEngine.ResultStack.Pop().GetBoolean());
+                baselineFee = baselineEngine.FeeConsumed;
+            }
+
+            // 4. CheckWitness(smartAccountAddress) during TriggerType.Verification with a valid proxy witness
+            //    must meter controller execution gas into the verification engine (no freeLive credit).
+            var signedTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 503,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = new byte[] { (byte)OpCode.NOP },
+                Witnesses = []
+            };
+            byte[] digest = SmartAccountProtocol.ComputeSigningDigest(
+                settings.Network, NativeContract.SmartAccount.Hash, accountId, 1UL, signedTx.Hash.GetSpan());
+            signedTx.Witnesses =
+            [
+                new Witness
+                {
+                    InvocationScript = SmartAccountProtocol.EncodeDataPush(Crypto.Sign(digest, kp.PrivateKey, ECCurve.Secp256r1)),
+                    VerificationScript = SmartAccountProtocol.CreateProxyScript(accountId)
+                }
+            ];
+
+            long meteredFee;
+            using (var okVerifyEngine = ApplicationEngine.Create(TriggerType.Verification, signedTx, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+            {
+                okVerifyEngine.LoadScript(cwScript);
+                Assert.AreEqual(VMState.HALT, okVerifyEngine.Execute(), okVerifyEngine.FaultException?.ToString());
+                Assert.IsTrue(okVerifyEngine.ResultStack.Pop().GetBoolean());
+                meteredFee = okVerifyEngine.FeeConsumed;
+                Assert.IsGreaterThan(baselineFee, meteredFee);
+            }
+
+            // Tight budget sufficient for CheckWitness syscall alone, but below controller execution cost -> FAULT.
+            long tightBudget = baselineFee + (meteredFee - baselineFee) / 2;
+            using (var lowGasVerifyEngine = ApplicationEngine.Create(TriggerType.Verification, signedTx, snapshot.CloneCache(), persistingBlock: null, settings, tightBudget))
+            {
+                lowGasVerifyEngine.LoadScript(cwScript);
+                Assert.AreEqual(VMState.FAULT, lowGasVerifyEngine.Execute());
+                Assert.Contains("Insufficient GAS", lowGasVerifyEngine.FaultException?.GetBaseException().Message ?? "");
+            }
+
+            // 5. Same metering enforcement for uninitialized SmartAccount opening path (no freeOpening credit).
+            var kpOpening = new KeyPair(SHA256.HashData("sa-verification-opening"u8));
+            byte[] openingController = SmartAccountTemplates.CreateEcdsaControllerScript(kpOpening.PublicKey.EncodePoint(true));
+            UInt160 openingAccountId = SmartAccountProtocol.GetAccountId(openingController);
+            UInt160 openingProxy = SmartAccountProtocol.GetAccountAddress(openingAccountId);
+            var openingTx = new Transaction
+            {
+                Version = 0,
+                Nonce = 504,
+                SystemFee = Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = openingProxy, Scopes = WitnessScope.Global }],
+                Attributes = [],
+                Script = SmartAccountTemplates.BuildCreateAccountPrefixScript(openingController),
+                Witnesses = []
+            };
+            byte[] openingDigest = SmartAccountProtocol.ComputeSigningDigest(
+                settings.Network, NativeContract.SmartAccount.Hash, openingAccountId, 0UL, openingTx.Hash.GetSpan());
+            openingTx.Witnesses =
+            [
+                new Witness
+                {
+                    InvocationScript = SmartAccountProtocol.EncodeDataPush(Crypto.Sign(openingDigest, kpOpening.PrivateKey, ECCurve.Secp256r1)),
+                    VerificationScript = SmartAccountProtocol.CreateProxyScript(openingAccountId)
+                }
+            ];
+
+            using var openingCwSb = new ScriptBuilder();
+            openingCwSb.EmitPush(openingProxy);
+            openingCwSb.EmitSysCall(ApplicationEngine.System_Runtime_CheckWitness);
+            byte[] openingCwScript = openingCwSb.ToArray();
+
+            long openingMeteredFee;
+            using (var okOpeningEngine = ApplicationEngine.Create(TriggerType.Verification, openingTx, snapshot.CloneCache(), persistingBlock: null, settings, Gas))
+            {
+                okOpeningEngine.LoadScript(openingCwScript);
+                Assert.AreEqual(VMState.HALT, okOpeningEngine.Execute(), okOpeningEngine.FaultException?.ToString());
+                Assert.IsTrue(okOpeningEngine.ResultStack.Pop().GetBoolean());
+                openingMeteredFee = okOpeningEngine.FeeConsumed;
+                Assert.IsGreaterThan(baselineFee, openingMeteredFee);
+            }
+
+            long openingTightBudget = baselineFee + (openingMeteredFee - baselineFee) / 2;
+            using (var lowGasOpeningEngine = ApplicationEngine.Create(TriggerType.Verification, openingTx, snapshot.CloneCache(), persistingBlock: null, settings, openingTightBudget))
+            {
+                lowGasOpeningEngine.LoadScript(openingCwScript);
+                Assert.AreEqual(VMState.FAULT, lowGasOpeningEngine.Execute());
+                Assert.Contains("Insufficient GAS", lowGasOpeningEngine.FaultException?.GetBaseException().Message ?? "");
+            }
+        }
     }
 }
