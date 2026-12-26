@@ -601,9 +601,11 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
-            // Note (#4941): TestNet block 3,953,517, tx
-            // 0xed1d5081dcef12d2c437ae8566d8040cf0a475e7e354c9acbd0f674a372106f8
-            // HALTs with this gate but FAULTs when the per-reference fee is always charged.
+            // Note (#4941): The pre-Huyao fee is needed by MainNet block 9,050,509
+            // (tx 0xfcb17bebabf06dfae71376c434381ebb15886a428b2783c58256a5ebcdbafeec)
+            // and TestNet block 3,953,517 (tx
+            // 0xed1d5081dcef12d2c437ae8566d8040cf0a475e7e354c9acbd0f674a372106f8).
+            // Both transactions HALT with this gate but FAULT with the higher fee.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);
