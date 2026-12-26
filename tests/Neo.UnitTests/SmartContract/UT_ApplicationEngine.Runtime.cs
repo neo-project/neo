@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
+using Neo.Network.P2P.Payloads.Conditions;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
@@ -27,6 +28,37 @@ namespace Neo.UnitTests.SmartContract
 {
     public partial class UT_ApplicationEngine
     {
+        [TestMethod]
+        public void GroupConditions_ReuseGroupsUntilContractChanges()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
+                _system.GenesisBlock, TestProtocolSettings.Default);
+            var contract = TestUtils.GetContract([(byte)OpCode.RET]);
+            var context = engine.LoadScript(contract.Script);
+            var management = NativeContract.ContractManagement;
+            var point = NativeContract.NEO.GetCommittee(engine.SnapshotCache)[0];
+            var current = new GroupCondition { Group = point };
+            var caller = new CalledByGroupCondition { Group = point };
+            Assert.IsFalse(current.Match(engine));
+            Assert.IsFalse(caller.Match(engine));
+
+            var original = new StorageItem(contract).Value;
+            contract.Manifest.Groups = [new ContractGroup { PubKey = point, Signature = new byte[64] }];
+            var key = management.CreateStorageKey(8, contract.Hash);
+            var item = new StorageItem { Value = new StorageItem(contract).Value };
+            engine.SnapshotCache.Add(key, item);
+            Assert.IsTrue(current.Match(engine));
+            var groups = management.GetContractGroups(engine, contract.Hash);
+            Assert.AreSame(groups, management.GetContractGroups(engine, contract.Hash));
+            Assert.IsNull(item.GetCachedInteroperable<ContractState>());
+
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP }, configureState: state => state.CallingContext = context);
+            Assert.IsFalse(current.Match(engine));
+            Assert.IsTrue(caller.Match(engine));
+            engine.SnapshotCache.GetAndChange(key).Value = original;
+            Assert.IsFalse(caller.Match(engine));
+        }
+
         [TestMethod]
         public void TestGetNetworkAndAddressVersion()
         {

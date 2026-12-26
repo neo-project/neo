@@ -67,8 +67,8 @@ namespace Neo.Network.P2P.Payloads.Conditions
         {
             engine.ValidateCallFlags(CallFlags.ReadStates);
             if (engine.CallingScriptHash is null) return false;
-            ContractState? contract = NativeContract.ContractManagement.GetContract(engine.SnapshotCache, engine.CallingScriptHash);
-            return contract is not null && contract.Manifest.Groups.Any(p => p.PubKey.Equals(Group));
+            var groups = NativeContract.ContractManagement.GetContractGroups(engine, engine.CallingScriptHash);
+            return groups is not null && groups.Any(p => p.PubKey.Equals(Group));
         }
 
         protected override void SerializeWithoutType(BinaryWriter writer)

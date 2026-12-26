@@ -191,6 +191,50 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the manifest from the cached contract state or reads only the serialized manifest.
+        /// Use with care: this method does not cache the deserialized manifest. Repeated lookups
+        /// of the same contract on the same snapshot can be slower than using <see cref="GetContract(IReadOnlyStore, UInt160)"/>.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The contract hash.</param>
+        /// <returns>The manifest, or <see langword="null"/> if the contract does not exist.</returns>
+        public ContractManifest? GetContractManifest(IReadOnlyStore snapshot, UInt160 hash)
+        {
+            if (!snapshot.TryGet(CreateStorageKey(Prefix_Contract, hash), out var item))
+                return null;
+
+            if (item.GetCachedInteroperable<ContractState>() is { } contract)
+                return contract.Manifest;
+
+            return DeserializeManifest(item.Value);
+        }
+
+        private sealed class WitnessGroups : Dictionary<ReadOnlyMemory<byte>, ContractGroup[]> { }
+
+        internal ContractGroup[]? GetContractGroups(ApplicationEngine engine, UInt160 hash)
+        {
+            if (!engine.SnapshotCache.TryGet(CreateStorageKey(Prefix_Contract, hash), out var item))
+                return null;
+
+            if (item.GetCachedInteroperable<ContractState>() is { } contract)
+                return contract.Manifest.Groups;
+
+            // CheckWitness can run repeatedly. Key by the serialized state so an update
+            // or rollback in the same execution cannot reuse stale groups.
+            var groups = engine.GetState(static () => new WitnessGroups());
+            var value = item.Value;
+            if (!groups.TryGetValue(value, out var result))
+                groups[value] = result = DeserializeManifest(value).Groups;
+            return result;
+        }
+
+        private static ContractManifest DeserializeManifest(ReadOnlyMemory<byte> value)
+        {
+            return BinarySerializer.DeserializeField(value, ExecutionEngineLimits.Default, 4, out _)
+                .ToInteroperable<ContractManifest>();
+        }
+
+        /// <summary>
         /// Check if exists the deployed contract with the specified hash.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
