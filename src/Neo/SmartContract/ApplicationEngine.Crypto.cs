@@ -33,13 +33,13 @@ namespace Neo.SmartContract
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckSig.
         /// Checks the signature for the current script container.
         /// </summary>
-        public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None);
+        public static readonly InteropDescriptor System_Crypto_CheckSig = Register("System.Crypto.CheckSig", nameof(CheckSig), CheckSigPrice, CallFlags.None, stateLess: true);
 
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Crypto.CheckMultisig.
         /// Checks the signatures for the current script container.
         /// </summary>
-        public static readonly InteropDescriptor System_Crypto_CheckMultisig = Register("System.Crypto.CheckMultisig", nameof(CheckMultisig), 0, CallFlags.None);
+        public static readonly InteropDescriptor System_Crypto_CheckMultisig = Register("System.Crypto.CheckMultisig", nameof(CheckMultisig), 0, CallFlags.None, stateLess: true);
 
         /// <summary>
         /// The implementation of System.Crypto.CheckSig.

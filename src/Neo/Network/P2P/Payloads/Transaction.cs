@@ -415,17 +415,32 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            fees.Hardforks.Record(Hardfork.HF_Iara, isIaraEnabled);
             var cached = _preverifiedWitnesses;
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
-                if (cached is not null && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
+                if (cached?.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]) &&
+                    verified.GetFee(ref fees) is long cachedFee)
                 {
-                    fee = verified.GetFee(settings, snapshot, height);
+                    // An out-of-gas VM execution would fault and fail witness verification.
+                    if (cachedFee > netFeeDatoshi && verified is PreverifiedWitness.Stateless)
+                        return VerifyResult.Invalid;
+                    fee = cachedFee;
                 }
-                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee))
-                    return VerifyResult.Invalid;
+                else
+                {
+                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry))
+                        return VerifyResult.Invalid;
+                    if (entry is not null)
+                    {
+                        cached ??= new PreverifiedWitnessCache(settings.Network, new PreverifiedWitness?[hashes.Length]);
+                        cached.Entries[i] = entry;
+                        _preverifiedWitnesses = cached;
+                    }
+                }
                 netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
@@ -456,11 +471,12 @@ namespace Neo.Network.P2P.Payloads
             }
             var hashes = GetScriptHashesForVerifying(null!);
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
-            var verified = new IPreverifiedWitness?[hashes.Length];
+            var verified = new PreverifiedWitness?[hashes.Length];
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
-                if (cached is not null && cached.Entries[i] is { } previous && previous.Matches(hashes[i], witness))
+                var previous = cached?.Entries[i];
+                if (previous is PreverifiedWitness.Standard && previous.Matches(hashes[i], witness))
                 {
                     verified[i] = previous;
                     continue;
@@ -501,6 +517,11 @@ namespace Neo.Network.P2P.Payloads
                     {
                         return VerifyResult.Invalid;
                     }
+                }
+                else if (previous is PreverifiedWitness.Stateless && previous.Matches(hashes[i], witness))
+                {
+                    // VM results are only reusable after checking their dependencies in VerifyStateDependent.
+                    verified[i] = previous;
                 }
             }
             _preverifiedWitnesses = new PreverifiedWitnessCache(settings.Network, verified);
