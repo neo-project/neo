@@ -174,6 +174,12 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(hfs!.Contains(Hardfork.HF_Huyao));
             Assert.IsFalse(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 56, out _));
 
+            Assert.IsTrue(NativeContract.CryptoLib.IsInitializeBlock(settings, snapshot, 55, out var cryptoHfs));
+            Assert.IsNull(NativeContract.CryptoLib.ActiveIn);
+            Assert.HasCount(1, cryptoHfs!);
+            Assert.AreEqual(Hardfork.HF_Huyao, cryptoHfs![0]);
+            Assert.IsFalse(NativeContract.CryptoLib.IsInitializeBlock(settings, snapshot, 56, out _));
+
             snapshot.Add(
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(77u));
@@ -183,6 +189,31 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsFalse(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 78, out _));
             Assert.IsTrue(PolicyContract.TryGetActivationHeight(settings, snapshot, Hardfork.HF_Iara, 77, out var height));
             Assert.AreEqual(77u, height);
+
+            // The Huyao activation must still update CryptoLib's persisted counter.
+            var before = NativeContract.ContractManagement.GetContract(snapshot, NativeContract.CryptoLib.Hash);
+            Assert.IsNotNull(before);
+            var counterBefore = before.UpdateCounter;
+            var block = new Block
+            {
+                Header = new Header
+                {
+                    Index = 55,
+                    MerkleRoot = UInt256.Zero,
+                    NextConsensus = UInt160.Zero,
+                    PrevHash = UInt256.Zero,
+                    Witness = Witness.Empty,
+                },
+                Transactions = []
+            };
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+            using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, settings);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            var after = NativeContract.ContractManagement.GetContract(engine.SnapshotCache, NativeContract.CryptoLib.Hash);
+            Assert.IsNotNull(after);
+            Assert.AreEqual(counterBefore + 1, after.UpdateCounter);
         }
 
         [TestMethod]

@@ -15,7 +15,6 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Ledger;
 using Neo.Persistence;
-using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.IO;

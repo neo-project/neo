@@ -19,10 +19,12 @@ using Neo.VM;
 using Neo.Wallets;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 
 namespace Neo.UnitTests
 {
@@ -39,6 +41,21 @@ namespace Neo.UnitTests
 
             res = verifiable.CalculateHash().GetSignData(TestProtocolSettings.Default.Network);
             Assert.AreEqual("4e454f3350b51da6bb366be3ea50140cda45ba7df575287c0371000b2037ed3898ff8bf5", res.ToHexString());
+        }
+
+        [TestMethod]
+        [DataRow(1)]
+        [DataRow(1024)]
+        public void CalculateHash_UsesOnlyUnsignedBytes(int scriptLength)
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.Script = TestUtils.GetByteArray(scriptLength, 0x42);
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            ((IVerifiable)tx).SerializeUnsigned(writer);
+            writer.Flush();
+
+            Assert.AreEqual(new UInt256(SHA256.HashData(stream.ToArray())), tx.CalculateHash());
         }
 
         [TestMethod]

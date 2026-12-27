@@ -11,7 +11,6 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
-using Neo.Extensions;
 using Neo.SmartContract;
 using System.Buffers.Binary;
 using System.Reflection;
@@ -23,6 +22,26 @@ namespace Neo.UnitTests.SmartContract
     public class UT_InteropDescriptor
     {
         public static void SampleHandler(int value) { }
+
+        [TestMethod]
+        public void StatelessServicesRequireExplicitOptIn()
+        {
+            Assert.IsFalse(ApplicationEngine.System_Runtime_GasLeft.IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Storage_Put.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Runtime_GetTrigger.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Crypto_CheckSig.IsStateless);
+        }
+
+        [TestMethod]
+        public void StatelessMultisigKeepsDynamicPricing()
+        {
+            var descriptor = ApplicationEngine.System_Crypto_CheckMultisig;
+            Assert.IsTrue(descriptor.IsStateless);
+            Assert.IsFalse(descriptor.Handler.IsDefined(typeof(InteropPriceAttribute), inherit: false));
+            Assert.HasCount(1, descriptor.Prices);
+            Assert.IsNull(descriptor.Prices[0].Key);
+            Assert.AreEqual(0L, descriptor.Prices[0].Value);
+        }
 
         [TestMethod]
         public void Hash_IsSha256PrefixOfName()
@@ -61,6 +80,28 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(CallFlags.None, descriptor.RequiredCallFlags);
             Assert.AreEqual(Hardfork.HF_Aspidochelone, descriptor.Hardfork);
             Assert.AreSame(method, descriptor.Handler);
+        }
+
+        [TestMethod]
+        [DataRow(0u, 0u, 3L)]
+        [DataRow(0u, 1u, 2L)]
+        [DataRow(1u, 1u, 1L)]
+        public void GetPrice_EngineAndCallbackSelectSamePrice(uint faun, uint huyao, long expected)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Faun, faun)
+                    .SetItem(Hardfork.HF_Huyao, huyao)
+            };
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null, settings: settings);
+            var descriptor = ApplicationEngine.System_Runtime_GetTrigger with
+            {
+                Prices = [new(Hardfork.HF_Huyao, 3), new(Hardfork.HF_Faun, 2), new(null, 1)]
+            };
+
+            Assert.AreEqual(expected, descriptor.GetPrice(engine));
+            Assert.AreEqual(expected, descriptor.GetPrice(engine.IsHardforkEnabled));
         }
 
         [TestMethod]

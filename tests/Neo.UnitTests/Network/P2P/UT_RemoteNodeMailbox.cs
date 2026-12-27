@@ -87,6 +87,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsFalse(uut.IsHighPriority(obj));
         }
 
+        [TestMethod]
         public void ProtocolHandlerMailbox_Test_ShallDrop()
         {
             // using this for messages
@@ -95,9 +96,7 @@ namespace Neo.UnitTests.Network.P2P
             // empty queue
             IEnumerable<object> emptyQueue = Enumerable.Empty<object>();
 
-            // any random object (non Message) should be dropped
-            object obj = null;
-            Assert.IsTrue(uut.ShallDrop(obj, emptyQueue));
+            Assert.IsFalse(uut.ShallDrop(new Connection.Ack(), emptyQueue));
 
             //handshaking
             // Version (no drop)

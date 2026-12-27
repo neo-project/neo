@@ -63,7 +63,10 @@ namespace Neo.UnitTests
 
         public static readonly UInt160[]? DefaultExtensibleWitnessWhiteList;
 
-        public static TestNeoSystem GetSystem() => new(TestProtocolSettings.Default);
+        // A default ChannelsConfig starts peer discovery even without a TCP listener.
+        // Tests that exercise seed discovery supply their own endpoints.
+        public static TestNeoSystem GetSystem() => new(TestProtocolSettings.Default with { SeedList = [] });
+
         public static StoreCache GetTestSnapshotCache() => GetSystem().GetSnapshotCache();
     }
 }

@@ -93,5 +93,31 @@ namespace Neo.UnitTests.Cryptography
                 Assert.AreEqual(data.Murmur32(10u), murmur3.GetCurrentHashUInt32());
             }
         }
+
+        [TestMethod]
+        public void TestGetCurrentHashTwice()
+        {
+            var murmur3 = new Murmur32(0);
+            murmur3.Append(new byte[] { 1, 2, 3 });
+            var expected = Convert.FromHexString("04D2D180");
+            Assert.AreSequenceEqual(expected, murmur3.GetCurrentHash());
+            Assert.AreSequenceEqual(expected, murmur3.GetCurrentHash());
+        }
+
+        [TestMethod]
+        [DataRow(0u, 3, 4)] // completes the pending block
+        [DataRow(10u, 4, 8)] // exact block boundaries
+        public void TestAppendAfterGetCurrentHash(uint seed, int initialLength, int totalLength)
+        {
+            var data = "hello world"u8[..totalLength];
+            var expected = new Murmur32(seed);
+            expected.Append(data);
+
+            var murmur3 = new Murmur32(seed);
+            murmur3.Append(data[..initialLength]);
+            murmur3.GetCurrentHash();
+            murmur3.Append(data[initialLength..]);
+            Assert.AreSequenceEqual(expected.GetCurrentHash(), murmur3.GetCurrentHash());
+        }
     }
 }

@@ -71,6 +71,8 @@ namespace Neo.SmartContract
         /// </summary>
         public CallFlags RequiredCallFlags { get; init; }
 
+        internal bool IsStateless { get; init; }
+
         /// <summary>
         /// Gets the fixed price of the interoperable service. It's taken from the latest enabled <see cref="Prices"/> entry.
         /// </summary>
@@ -78,9 +80,28 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of 1e-11 GAS.</returns>
         public long GetPrice(Func<Hardfork, bool> isHardforkEnabled)
         {
-            foreach (var (hardfork, price) in Prices)
+            // Indexing Prices avoids the enumerator allocation measured with foreach (32 B per lookup on .NET 10).
+            var prices = Prices;
+            for (int i = 0; i < prices.Count; i++)
+            {
+                var (hardfork, price) = prices[i];
                 if (hardfork is null || isHardforkEnabled(hardfork.Value))
                     return price;
+            }
+            throw new UnreachableException($"Price of {Name} isn't found.");
+        }
+
+        internal long GetPrice(ApplicationEngine engine)
+        {
+            // Duplicate the loop to avoid a null check on each hardfork and call the engine directly.
+            // Avoiding the method group conversion saves 64 B per lookup on .NET 10 (96 B including the enumerator).
+            var prices = Prices;
+            for (int i = 0; i < prices.Count; i++)
+            {
+                var (hardfork, price) = prices[i];
+                if (hardfork is null || engine.IsHardforkEnabled(hardfork.Value))
+                    return price;
+            }
             throw new UnreachableException($"Price of {Name} isn't found.");
         }
 

@@ -16,6 +16,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+using System.Threading.Tasks;
 using Fp = Neo.Cryptography.PostQuantum.SqiSignI.Fp;
 using Fp2 = Neo.Cryptography.PostQuantum.SqiSignI.Fp2;
 
@@ -244,6 +250,123 @@ namespace Neo.UnitTests.Cryptography
             var badDigest = digest.ToArray();
             badDigest[0] ^= 1;
             Assert.IsFalse(CryptoLib.VerifyWithUovIsPkc(badDigest, key, signature));
+        }
+
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "EvaluateX86")]
+        private static extern Vector256<byte> CallUovEvaluateX86(
+            [UnsafeAccessorType("Neo.Cryptography.PostQuantum.UovIsPkc, Neo.Cryptography.PostQuantum")] object target,
+            ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3, ReadOnlySpan<byte> terms);
+
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "EvaluateManaged")]
+        private static extern void CallUovEvaluateManaged(
+            [UnsafeAccessorType("Neo.Cryptography.PostQuantum.UovIsPkc, Neo.Cryptography.PostQuantum")] object target,
+            ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3, ReadOnlySpan<byte> terms, Span<byte> result);
+
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "EvaluatePortable")]
+        private static extern void CallUovEvaluatePortable(
+            [UnsafeAccessorType("Neo.Cryptography.PostQuantum.UovIsPkc, Neo.Cryptography.PostQuantum")] object target,
+            ReadOnlySpan<byte> seed, ReadOnlySpan<byte> p3, ReadOnlySpan<byte> terms, Span<byte> result);
+
+        [TestMethod]
+        public void UovZeroSkipsMatchPortableAcrossSparseDenseAndBoundarySignatures()
+        {
+            var digest = Convert.FromHexString(PostQuantumOfficialKat.KatDigest);
+            var key = Convert.FromBase64String(PostQuantumOfficialKat.KatPublicKey);
+            var validSig = Convert.FromHexString(PostQuantumOfficialKat.KatSignature);
+            var products = (byte[])typeof(UovIsPkc)
+                .GetField("s_products", BindingFlags.NonPublic | BindingFlags.Static)!
+                .GetValue(null)!;
+
+            void AssertRawEvaluatorsMatch(ReadOnlySpan<byte> sig, string label)
+            {
+                Span<byte> x = stackalloc byte[160];
+                for (int i = 0; i < 80; i++)
+                {
+                    x[2 * i] = (byte)(sig[i] & 0x0f);
+                    x[2 * i + 1] = (byte)(sig[i] >> 4);
+                }
+                Span<byte> terms = stackalloc byte[10800 + 2080 + 31];
+                int offset = 0;
+                for (int i = 0; i < 96; i++)
+                    for (int j = i; j < 96; j++)
+                        terms[offset++] = products[(x[i] << 8) | x[j]];
+                for (int i = 0; i < 96; i++)
+                    for (int j = 96; j < 160; j++)
+                        terms[offset++] = products[(x[i] << 8) | x[j]];
+                for (int i = 96; i < 160; i++)
+                    for (int j = i; j < 160; j++)
+                        terms[offset++] = products[(x[i] << 8) | x[j]];
+
+                ReadOnlySpan<byte> seed = key.AsSpan(0, 16);
+                ReadOnlySpan<byte> p3 = key.AsSpan(16);
+                Span<byte> portable = stackalloc byte[32];
+                Span<byte> managed = stackalloc byte[32];
+                CallUovEvaluatePortable(null, seed, p3, terms, portable);
+                CallUovEvaluateManaged(null, seed, p3, terms, managed);
+                Assert.IsTrue(portable.SequenceEqual(managed), $"managed vs portable: {label}");
+
+                if (Aes.IsSupported && Avx2.IsSupported
+                    && !(OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.Arm64))
+                {
+                    Span<byte> x86 = stackalloc byte[32];
+                    CallUovEvaluateX86(null, seed, p3, terms).CopyTo(x86);
+                    Assert.IsTrue(portable.SequenceEqual(x86), $"x86 vs portable: {label}");
+                }
+
+                bool expected = UovIsPkc.VerifyPortable(digest, key, sig);
+                Assert.AreEqual(expected, UovIsPkc.Verify(digest, key, sig), $"verify: {label}");
+                Assert.AreEqual(expected, UovIsPkc.VerifyManaged(digest, key, sig), $"verify managed: {label}");
+            }
+
+            var allZero = new byte[96];
+            var allOnes = new byte[96];
+            allOnes.AsSpan().Fill(0xff);
+            AssertRawEvaluatorsMatch(validSig, "valid-kat");
+            AssertRawEvaluatorsMatch(allZero, "all-0x00");
+            AssertRawEvaluatorsMatch(allOnes, "all-0xFF");
+
+            foreach (int nibble in new[] { 0, 1, 2, 3, 94, 95, 96, 97, 158, 159 })
+            {
+                var sparse = new byte[96];
+                sparse[nibble >> 1] = (nibble & 1) == 0 ? (byte)0x0a : (byte)0xa0;
+                AssertRawEvaluatorsMatch(sparse, $"single-nibble-{nibble}");
+            }
+
+            foreach (var (a, b) in new[] { (95, 111), (95, 112), (95, 159), (158, 159), (0, 95) })
+            {
+                var pair = new byte[96];
+                pair[a >> 1] |= (a & 1) == 0 ? (byte)0x07 : (byte)0x70;
+                pair[b >> 1] |= (b & 1) == 0 ? (byte)0x0d : (byte)0xd0;
+                AssertRawEvaluatorsMatch(pair, $"pair-{a}-{b}");
+            }
+        }
+
+        [TestMethod]
+        public void ParallelVerificationIsolatesThreadStaticDigests()
+        {
+            var uovDigest = Convert.FromHexString(PostQuantumOfficialKat.KatDigest);
+            var uovKey = Convert.FromBase64String(PostQuantumOfficialKat.KatPublicKey);
+            var uovSig = Convert.FromHexString(PostQuantumOfficialKat.KatSignature);
+            var uovBad = uovSig.ToArray();
+            uovBad[0] ^= 1;
+
+            var sqiDigest = Bytes(PostQuantumGeneralVectors.SqiSignDigest);
+            var sqiKey = Bytes(PostQuantumGeneralVectors.SqiSignPublicKey);
+            var sqiSig = Bytes(PostQuantumGeneralVectors.SqiSignSignature);
+            var sqiBad = sqiSig.ToArray();
+            sqiBad[182] ^= 1;
+
+            Parallel.For(0, 64, i =>
+            {
+                bool valid = (i & 1) == 0;
+                Assert.AreEqual(valid, UovIsPkc.Verify(uovDigest, uovKey, valid ? uovSig : uovBad));
+            });
+
+            Parallel.For(0, 16, i =>
+            {
+                bool valid = (i & 1) == 0;
+                Assert.AreEqual(valid, SqiSignI.Verify(sqiDigest, sqiKey, valid ? sqiSig : sqiBad));
+            });
         }
 
         private static readonly BigInteger s_prime = (new BigInteger(3) << 324) - 1;
