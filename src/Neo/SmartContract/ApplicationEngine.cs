@@ -109,18 +109,8 @@ namespace Neo.SmartContract
         /// </summary>
         public bool IsStateless { get; private set; } = true;
 
-        private readonly bool _huyaoFromSettings;
         private HardforkChecks _hardforkChecks;
-        internal HardforkChecks HardforkChecks
-        {
-            get
-            {
-                // Include opcode pricing in witness validation without seeding the Policy cache.
-                var checks = _hardforkChecks;
-                checks.Record(Hardfork.HF_Huyao, _huyaoFromSettings);
-                return checks;
-            }
-        }
+        internal HardforkChecks HardforkChecks => _hardforkChecks;
 
         /// <summary>
         /// Gets the descriptors of all interoperable services available in NEO.
@@ -290,8 +280,10 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            _huyaoFromSettings = settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
-            if (!_huyaoFromSettings)
+            // Use the same Huyao decision for the jump table, opcode prices and syscalls.
+            var huyao = settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
+            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
+            if (!huyao)
                 _preExecuteInstruction = instruction =>
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
             else

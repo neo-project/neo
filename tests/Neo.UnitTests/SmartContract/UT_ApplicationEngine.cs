@@ -44,6 +44,19 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void HuyaoUsesOpcodeSettingsEvenWhenPolicyEntryIsMissing()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            snapshot.Delete(StorageKey.Create(NativeContract.Policy.Id, 25, "Huyao"u8));
+            var settings = TestProtocolSettings.Default;
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings);
+            var index = engine.GetPersistingIndex();
+            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Huyao, index));
+            Assert.IsFalse(PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Huyao, index));
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
+        }
+
+        [TestMethod]
         public void ReusesMissingHardforkAcrossContexts()
         {
             using var snapshot = TestBlockchain.GetTestSnapshotCache();
