@@ -24,11 +24,7 @@ namespace Neo.Cryptography.PostQuantum
     /// <summary>Off-chain signing for the Falcon-padded-1024 encoding used by <see cref="LatticeSignatures"/>.</summary>
     public static class FalconPadded1024
     {
-        /// <summary>The size of a padded signature in bytes.</summary>
-        public const int SignatureSize = 1280;
-
-        /// <summary>Checks the public key prefix, size and coefficient encoding.</summary>
-        public static bool IsValidPublicKey(ReadOnlySpan<byte> publicKey) => LatticeSignatures.IsValidPublicKey(publicKey);
+        internal const int SignatureSize = 1280;
 
         /// <summary>
         /// Generates a Falcon-1024 key pair. The public key includes the 0x0a prefix.
@@ -103,7 +99,7 @@ namespace Neo.Cryptography.PostQuantum
                     fields[3] is Asn1OctetString bigF && bigF.GetOctetsLength() == 1024)
                 {
                     publicKey = [0x0a, .. pk.GetOctets()];
-                    if (IsValidPublicKey(publicKey)) return info;
+                    if (LatticeSignatures.IsValidPublicKey(publicKey)) return info;
                 }
             }
             catch (Exception ex) when (ex is IOException or ArgumentException or InvalidCastException)

@@ -31,9 +31,6 @@ namespace Neo.Cryptography.PostQuantum
         private const int PrivateKeyBytes = PrivateSeedBytes + OilSpaceBytes + CoefficientBytes;
         private const int MaxVinegarAttempts = 256;
 
-        /// <summary>The size of a detached signature in bytes.</summary>
-        public const int SignatureSize = Variables / 2 + SaltBytes;
-
         /// <summary>Generates a 66,576-byte public key and a 348,704-byte expanded private key.</summary>
         public static (byte[] PublicKey, byte[] PrivateKey) GenerateKeyPair()
         {
@@ -263,7 +260,7 @@ namespace Neo.Cryptography.PostQuantum
                 if (!solved)
                     throw new CryptographicException($"UOV-Is-pkc found no invertible oil system in {MaxVinegarAttempts} attempts.");
 
-                byte[] signature = new byte[SignatureSize];
+                byte[] signature = new byte[Variables / 2 + SaltBytes];
                 vinegar.CopyTo(signature.AsSpan(0, VinegarBytes));
                 oil.CopyTo(signature.AsSpan(VinegarBytes, VectorBytes));
 

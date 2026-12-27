@@ -45,26 +45,6 @@ finally
 
 `UT_PostQuantumSigning` checks the public key, private key hash and detached signature for the first and last of the 100 official `p324_3` known-answer vectors.
 
-### Signing a Neo transaction
-
-The `Neo` package provides `Neo.SmartContract.PostQuantumContract`. Use a snapshot with HF_Iara active. For a transaction with one signer, set the other unsigned fields before estimating the network fee.
-
-```csharp
-var account = PostQuantumContract.CreateFalconPadded1024(publicKey);
-tx.Signers = [new Signer { Account = account.ScriptHash, Scopes = WitnessScope.CalledByEntry }];
-tx.Witnesses = [account.CreateFeeWitness()];
-tx.NetworkFee = tx.CalculateNetworkFee(snapshot, settings);
-
-var context = new ContractParametersContext(snapshot, tx, settings.Network);
-if (!account.Sign(context, settings, privateKey))
-    throw new InvalidOperationException("The transaction witness was rejected.");
-tx.Witnesses = context.GetWitnesses();
-```
-
-Use `CreateSqiSignI(publicKey)` for SQIsign-I or `CreateUovIsPkc(contractHash)` for a deployed contract that already holds the UOV public key. Its `verify` method must accept one signature and check the same 36 bytes returned by `tx.GetSignData(settings.Network)`. If its execution cost depends on the signature, check the fee again with the final witnesses. Changing the fee invalidates all signatures.
-
-For multiple signers, supply fee witnesses in signer order. Each account can sign in any order using the same context. `Sign` checks that account's witness against the snapshot before adding the signature. Call `GetWitnesses()` once `context.Completed` is true.
-
 ## Integration limits
 
 A Falcon-1024 signature is 1,280 bytes and a UOV-Is-pkc public key is 66,576 bytes. From HF_Iara every witness, transaction, block header and extensible payload alike, may carry an invocation script and a verification script of up to `Witness.MaxInvocationScript` and `Witness.MaxVerificationScript` (2,048 bytes each). A Falcon-padded-1024 account can embed its public key directly in the verification script: the push of the key plus the logic to build the signed message and call `CryptoLib.verifyWithFalconPadded1024` takes about 1,879 bytes. A key too large for the verification script, such as the UOV-Is-pkc one, is registered on-chain instead and the account is a deployed contract used as the signer. With an empty `VerificationScript` Neo calls the contract's `verify` method, which reads the key from storage and calls CryptoLib. `System.Storage.Put` accepts a value of up to `ApplicationEngine.MaxStorageValueSizeFromIara` (98,304 bytes, 96 KiB), so a UOV-Is-pkc public key together with metadata fits into a single storage entry, and `Transaction.Script` may be as large as `Transaction.MaxTransactionSize` (102,400 bytes), so one transaction can push the 66,581-byte public key to register it. Before HF_Iara the legacy 1,024-byte witness limits (`Witness.MaxLegacyInvocationScript` and `Witness.MaxLegacyVerificationScript`), the 65,535-byte storage value limit and the 65,535-byte transaction script limit apply unchanged to every witness.

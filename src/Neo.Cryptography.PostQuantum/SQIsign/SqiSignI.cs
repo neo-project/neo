@@ -34,7 +34,7 @@ namespace Neo.Cryptography.PostQuantum
         /// <summary>Verifies a detached 200-byte signature over a message of any length.</summary>
         public static bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
         {
-            if (publicKey.Length != PublicKeyBytes || signature.Length != SignatureSize)
+            if (publicKey.Length != PublicKeyBytes || signature.Length != SignatureBytes)
                 return false;
 
             // A direct hint supplies a nonzero index in its upper seven bits.

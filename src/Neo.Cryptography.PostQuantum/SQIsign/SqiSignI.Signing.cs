@@ -22,16 +22,8 @@ namespace Neo.Cryptography.PostQuantum
         private const int PublicKeyBytes = CurveBytes + 1;
         private const int IdealBytes = 3 * FieldBytes;
         private const int PrivateKeyBytes = PublicKeyBytes + IdealBytes + 4 * ChallengeBytes;
+        private const int SignatureBytes = 200;
         private const int EntropyBytes = 48;
-
-        /// <summary>The size of a detached signature in bytes.</summary>
-        public const int SignatureSize = 200;
-
-        /// <summary>Checks the public curve and direct basis hint used by Neo.</summary>
-        public static bool IsValidPublicKey(ReadOnlySpan<byte> publicKey) =>
-            publicKey.Length == PublicKeyBytes && publicKey[^1] >= 2 &&
-            TryReadCurve(publicKey, out var curve) && IsPublicCurve(curve) &&
-            TryPublicBasis(curve, publicKey[^1], out _, out _);
 
         /// <summary>Generates a p324_3 key pair.</summary>
         public static (byte[] PublicKey, byte[] PrivateKey) GenerateKeyPair()
@@ -102,7 +94,7 @@ namespace Neo.Cryptography.PostQuantum
                 privateKey.CopyTo(encoded);
                 var publicKey = GetPublicKey(encoded);
                 using var signer = new Signer(entropy);
-                byte[] signature = new byte[SignatureSize];
+                byte[] signature = new byte[SignatureBytes];
                 if (!signer.SignMessage(encoded, message, signature) || !Verify(message, publicKey, signature))
                     throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
                 return signature;
@@ -177,7 +169,11 @@ namespace Neo.Cryptography.PostQuantum
 
         private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey)
         {
-            return privateKey.Length == PrivateKeyBytes && IsValidPublicKey(privateKey[..PublicKeyBytes]) &&
+            if (privateKey.Length != PrivateKeyBytes) return false;
+
+            var key = privateKey[..PublicKeyBytes];
+            return key[^1] >= 2 && TryReadCurve(key, out var curve) && IsPublicCurve(curve) &&
+                TryPublicBasis(curve, key[^1], out _, out _) &&
                 IsSigningIdeal(privateKey.Slice(PublicKeyBytes, IdealBytes)) &&
                 IsSigningBasis(privateKey[(PublicKeyBytes + IdealBytes)..]);
         }
