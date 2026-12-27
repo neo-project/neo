@@ -963,6 +963,29 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        [DataRow(InventoryType.TX, 1, false)]
+        [DataRow(InventoryType.Block, InvPayload.MaxHashesCount, true)]
+        [DataRow(InventoryType.Block, InvPayload.MaxHashesCount + 1, false)]
+        [DataRow(InventoryType.Extensible, 1, true)]
+        public void NewTasks_WhileHeadersAreAhead(InventoryType type, int peerLead, bool shouldRequest)
+        {
+            using var system = TestBlockchain.GetSystem();
+            var height = NativeContract.Ledger.CurrentIndex(system.StoreView);
+            Assert.IsTrue(system.HeaderCache.Add(CreateBlock(height + 1).Header));
+            var manager = ActorOfAsTestActorRef(() => new TaskManager(system));
+            var peer = RegisterPeer(manager, height + (uint)peerLead);
+            var session = GetSessions(manager)[peer.Ref];
+            var hash = CreateTransaction().Hash;
+
+            manager.Receive(new TaskManager.NewTasks(InvPayload.Create(type, hash)), peer);
+
+            Assert.AreEqual(shouldRequest, session.InvTasks.ContainsKey(hash));
+            Assert.AreEqual(shouldRequest, GetGlobalInvTasks(manager).ContainsKey(hash));
+            Assert.IsFalse(session.DeferredTasks.ContainsKey(hash));
+            Sys.Stop(manager);
+        }
+
+        [TestMethod]
         public void NewTasks_TxInventory_DoesNotFaultActor()
         {
             var remote = CreateTestProbe("remote-newtasks");

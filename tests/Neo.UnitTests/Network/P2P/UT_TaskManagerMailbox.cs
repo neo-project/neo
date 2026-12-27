@@ -38,6 +38,17 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void ShallDrop_RequiresMatchingTypeAndHashes()
+        {
+            static TaskManager.NewTasks Tasks(InventoryType type, UInt256 hash) => new(InvPayload.Create(type, hash));
+            var queue = new object[] { Tasks(InventoryType.Block, UInt256.Zero) };
+
+            Assert.IsTrue(uut.ShallDrop(Tasks(InventoryType.Block, UInt256.Zero), queue));
+            Assert.IsFalse(uut.ShallDrop(Tasks(InventoryType.TX, UInt256.Zero), queue));
+            Assert.IsFalse(uut.ShallDrop(Tasks(InventoryType.Block, UInt256.Parse("0x" + new string('1', 64))), queue));
+        }
+
+        [TestMethod]
         public void TaskManager_Test_IsHighPriority()
         {
             // high priority

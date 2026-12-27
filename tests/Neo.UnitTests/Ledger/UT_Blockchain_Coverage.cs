@@ -225,6 +225,32 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        [DataRow(0u, VerifyResult.Succeed)]
+        [DataRow(1u, VerifyResult.Invalid)]
+        public void Relay_ExtensiblePayload_CachesOnlyValidInventory(uint start, VerifyResult expected)
+        {
+            var (system, key, settings, _) = CreateChain(_sender);
+            using (system)
+            {
+                var contract = Contract.CreateSignatureContract(key.PublicKey);
+                var payload = new ExtensiblePayload
+                {
+                    Category = "test",
+                    ValidBlockStart = start,
+                    ValidBlockEnd = 2,
+                    Sender = contract.ScriptHash,
+                    Witness = Witness.Empty
+                };
+                using var invocation = new ScriptBuilder();
+                invocation.EmitPush(payload.Sign(key, settings.Network));
+                payload.Witness = new Witness { InvocationScript = invocation.ToArray(), VerificationScript = contract.Script };
+
+                Assert.AreEqual(expected, Relay(_sender, system, payload).Result);
+                Assert.AreEqual(expected == VerifyResult.Succeed, system.RelayCache.TryGet(payload.Hash, out _));
+            }
+        }
+
+        [TestMethod]
         public void RelayResult_PreservesTwoArgumentConstructorAndDeconstruction()
         {
             var result = new Blockchain.RelayResult(_system.GenesisBlock, VerifyResult.AlreadyExists);

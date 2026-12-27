@@ -23,6 +23,7 @@ using Neo.Persistence;
 using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Threading;
 
@@ -79,7 +80,7 @@ namespace Neo.UnitTests.Network.P2P
             return new Tcp.Received((ByteString)message.ToArray());
         }
 
-        private (TestActorRef<RemoteNode> remote, TestProbe connection) SpawnRemoteNode(NeoSystem system = null)
+        private (TestActorRef<RemoteNode> remote, TestProbe connection) SpawnRemoteNode(NeoSystem system = null, LocalNode localNode = null)
         {
             system ??= s_system;
             var connection = CreateTestProbe("conn");
@@ -88,7 +89,7 @@ namespace Neo.UnitTests.Network.P2P
             var remote = ActorOfAsTestActorRef(() =>
                 new RemoteNode(
                     system,
-                    new LocalNode(system),
+                    localNode ?? new LocalNode(system),
                     connection,
                     remoteEp,
                     localEp,
@@ -492,6 +493,141 @@ namespace Neo.UnitTests.Network.P2P
             Assert.HasCount(2, headers.Headers);
             Assert.AreEqual(0u, headers.Headers[0].Index);
             Assert.AreEqual(1u, headers.Headers[1].Index);
+        }
+
+        [TestMethod]
+        public void AfterHandshake_Addr_AcceptsOneRequestedListWithTcpEndpoints()
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var tcp = new ServerCapability(NodeCapabilityType.TcpServer, 20333);
+            var wanted = NetworkAddressWithTime.Create(IPAddress.Parse("203.0.113.1"), 1, tcp);
+            var noPort = NetworkAddressWithTime.Create(IPAddress.Parse("203.0.113.2"), 1);
+            var extra = NetworkAddressWithTime.Create(IPAddress.Parse("203.0.113.3"), 1, tcp);
+
+            sender.Send(remote, Message.Create(MessageCommand.GetAddr));
+            ExpectOutboundCommand(remote, connection, sender, MessageCommand.GetAddr);
+            remote.Receive(AsReceived(Message.Create(MessageCommand.Addr, AddrPayload.Create(wanted, noPort))), sender.Ref);
+            remote.Receive(AsReceived(Message.Create(MessageCommand.Addr, AddrPayload.Create(extra))), sender.Ref);
+
+            // The local node stashes addresses until configured. Keep discovery offline.
+            sender.Send(system.LocalNode, new ChannelsConfig { MinDesiredConnections = 0 });
+            sender.Send(system.LocalNode, new LocalNode.GetInstance());
+            var local = sender.ExpectMsg<LocalNode>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(wanted.EndPoint, local.GetUnconnectedPeers().Single());
+        }
+
+        [TestMethod]
+        public void AfterHandshake_TransactionFilter_AppliesToRelayAndDirectSend()
+        {
+            using var system = TestBlockchain.GetSystem();
+            var local = ActorOfAsTestActorRef(() => new LocalNode(system));
+            var (remote, connection) = SpawnRemoteNode(system, local.UnderlyingActor);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var filter = new BloomFilter(256, 2, 1);
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.FilterLoad, FilterLoadPayload.Create(filter))));
+            local.Tell(new LocalNode.RelayDirectly(tx));
+            local.Tell(new LocalNode.SendDirectly(tx));
+
+            // A pong must be the first frame because neither filtered message should be sent.
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Ping, PingPayload.Create(0))));
+            var first = connection.ExpectMsg<Tcp.Write>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.AreEqual(MessageCommand.Pong, ParseOutbound(first).Command);
+            sender.Send(remote, Connection.Ack.Instance);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.FilterClear)));
+            local.Tell(new LocalNode.RelayDirectly(tx));
+            var inv = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.Inv).Payload;
+            Assert.AreEqual(InventoryType.TX, inv.Type);
+            Assert.AreEqual(tx.Hash, inv.Hashes.Single());
+
+            local.Tell(new LocalNode.SendDirectly(tx));
+            var reply = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Transaction);
+            Assert.AreEqual(tx.Hash, ((Transaction)reply.Payload).Hash);
+        }
+
+        [TestMethod]
+        [DataRow(MessageCommand.GetData)]
+        [DataRow(MessageCommand.GetBlockByIndex)]
+        public void AfterHandshake_FilteredBlockRequest_ReturnsMerkleBlock(MessageCommand command)
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var filter = new BloomFilter(256, 2, 1);
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.FilterLoad, FilterLoadPayload.Create(filter))));
+            var request = command == MessageCommand.GetData
+                ? Message.Create(command, InvPayload.Create(InventoryType.Block, system.GenesisBlock.Hash))
+                : Message.Create(command, GetBlockByIndexPayload.Create(0, 1));
+
+            sender.Send(remote, AsReceived(request));
+            var reply = ExpectOutboundCommand(remote, connection, sender, MessageCommand.MerkleBlock);
+            var proof = (MerkleBlockPayload)reply.Payload;
+            Assert.AreEqual(system.GenesisBlock.Hash, proof.Header.Hash);
+            Assert.AreEqual(system.GenesisBlock.Transactions.Length, proof.TxCount);
+        }
+
+        [TestMethod]
+        public void ConnectionClosed_RemovesRemoteNode()
+        {
+            using var system = TestBlockchain.GetSystem();
+            var local = ActorOfAsTestActorRef(() => new LocalNode(system));
+            var (remote, connection) = SpawnRemoteNode(system, local.UnderlyingActor);
+            Assert.AreSame(remote.UnderlyingActor, local.UnderlyingActor.GetRemoteNodes().Single());
+
+            connection.Send(remote, new Tcp.ConnectionClosed());
+            connection.ExpectMsg<Tcp.Close>(TimeSpan.FromSeconds(3), cancellationToken: CancellationToken.None);
+            Assert.IsEmpty(local.UnderlyingActor.GetRemoteNodes());
+        }
+
+        [TestMethod]
+        public void AfterHandshake_Relay_AdvertisesAndServesCachedPayload()
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var payload = new ExtensiblePayload
+            {
+                Category = "test",
+                ValidBlockEnd = 1,
+                Sender = Witness.Empty.ScriptHash,
+                Witness = Witness.Empty
+            };
+            system.RelayCache.Add(payload);
+
+            sender.Send(remote, new RemoteNode.Relay(payload));
+            var inv = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.Inv).Payload;
+            Assert.AreEqual(InventoryType.Extensible, inv.Type);
+            Assert.AreSequenceEqual(new[] { payload.Hash }, inv.Hashes);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.GetData, inv)));
+            var reply = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Extensible);
+            Assert.AreEqual(payload.Hash, ((ExtensiblePayload)reply.Payload).Hash);
+        }
+
+        [TestMethod]
+        [DataRow(InventoryType.Block)]
+        [DataRow(InventoryType.Extensible)]
+        public void AfterHandshake_Inv_RequestsOnlyUnknownInventory(InventoryType type)
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var inv = type == InventoryType.Block
+                ? InvPayload.Create(type, system.GenesisBlock.Hash, UInt256.Zero)
+                : InvPayload.Create(type, UInt256.Zero);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Inv, inv)));
+            var request = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.GetData).Payload;
+            Assert.AreEqual(type, request.Type);
+            Assert.AreSequenceEqual(new[] { UInt256.Zero }, request.Hashes);
         }
 
         [TestMethod]

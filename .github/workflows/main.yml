@@ -135,6 +135,9 @@ jobs:
         dotnet test -c Release ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
     - name: Test (ubuntu)
       if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
+      # Hosted CPUs differ in GFNI support. Keep the coverage path consistent and benchmarks native.
+      env:
+        DOTNET_EnableGFNI: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
       shell: bash
       run: |
         set -euo pipefail
