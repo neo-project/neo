@@ -131,6 +131,71 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void IsInitializeBlock_CryptoLibReturnsMethodHardforksEvenAtGenesis()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Faun, 10)
+                    .SetItem(Hardfork.HF_Gorgon, 20)
+                    .SetItem(Hardfork.HF_Huyao, 20)
+            };
+            var crypto = NativeContract.CryptoLib;
+            Assert.IsNull(crypto.ActiveIn);
+            Assert.IsTrue(crypto.IsActive(settings, _snapshotCache, 0));
+
+            // Method changes take precedence over the empty genesis initialization.
+            Assert.IsTrue(crypto.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Cockatrice, Hardfork.HF_Echidna }, genesis);
+
+            // Faun does not change CryptoLib. The contract stays active without reinitializing.
+            Assert.IsTrue(crypto.IsActive(settings, _snapshotCache, 10));
+            Assert.IsFalse(crypto.IsInitializeBlock(settings, _snapshotCache, 10, out var unrelated));
+            Assert.IsNull(unrelated);
+
+            Assert.IsTrue(crypto.IsInitializeBlock(settings, _snapshotCache, 20, out var updates));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Gorgon, Hardfork.HF_Huyao }, updates);
+            Assert.IsFalse(crypto.IsInitializeBlock(settings, _snapshotCache, 21, out var ordinary));
+            Assert.IsNull(ordinary);
+        }
+
+        [TestMethod]
+        public void IsInitializeBlock_DistinguishesContractActivationFromLaterUpdates()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Echidna, 10)
+                    .SetItem(Hardfork.HF_Faun, 20)
+                    .SetItem(Hardfork.HF_Gorgon, 30)
+                    .SetItem(Hardfork.HF_Huyao, 40)
+            };
+
+            AssertActivation(NativeContract.Notary, Hardfork.HF_Echidna, 10);
+            AssertActivation(NativeContract.Treasury, Hardfork.HF_Faun, 20);
+            AssertActivation(NativeContract.TemporaryStorage, Hardfork.HF_Huyao, 40);
+
+            Assert.IsNull(NativeContract.Oracle.ActiveIn);
+            foreach (var contract in new NativeContract[] { NativeContract.Oracle, NativeContract.Notary })
+            {
+                Assert.IsTrue(contract.IsActive(settings, _snapshotCache, 19), contract.Name);
+                Assert.IsTrue(contract.IsInitializeBlock(settings, _snapshotCache, 20, out var updates), contract.Name);
+                Assert.AreSequenceEqual(new[] { Hardfork.HF_Faun }, updates, contract.Name);
+            }
+
+            void AssertActivation(NativeContract contract, Hardfork fork, uint height)
+            {
+                Assert.AreEqual(fork, contract.ActiveIn, contract.Name);
+                Assert.IsFalse(contract.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis), contract.Name);
+                Assert.IsNull(genesis, contract.Name);
+                Assert.IsFalse(contract.IsActive(settings, _snapshotCache, height - 1), contract.Name);
+                Assert.IsTrue(contract.IsActive(settings, _snapshotCache, height), contract.Name);
+                Assert.IsTrue(contract.IsInitializeBlock(settings, _snapshotCache, height, out var activations), contract.Name);
+                Assert.AreSequenceEqual(new[] { fork }, activations, contract.Name);
+            }
+        }
+
+        [TestMethod]
         public void IsInitializeBlock_PreservesSimultaneousActivations()
         {
             var settings = TestProtocolSettings.Default with
