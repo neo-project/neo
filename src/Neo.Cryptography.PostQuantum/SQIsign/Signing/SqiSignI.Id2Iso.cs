@@ -176,7 +176,7 @@ namespace Neo.Cryptography.PostQuantum
                 Id2isoMatrixApplicationEvenBasis(ref bas, ref E, ref mat, f, last_point);
             }
 
-            private void Id2isoKernelDlogsToIdealEven(ref QuatIdeal ideal, ref QuatAlgElem split, ref IbzVec2 vec2, int f)
+            private bool Id2isoKernelDlogsToIdealEven(ref QuatIdeal ideal, ref QuatAlgElem split, ref IbzVec2 vec2, int f)
             {
                 Ibz two_pow = default;
                 IbzInit(ref two_pow);
@@ -205,9 +205,7 @@ namespace Neo.Cryptography.PostQuantum
                     IbzMod(ref mat.m[1][1], ref mat.m[1][1], ref two_pow);
                     IbzMat2x2 inv = default;
                     IbzMat2x2Init(ref inv);
-                    {
-                        int inv_ok = IbzMat2x2InvMod(ref inv, ref mat, ref two_pow);
-                    }
+                    if (IbzMat2x2InvMod(ref inv, ref mat, ref two_pow) == 0) return false;
                     IbzMat2x2Eval(ref vec, ref _curveWithEndomorphisms.action_i, ref vec2);
                     IbzMat2x2Eval(ref vec, ref inv, ref vec);
                     IbzMod(ref vec.v[0], ref vec.v[0], ref two_pow);
@@ -246,7 +244,7 @@ namespace Neo.Cryptography.PostQuantum
                 {
                     QuatAlgElemSet(ref split, 1, 1, 0, 0, 0);
                 }
-                int even_creation = QuatIdealCreateO0PowTwo(ref ideal, ref gen, ref two_pow);
+                return QuatIdealCreateO0PowTwo(ref ideal, ref gen, ref two_pow) != 0;
             }
 
             private int Id2isoMatrixApplicationEvenBasis(ref EcBasis bas, ref EcCurve E, ref IbzMat2x2 mat, int f, bool last_point)

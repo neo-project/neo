@@ -168,7 +168,7 @@ namespace Neo.Cryptography.PostQuantum
                 }
             }
 
-            private void ComputeChallengeIdealSignature(ref QuatIdeal ideal_chall_two, ref QuatAlgElem chall_split, ref SignatureData sig,
+            private bool ComputeChallengeIdealSignature(ref QuatIdeal ideal_chall_two, ref QuatAlgElem chall_split, ref SignatureData sig,
                 ref SecretKeyData sk)
             {
                 IbzVec2 vec = default;
@@ -176,7 +176,7 @@ namespace Neo.Cryptography.PostQuantum
                 IbzSet(ref vec.v[0], 1L, 2);
                 IbzCopyDigits(ref vec.v[1], (Span<ulong>)sig.chall_coeff, 6);
                 IbzMat2x2Eval(ref vec, ref sk.mat_BAcan_to_BA0_two, ref vec);
-                Id2isoKernelDlogsToIdealEven(ref ideal_chall_two, ref chall_split, ref vec, 128);
+                return Id2isoKernelDlogsToIdealEven(ref ideal_chall_two, ref chall_split, ref vec, 128);
             }
 
             private int ComputeDim2IsogenyChallenge(ref ThetaCoupleCurveWithBasis codomain, ref ThetaCoupleCurveWithBasis domain, ref Ibz degree_resp_inv)
@@ -283,7 +283,8 @@ namespace Neo.Cryptography.PostQuantum
                     QuatAlgElem sk_chall_quat = default;
                     QuatAlgElemInit(ref sk_chall_quat);
                     QuatIdealInit(ref ideal_chall_two);
-                    ComputeChallengeIdealSignature(ref ideal_chall_two, ref chall_split, ref sig[0], ref sk[0]);
+                    if (!ComputeChallengeIdealSignature(ref ideal_chall_two, ref chall_split, ref sig[0], ref sk[0]))
+                        return 0;
                     // The response uses its own stream, independent of the commitment sampler.
                     int prng_resp_domain = default;
                     if (PrngDomainSeed(new Span<int>(ref prng_resp_domain), "res") != 0) return 0;

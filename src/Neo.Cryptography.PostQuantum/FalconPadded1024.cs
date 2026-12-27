@@ -49,16 +49,27 @@ namespace Neo.Cryptography.PostQuantum
         /// <summary>Signs the supplied message bytes and returns a detached 1,280-byte Falcon-padded-1024 signature.</summary>
         public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
         {
-            var key = ReadFalconPrivateKey(privateKey, out _);
+            var key = ReadFalconPrivateKey(privateKey, out var publicKey);
             var signer = new FalconSigner();
             signer.Init(true, PqcPrivateKeyFactory.CreateKey(key));
             byte[] input = message.ToArray();
             // A compressed signature that does not fit must be resampled with fresh randomness.
             for (int attempt = 0; attempt < 16; attempt++)
             {
-                byte[] signature = signer.GenerateSignature(input);
+                byte[] signature;
+                try
+                {
+                    signature = signer.GenerateSignature(input);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new CryptographicException("Falcon-1024 signing failed.", ex);
+                }
+
                 if (signature.Length > SignatureSize) continue;
                 Array.Resize(ref signature, SignatureSize);
+                if (!Verify(input, publicKey, signature))
+                    throw new CryptographicException("The Falcon-1024 signature does not match the embedded public key.");
                 return signature;
             }
             throw new CryptographicException("Failed to produce a padded Falcon-1024 signature in 16 attempts.");

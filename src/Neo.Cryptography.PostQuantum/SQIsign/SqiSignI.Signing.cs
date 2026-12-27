@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -19,7 +20,8 @@ namespace Neo.Cryptography.PostQuantum
     public static partial class SqiSignI
     {
         private const int PublicKeyBytes = CurveBytes + 1;
-        private const int PrivateKeyBytes = 270;
+        private const int IdealBytes = 3 * FieldBytes;
+        private const int PrivateKeyBytes = PublicKeyBytes + IdealBytes + 4 * ChallengeBytes;
         private const int SignatureBytes = 200;
         private const int EntropyBytes = 48;
 
@@ -82,12 +84,25 @@ namespace Neo.Cryptography.PostQuantum
 
         internal static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> entropy)
         {
-            var publicKey = GetPublicKey(privateKey);
-            using var signer = new Signer(entropy);
-            byte[] signature = new byte[SignatureBytes];
-            if (!signer.SignMessage(privateKey, message, signature) || !Verify(message, publicKey, signature))
-                throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
-            return signature;
+            if (privateKey.Length != PrivateKeyBytes)
+                throw new ArgumentException($"Expected a {PrivateKeyBytes}-byte p324_3 private key.", nameof(privateKey));
+
+            // Validate and decode the same bytes even when the caller owns a mutable buffer.
+            Span<byte> encoded = stackalloc byte[PrivateKeyBytes];
+            try
+            {
+                privateKey.CopyTo(encoded);
+                var publicKey = GetPublicKey(encoded);
+                using var signer = new Signer(entropy);
+                byte[] signature = new byte[SignatureBytes];
+                if (!signer.SignMessage(encoded, message, signature) || !Verify(message, publicKey, signature))
+                    throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
+                return signature;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(encoded);
+            }
         }
 
         // Keep the reference signer isolated from the public-data verifier. Each operation owns
@@ -115,18 +130,16 @@ namespace Neo.Cryptography.PostQuantum
                 }
             }
 
-            public bool SignMessage(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, Span<byte> signature)
+            public bool SignMessage(Span<byte> encoded, ReadOnlySpan<byte> message, Span<byte> signature)
             {
                 Span<PublicKeyData> pk = stackalloc PublicKeyData[1];
                 Span<SecretKeyData> sk = stackalloc SecretKeyData[1];
                 Span<SignatureData> sig = stackalloc SignatureData[1];
-                Span<byte> encoded = stackalloc byte[PrivateKeyBytes];
                 try
                 {
                     pk.Clear();
                     sk.Clear();
                     sig.Clear();
-                    privateKey.CopyTo(encoded);
                     SecretKeyInit(sk);
                     SecretKeyFromBytes(sk, pk, encoded);
                     if (SignCore(sig, pk, sk, message) == 0) return false;
@@ -135,7 +148,6 @@ namespace Neo.Cryptography.PostQuantum
                 }
                 finally
                 {
-                    CryptographicOperations.ZeroMemory(encoded);
                     CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(sk));
                 }
             }
@@ -159,15 +171,41 @@ namespace Neo.Cryptography.PostQuantum
         {
             if (privateKey.Length != PrivateKeyBytes) return false;
 
-            // The p324_3 encoding places the nonzero ideal norm immediately after the public key.
-            Span<byte> zero = stackalloc byte[FieldBytes];
-            zero.Clear();
-            if (CryptographicOperations.FixedTimeEquals(privateKey.Slice(PublicKeyBytes, FieldBytes), zero))
-                return false;
-
             var key = privateKey[..PublicKeyBytes];
             return key[^1] >= 2 && TryReadCurve(key, out var curve) && IsPublicCurve(curve) &&
-                TryPublicBasis(curve, key[^1], out _, out _);
+                TryPublicBasis(curve, key[^1], out _, out _) &&
+                IsSigningIdeal(privateKey.Slice(PublicKeyBytes, IdealBytes)) &&
+                IsSigningBasis(privateKey[(PublicKeyBytes + IdealBytes)..]);
+        }
+
+        private static bool IsSigningIdeal(ReadOnlySpan<byte> ideal)
+        {
+            var norm = ReadInteger(ideal[..FieldBytes]);
+            var x = ReadInteger(ideal.Slice(FieldBytes, FieldBytes));
+            var y = ReadInteger(ideal[(2 * FieldBytes)..]);
+            if (norm <= 1 || norm.IsEven || x >= norm || y >= norm) return false;
+
+            // The norm of the encoded basis element (2x + (2y + 1)i + j) / 2
+            // must be a multiple of the ideal norm before lattice sampling.
+            var real = x << 1;
+            var imaginary = (y << 1) + 1;
+            return ((real * real + imaginary * imaginary + s_prime) % (norm << 2)).IsZero;
+        }
+
+        private static bool IsSigningBasis(ReadOnlySpan<byte> matrix)
+        {
+            // A basis change modulo 2^128 is invertible exactly when the determinant is odd.
+            int parity = (matrix[0] & matrix[3 * ChallengeBytes]) ^ (matrix[ChallengeBytes] & matrix[2 * ChallengeBytes]);
+            if ((parity & 1) == 0) return false;
+
+            // Match IbzMat2x2Normalize at key generation. Zero and 2^127 are their own negatives.
+            var half = UInt128.One << 127;
+            for (int offset = 0; offset < matrix.Length; offset += ChallengeBytes)
+            {
+                var entry = BinaryPrimitives.ReadUInt128LittleEndian(matrix[offset..]);
+                if (entry != 0 && entry != half) return entry < half;
+            }
+            return false;
         }
     }
 }

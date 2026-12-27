@@ -242,17 +242,41 @@ namespace Neo.UnitTests.Cryptography
             Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(new byte[269]));
             Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(new byte[270], []));
 
-            // A public key alone does not supply the required private key fields.
-            var key = new byte[270];
-            Convert.FromBase64String(PostQuantumGeneralVectors.SqiSignPublicKey).CopyTo(key, 0);
-            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
+            // Change one part of a generated key at a time, leaving the other checks intact.
+            var (_, privateKey) = SqiSignI.GenerateKeyPair(new byte[48]);
+            try
+            {
+                const int norm = 83, x = norm + 41, y = x + 41, matrix = y + 41;
+                Check(key => key[82] ^= 1);
+                Check(key => key[82] = 1);
+                Check(key => key[norm..].Clear());
+                Check(key => key[norm] &= 0xfe);
+                Check(key => key[norm..x].CopyTo(key[x..y]));
+                Check(key => key[norm..x].CopyTo(key[y..matrix]));
+                Check(key => key[x..matrix].Clear());
+                Check(key => key[matrix..].Clear());
+                Check(key => key[matrix..(matrix + 32)].CopyTo(key[(matrix + 32)..]));
+                Check(key => key[matrix + 15] |= 0x80);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
+            }
 
-            // Exercise the managed public-key checks independently of the norm check.
-            key[83] = 1;
-            key[82] ^= 1;
-            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
-            key[82] = 1;
-            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
+            void Check(Action<Span<byte>> corrupt)
+            {
+                var invalid = (byte[])privateKey.Clone();
+                try
+                {
+                    corrupt(invalid);
+                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(invalid));
+                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(invalid, []));
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(invalid);
+                }
+            }
         }
 
         [TestMethod]
@@ -311,6 +335,40 @@ namespace Neo.UnitTests.Cryptography
             finally
             {
                 CryptographicOperations.ZeroMemory(privateKey);
+            }
+        }
+
+        [TestMethod]
+        public void FalconRejectsInconsistentSigningKeys()
+        {
+            var (publicKey, privateKey) = FalconPadded1024.GenerateKeyPair();
+            var other = FalconPadded1024.GenerateKeyPair();
+            try
+            {
+                var info = PrivateKeyInfo.GetInstance(privateKey);
+                var fields = (Asn1Sequence)info.ParsePrivateKey();
+                Check(fields, other.PublicKey);
+                var empty = new DerOctetString(new byte[640]);
+                Check(new DerSequence(fields[0], empty, empty, new DerOctetString(new byte[1024])), publicKey);
+
+                void Check(Asn1Sequence components, byte[] embeddedKey)
+                {
+                    var encoded = new PrivateKeyInfo(info.PrivateKeyAlgorithm, components, null, embeddedKey[1..]).GetDerEncoded();
+                    try
+                    {
+                        Assert.AreSequenceEqual(embeddedKey, FalconPadded1024.GetPublicKey(encoded));
+                        Assert.ThrowsExactly<CryptographicException>(() => FalconPadded1024.Sign(encoded, "Neo"u8));
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(encoded);
+                    }
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
+                CryptographicOperations.ZeroMemory(other.PrivateKey);
             }
         }
 
