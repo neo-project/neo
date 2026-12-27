@@ -471,75 +471,87 @@ namespace Neo.Cryptography.PostQuantum
                 return (int)(1UL & d - 1UL >> 55 & (c0 ^ 1UL) - 1UL >> 55);
             }
 
-            private void Modmul(scoped Span<ulong> a, scoped Span<ulong> b, scoped Span<ulong> c)
+            private const ulong LimbMask = (1UL << 55) - 1;
+            private const ulong ModulusHigh = 0x6000000000000UL;
+
+            // Splitting the product keeps the UInt128 operations small enough for the JIT to inline.
+            // The result may alias either input. Consume each limb before overwriting it.
+            private static void Modmul(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> c)
             {
-                UInt128 t = (UInt128)0;
-                ulong p5 = 0x6000000000000UL;
-                ulong q = 1UL << 55;
-                ulong mask = q - 1UL;
-                t += (UInt128)a[0] * (UInt128)b[0];
-                ulong v0 = (ulong)t & mask;
+                Buffer6<ulong> v = default;
+                UInt128 t = MultiplyLow(a, b, ref v);
+                t += Math.BigMul(a[0], b[5]);
+                t += Math.BigMul(a[1], b[4]);
+                t += Math.BigMul(a[2], b[3]);
+                t += Math.BigMul(a[3], b[2]);
+                t += Math.BigMul(a[4], b[1]);
+                t += Math.BigMul(a[5], b[0]);
+                t += Math.BigMul(v[0], ModulusHigh);
+                v[5] = (ulong)t & LimbMask;
+                MultiplyHigh(a, b, c, in v, t >> 55);
+            }
+
+            private static UInt128 MultiplyLow(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, ref Buffer6<ulong> v)
+            {
+                UInt128 t = Math.BigMul(a[0], b[0]);
+                v[0] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[0] * (UInt128)b[1];
-                t += (UInt128)a[1] * (UInt128)b[0];
-                ulong v1 = (ulong)t & mask;
+                t += Math.BigMul(a[0], b[1]);
+                t += Math.BigMul(a[1], b[0]);
+                v[1] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[0] * (UInt128)b[2];
-                t += (UInt128)a[1] * (UInt128)b[1];
-                t += (UInt128)a[2] * (UInt128)b[0];
-                ulong v2 = (ulong)t & mask;
+                t += Math.BigMul(a[0], b[2]);
+                t += Math.BigMul(a[1], b[1]);
+                t += Math.BigMul(a[2], b[0]);
+                v[2] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[0] * (UInt128)b[3];
-                t += (UInt128)a[1] * (UInt128)b[2];
-                t += (UInt128)a[2] * (UInt128)b[1];
-                t += (UInt128)a[3] * (UInt128)b[0];
-                ulong v3 = (ulong)t & mask;
+                t += Math.BigMul(a[0], b[3]);
+                t += Math.BigMul(a[1], b[2]);
+                t += Math.BigMul(a[2], b[1]);
+                t += Math.BigMul(a[3], b[0]);
+                v[3] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[0] * (UInt128)b[4];
-                t += (UInt128)a[1] * (UInt128)b[3];
-                t += (UInt128)a[2] * (UInt128)b[2];
-                t += (UInt128)a[3] * (UInt128)b[1];
-                t += (UInt128)a[4] * (UInt128)b[0];
-                ulong v4 = (ulong)t & mask;
+                t += Math.BigMul(a[0], b[4]);
+                t += Math.BigMul(a[1], b[3]);
+                t += Math.BigMul(a[2], b[2]);
+                t += Math.BigMul(a[3], b[1]);
+                t += Math.BigMul(a[4], b[0]);
+                v[4] = (ulong)t & LimbMask;
+                return t >> 55;
+            }
+
+            private static void MultiplyHigh(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> c,
+                in Buffer6<ulong> v, UInt128 t)
+            {
+                t += Math.BigMul(a[1], b[5]);
+                t += Math.BigMul(a[2], b[4]);
+                t += Math.BigMul(a[3], b[3]);
+                t += Math.BigMul(a[4], b[2]);
+                t += Math.BigMul(a[5], b[1]);
+                t += Math.BigMul(v[1], ModulusHigh);
+                c[0] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[0] * (UInt128)b[5];
-                t += (UInt128)a[1] * (UInt128)b[4];
-                t += (UInt128)a[2] * (UInt128)b[3];
-                t += (UInt128)a[3] * (UInt128)b[2];
-                t += (UInt128)a[4] * (UInt128)b[1];
-                t += (UInt128)a[5] * (UInt128)b[0];
-                t += (UInt128)v0 * (UInt128)p5;
-                ulong v5 = (ulong)t & mask;
+                t += Math.BigMul(a[2], b[5]);
+                t += Math.BigMul(a[3], b[4]);
+                t += Math.BigMul(a[4], b[3]);
+                t += Math.BigMul(a[5], b[2]);
+                t += Math.BigMul(v[2], ModulusHigh);
+                c[1] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[1] * (UInt128)b[5];
-                t += (UInt128)a[2] * (UInt128)b[4];
-                t += (UInt128)a[3] * (UInt128)b[3];
-                t += (UInt128)a[4] * (UInt128)b[2];
-                t += (UInt128)a[5] * (UInt128)b[1];
-                t += (UInt128)v1 * (UInt128)p5;
-                c[0] = (ulong)t & mask;
+                t += Math.BigMul(a[3], b[5]);
+                t += Math.BigMul(a[4], b[4]);
+                t += Math.BigMul(a[5], b[3]);
+                t += Math.BigMul(v[3], ModulusHigh);
+                c[2] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[2] * (UInt128)b[5];
-                t += (UInt128)a[3] * (UInt128)b[4];
-                t += (UInt128)a[4] * (UInt128)b[3];
-                t += (UInt128)a[5] * (UInt128)b[2];
-                t += (UInt128)v2 * (UInt128)p5;
-                c[1] = (ulong)t & mask;
+                t += Math.BigMul(a[4], b[5]);
+                t += Math.BigMul(a[5], b[4]);
+                t += Math.BigMul(v[4], ModulusHigh);
+                c[3] = (ulong)t & LimbMask;
                 t >>= 55;
-                t += (UInt128)a[3] * (UInt128)b[5];
-                t += (UInt128)a[4] * (UInt128)b[4];
-                t += (UInt128)a[5] * (UInt128)b[3];
-                t += (UInt128)v3 * (UInt128)p5;
-                c[2] = (ulong)t & mask;
-                t >>= 55;
-                t += (UInt128)a[4] * (UInt128)b[5];
-                t += (UInt128)a[5] * (UInt128)b[4];
-                t += (UInt128)v4 * (UInt128)p5;
-                c[3] = (ulong)t & mask;
-                t >>= 55;
-                t += (UInt128)a[5] * (UInt128)b[5];
-                t += (UInt128)v5 * (UInt128)p5;
-                c[4] = (ulong)t & mask;
+                t += Math.BigMul(a[5], b[5]);
+                t += Math.BigMul(v[5], ModulusHigh);
+                c[4] = (ulong)t & LimbMask;
                 t >>= 55;
                 c[5] = (ulong)t;
             }
