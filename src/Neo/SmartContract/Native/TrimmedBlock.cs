@@ -58,6 +58,25 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Writes the trimmed block directly to its storage buffer without materializing the hash array.
+        /// </summary>
+        internal static byte[] SerializeForStorage(Block block)
+        {
+            var transactions = block.Transactions;
+            int size = checked(block.Header.Size + transactions.Length.GetVarSize() + transactions.Length * UInt256.Length);
+            using MemoryStream stream = new(size);
+            using BinaryWriter writer = new(stream, Utility.StrictUTF8, true);
+            writer.Write(block.Header);
+            writer.WriteVarInt(transactions.Length);
+            foreach (var tx in transactions)
+                writer.Write(tx.Hash);
+            writer.Flush();
+
+            // Never persist unused capacity if the serialized size differs from the estimate.
+            return stream.Length == stream.Capacity ? stream.GetBuffer() : stream.ToArray();
+        }
+
+        /// <summary>
         /// Create Trimmed block
         /// </summary>
         /// <param name="header">Block header</param>
