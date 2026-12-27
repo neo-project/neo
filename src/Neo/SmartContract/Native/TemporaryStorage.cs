@@ -51,7 +51,7 @@ namespace Neo.SmartContract.Native
             _validTill = CreateStorageKey(Prefix_ValidTill);
         }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_Huyao];
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Huyao];
 
         internal override ContractTask PostPersistAsync(ApplicationEngine engine)
         {

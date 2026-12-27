@@ -54,7 +54,7 @@ namespace Neo.SmartContract.Native
             "OriginalTx", ContractParameterType.Hash256)]
         internal OracleContract() : base() { }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [null, Hardfork.HF_Faun]; // Active from begining, but supported standards update at Faun.
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [null, Hardfork.HF_Faun]; // Active from genesis, supported standards update at Faun.
 
         protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)
         {
