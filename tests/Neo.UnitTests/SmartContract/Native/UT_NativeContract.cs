@@ -120,6 +120,43 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void Activations_ReuseImmutableSetsAndPreserveFirstEntry()
+        {
+            foreach (var contract in NativeContract.Contracts)
+            {
+                var activations = contract.Activations;
+                Assert.AreSame(activations, contract.Activations, contract.Name);
+                Assert.AreEqual(activations.FirstOrDefault(), contract.ActiveIn, contract.Name);
+            }
+        }
+
+        [TestMethod]
+        public void IsInitializeBlock_PreservesSimultaneousActivations()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Echidna, 10)
+                    .SetItem(Hardfork.HF_Faun, 10)
+                    .SetItem(Hardfork.HF_Gorgon, 20)
+                    .SetItem(Hardfork.HF_Huyao, 30)
+            };
+
+            var oracle = NativeContract.Oracle;
+            Assert.IsTrue(oracle.IsActive(settings, _snapshotCache, 0));
+            Assert.IsTrue(oracle.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis));
+            Assert.IsEmpty(genesis);
+
+            var notary = NativeContract.Notary;
+            Assert.IsFalse(notary.IsActive(settings, _snapshotCache, 9));
+            Assert.IsTrue(notary.IsActive(settings, _snapshotCache, 10));
+            Assert.IsTrue(notary.IsInitializeBlock(settings, _snapshotCache, 10, out var hardforks));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Echidna, Hardfork.HF_Faun }, hardforks);
+            Assert.IsFalse(notary.IsInitializeBlock(settings, _snapshotCache, 11, out hardforks));
+            Assert.IsNull(hardforks);
+        }
+
+        [TestMethod]
         public void TestIsInitializeBlock()
         {
             string json = UT_ProtocolSettings.CreateHFSettings("\"HF_Cockatrice\": 20,\n\"HF_Domovoi\": 30,\n\"HF_Echidna\": 40");
