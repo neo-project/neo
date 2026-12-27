@@ -535,6 +535,7 @@ namespace Neo.UnitTests.SmartContract
                 engine.LoadScript(new byte[] { (byte)OpCode.RET }, configureState: p => p.CallFlags = callerFlags);
                 var task = engine.LoadScriptFromNativeContractAsync<T>(NativeContract.SmartAccount.Hash,
                     new byte[] { (byte)OpCode.RET }, result);
+                Assert.AreEqual(0L, engine.FeeConsumed);
                 Assert.AreEqual(expectedFlags, engine.CurrentContext!.GetState<ExecutionContextState>().CallFlags);
                 Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
                 return task.GetAwaiter().GetResult()!;

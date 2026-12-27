@@ -248,8 +248,8 @@ namespace Neo.SmartContract.Native
 
         /// <summary>
         /// Executes a SmartAccount controller verification script on the current verification engine
-        /// with <see cref="CallFlags.ReadOnly"/>, enforcing nesting depth bounds, single Boolean
-        /// <see langword="true"/> return, and script-load femtoGAS metering.
+        /// with <see cref="CallFlags.ReadOnly"/>, enforcing nesting depth bounds and single Boolean
+        /// <see langword="true"/> return.
         /// </summary>
         internal async ContractTask<bool> VerifyControllerScriptAsync(
             ApplicationEngine engine,

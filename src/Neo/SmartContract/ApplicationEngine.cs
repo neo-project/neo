@@ -584,11 +584,6 @@ namespace Neo.SmartContract
 
         internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, ReadOnlyMemory<byte> script, params StackItem[] args)
         {
-            BigInteger loadFee = GetSysCallPrice(System_Runtime_LoadScript);
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                loadFee += LoadScriptPricePerByte * script.Length * _execFeeFactor;
-            AddFemtoGas(loadFee, false);
-
             Script parsedScript = new(script, true);
             ExecutionContext currentContext = CurrentContext!;
             CallFlags callingFlags = currentContext.GetState<ExecutionContextState>().CallFlags;
