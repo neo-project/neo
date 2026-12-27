@@ -80,9 +80,23 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of 1e-11 GAS.</returns>
         public long GetPrice(Func<Hardfork, bool> isHardforkEnabled)
         {
-            foreach (var (hardfork, price) in Prices)
-                if (hardfork is null || isHardforkEnabled(hardfork.Value))
+            return GetPriceCore(null, isHardforkEnabled);
+        }
+
+        internal long GetPrice(ApplicationEngine engine)
+        {
+            return GetPriceCore(engine, null);
+        }
+
+        private long GetPriceCore(ApplicationEngine? engine, Func<Hardfork, bool>? isHardforkEnabled)
+        {
+            var prices = Prices;
+            for (int i = 0; i < prices.Count; i++)
+            {
+                var (hardfork, price) = prices[i];
+                if (hardfork is null || (engine?.IsHardforkEnabled(hardfork.Value) ?? isHardforkEnabled!(hardfork.Value)))
                     return price;
+            }
             throw new UnreachableException($"Price of {Name} isn't found.");
         }
 

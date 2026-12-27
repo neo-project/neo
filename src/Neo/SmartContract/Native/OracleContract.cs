@@ -310,7 +310,7 @@ namespace Neo.SmartContract.Native
             // All opcodes here have static prices, except the no-op callback's INITSLOT.
             long OpcodePrice(OpCode opcode) => engine.OpcodeV1(1, opcode, default);
             var wrapperPrice = OpcodePrice(OpCode.PUSH0) + OpcodePrice(OpCode.SYSCALL) + OpcodePrice(OpCode.RET)
-                + ApplicationEngine.System_Contract_CallNative.GetPrice(engine.IsHardforkEnabled);
+                + ApplicationEngine.System_Contract_CallNative.GetPrice(engine);
             var methods = GetContractMethods(engine).Values;
             var verifyCpu = methods.Single(p => p.Descriptor.Name == "verify").CpuFee;
             var finishCpu = methods.Single(p => p.Descriptor.Name == "finish").CpuFee;
@@ -326,7 +326,7 @@ namespace Neo.SmartContract.Native
             callbackStats.CollectOpLength(4);
             var finishPrice = OpcodePrice(OpCode.NEWARRAY0) + OpcodePrice(OpCode.PUSH15)
                 + 2 * OpcodePrice(OpCode.PUSHDATA1) + OpcodePrice(OpCode.SYSCALL)
-                + ApplicationEngine.System_Contract_Call.GetPrice(engine.IsHardforkEnabled)
+                + ApplicationEngine.System_Contract_Call.GetPrice(engine)
                 + engine.OpcodeV1(1, OpCode.INITSLOT, callbackStats) + OpcodePrice(OpCode.RET);
             var finishFee = NativeFee(finishCpu, finishPrice);
 
