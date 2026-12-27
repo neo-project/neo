@@ -902,7 +902,7 @@ namespace Neo.SmartContract
         private static Block CreateDummyBlock(IReadOnlyStore snapshot, ProtocolSettings settings)
         {
             UInt256 hash = NativeContract.Ledger.CurrentHash(snapshot);
-            Block currentBlock = NativeContract.Ledger.GetBlock(snapshot, hash)!;
+            Header currentHeader = NativeContract.Ledger.GetHeader(snapshot, hash)!;
             return new Block
             {
                 Header = new Header
@@ -910,9 +910,9 @@ namespace Neo.SmartContract
                     Version = 0,
                     PrevHash = hash,
                     MerkleRoot = new UInt256(),
-                    Timestamp = currentBlock.Timestamp + (uint)snapshot.GetTimePerBlock(settings).TotalMilliseconds,
-                    Index = currentBlock.Index + 1,
-                    NextConsensus = currentBlock.NextConsensus,
+                    Timestamp = currentHeader.Timestamp + (uint)snapshot.GetTimePerBlock(settings).TotalMilliseconds,
+                    Index = currentHeader.Index + 1,
+                    NextConsensus = currentHeader.NextConsensus,
                     Witness = Witness.Empty,
                 },
                 Transactions = [],

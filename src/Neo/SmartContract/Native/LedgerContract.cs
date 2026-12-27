@@ -115,7 +115,7 @@ namespace Neo.SmartContract.Native
             ArgumentNullException.ThrowIfNull(snapshot);
 
             if (!snapshot.TryGet(_lastHeaderWithScript, out var item)) return null;
-            return GetTrimmedBlock(snapshot, new UInt256(item.Value.Span))?.Header;
+            return GetHeader(snapshot, new UInt256(item.Value.Span));
         }
 
         /// <summary>
@@ -327,7 +327,31 @@ namespace Neo.SmartContract.Native
         /// <returns>The block header with the specified hash.</returns>
         public Header? GetHeader(IReadOnlyStore snapshot, UInt256 hash)
         {
-            return GetTrimmedBlock(snapshot, hash)?.Header;
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            // TrimmedBlock serializes the header first, followed by the transaction hashes.
+            var key = CreateStorageKey(Prefix_Block, hash);
+            if (snapshot.TryGet(key, out var item))
+                return item.Value.AsSerializable<Header>();
+            return null;
+        }
+
+        /// <summary>
+        /// Reads only the next consensus address from a persisted block header.
+        /// </summary>
+        internal UInt160? GetHeaderNextConsensus(IReadOnlyStore snapshot, UInt256 hash)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            var key = CreateStorageKey(Prefix_Block, hash);
+            if (snapshot.TryGet(key, out var item))
+            {
+                var data = item.Value;
+                if (data.Length < Header.NextConsensusOffset + UInt160.Length)
+                    throw new FormatException("Incomplete next consensus address in block header.");
+                return data.Slice(Header.NextConsensusOffset, UInt160.Length).AsSerializable<UInt160>();
+            }
+            return null;
         }
 
         /// <summary>
