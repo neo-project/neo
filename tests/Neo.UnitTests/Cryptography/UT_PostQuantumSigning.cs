@@ -21,11 +21,14 @@ using Org.BouncyCastle.Pqc.Crypto.Falcon;
 using Org.BouncyCastle.Pqc.Crypto.Utilities;
 using Org.BouncyCastle.Security;
 using System;
+using System.IO;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Neo.UnitTests.Cryptography
 {
     [TestClass]
+    [TestCategory("PostQuantum")]
     public class UT_PostQuantumSigning
     {
         [TestMethod]
@@ -47,28 +50,58 @@ namespace Neo.UnitTests.Cryptography
         [TestMethod]
         public void SqiSignISigning()
         {
-            var error = TryGenerateSqiSignKey(out var pair);
-            if (error != null)
-            {
-                Assert.IsInstanceOfType<DllNotFoundException>(error.InnerException);
-                Assert.AreNotEqual("1", Environment.GetEnvironmentVariable("NEO_TEST_SQISIGN"), error.Message);
-                Assert.Inconclusive("Install the p324_3 reference library to run the native signing round trip.");
-            }
+            var pair = SqiSignI.GenerateKeyPair();
             CheckSigning(pair, 83, 200, SqiSignI.GetPublicKey, SqiSignI.Sign,
                 SqiSignI.Verify, CryptoLib.VerifyWithSQIsignI);
         }
 
-        private static PlatformNotSupportedException TryGenerateSqiSignKey(out (byte[] PublicKey, byte[] PrivateKey) pair)
+        // SQISign/the-sqisign 6d017708, PQCsignKAT_270_SQIsign_p324_3.rsp.
+        // Each KAT seed initializes CTR-DRBG. Its first two 48-byte draws feed key generation and signing.
+        [TestMethod]
+        [DataRow(0,
+            "7c9935a0b07694aa0c6d10e4db6b1add2fd81a25ccb148032dcd739936737f2db505d7cfad1b497499323c8686325e47",
+            "33b3c07507e4201748494d832b6ee2a6c93bff9b0ee343b550d1f85a3d0de0d704c6d178429513091274d64588b4f18b",
+            "31cb4b6a164de5087c995f5a3a0761151215ddb815484bf89f52529be8030455")]
+        [DataRow(99,
+            "690482bff6c1d0ba6c071dd395adf69e55e1bfc4e0992a8650ffb5e60a02b1724b19e84c64f239ddbeb87b1e5272fd9c",
+            "2b32f0bc77e652f9f228bab513cf843b6e23c8580cb88d267d0cec21aab444099ed53080f08e7dcfa16439470b859165",
+            "32b60a56a28b88b70b1e0dbbbb046e13afb0cdf58ca88607d9b88abd2b42de69")]
+        public void SqiSignIMatchesReferenceVector(int index, string keyEntropy, string signingEntropy, string privateKeyHash)
         {
+            using var corpus = JsonDocument.Parse(File.ReadAllBytes(
+                Path.Combine("SmartContract", "Native", "TestFile", "sqisign-p324-3.json")));
+            var vector = corpus.RootElement.GetProperty("KnownAnswers")[index];
+            var message = vector.GetProperty("Message").GetBytesFromBase64();
+            var (publicKey, privateKey) = SqiSignI.GenerateKeyPair(Convert.FromHexString(keyEntropy));
             try
             {
-                pair = SqiSignI.GenerateKeyPair();
-                return null;
+                Assert.AreSequenceEqual(vector.GetProperty("PublicKey").GetBytesFromBase64(), publicKey);
+                Assert.AreEqual(privateKeyHash, Convert.ToHexStringLower(SHA256.HashData(privateKey)));
+                var signature = SqiSignI.Sign(privateKey, message, Convert.FromHexString(signingEntropy));
+                Assert.AreSequenceEqual(vector.GetProperty("Signature").GetBytesFromBase64(), signature);
             }
-            catch (PlatformNotSupportedException ex)
+            finally
             {
-                pair = default;
-                return ex;
+                CryptographicOperations.ZeroMemory(privateKey);
+            }
+        }
+
+        [TestMethod]
+        public void SqiSignIRejectsInvalidEntropyLengths()
+        {
+            var (_, privateKey) = SqiSignI.GenerateKeyPair();
+            try
+            {
+                foreach (int length in new[] { 47, 49 })
+                {
+                    var entropy = new byte[length];
+                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GenerateKeyPair(entropy));
+                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(privateKey, [], entropy));
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
             }
         }
 

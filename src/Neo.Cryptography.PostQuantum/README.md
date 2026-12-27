@@ -1,6 +1,6 @@
 # Neo.Cryptography.PostQuantum
 
-This .NET 10 library signs and verifies detached signatures. All verification is managed and requires no platform-specific packages. Neo exposes only verification through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
+This .NET 10 library generates key pairs, signs messages and verifies detached signatures. All three algorithms run in managed code without platform-specific packages. Neo exposes only verification through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
 
 | CryptoLib method | Public key (bytes) | Signature (bytes) | Encoding |
 | --- | ---: | ---: | --- |
@@ -31,7 +31,7 @@ finally
 }
 ```
 
-`GetPublicKey(privateKey)` recovers the public key. `Verify(message, publicKey, signature)` checks a detached signature against the same bytes supplied to `Sign`. Use private keys produced by the corresponding generator. These bytes are unencrypted and must stay off chain.
+`GetPublicKey(privateKey)` recovers the public key. `Verify(message, publicKey, signature)` checks a detached signature against the same bytes supplied to `Sign`. Use only private keys returned by the corresponding `GenerateKeyPair()` method. These bytes are unencrypted and must stay off chain.
 
 | Algorithm | Private key representation |
 | --- | --- |
@@ -39,18 +39,11 @@ finally
 | UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. `Sign` reuses the expanded key. `GetPublicKey` recomputes the public key from the embedded seed. |
 | SQIsign-I | 270-byte p324_3 secret key including the public key |
 
-### Optional SQIsign signer
+### SQIsign-I signing
 
-Only `SqiSignI.GenerateKeyPair` and `SqiSignI.Sign` require the [p324_3 reference library](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21). They throw `PlatformNotSupportedException` when the native signer is unavailable. A signature must also pass the managed verifier with Neo's direct-hint rules. Build the shared reference target from the linked revision in a separate directory.
+`SqiSignI` implements SQIsign Level I (`p324_3`) in C# on little-endian platforms. Key generation and signing use the same NuGet package as verification. Each public call to `GenerateKeyPair` or `Sign` draws 48 fresh bytes from .NET's `RandomNumberGenerator`. `Sign` checks the result against Neo's direct-hint rules before returning it. The signer offers no guarantee of side-channel resistance.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_SIGN=ON -DSQISIGN_BUILD_TYPE=ref
-cmake --build build --target sqisign_p324_3 --config Release
-```
-
-Place `sqisign_p324_3.dll`, `libsqisign_p324_3.so` or `libsqisign_p324_3.dylib` next to `Neo.Cryptography.PostQuantum.dll`. On Windows, if MinGW produces `libsqisign_p324_3.dll`, rename it to `sqisign_p324_3.dll` when copying it.
-
-To require the native signing round trip, put the library in the test output directory, set `NEO_TEST_SQISIGN=1` and run `dotnet test tests/Neo.UnitTests -c Release --filter FullyQualifiedName~UT_PostQuantumSigning`. Ubuntu CI requires this round trip for changes to this library, its cryptography tests or the workflow. The Windows and macOS jobs exercise the behavior without a native signer.
+`UT_PostQuantumSigning` checks the public key, private key hash and detached signature for the first and last of the 100 official `p324_3` known-answer vectors.
 
 ## Integration limits
 
@@ -113,4 +106,4 @@ The [boundary fixture](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/p
 
 ## Origins
 
-The UOV implementation follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt the verification formulas and encoding from [the SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for both projects' copyright notices and license terms.
+The UOV implementation follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt key generation, signing, verification and encoding from the [Apache-2.0 SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for both projects' copyright notices and license terms.

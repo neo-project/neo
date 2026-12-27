@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
@@ -20,24 +21,38 @@ namespace Neo.Cryptography.PostQuantum
         private const int PublicKeyBytes = CurveBytes + 1;
         private const int PrivateKeyBytes = 270;
         private const int SignatureBytes = 200;
+        private const int EntropyBytes = 48;
 
-        /// <summary>Generates a p324_3 key pair using the optional SQIsign reference library.</summary>
-        /// <exception cref="PlatformNotSupportedException">The reference signer is unavailable.</exception>
+        /// <summary>Generates a p324_3 key pair.</summary>
         public static (byte[] PublicKey, byte[] PrivateKey) GenerateKeyPair()
         {
+            Span<byte> entropy = stackalloc byte[EntropyBytes];
+            try
+            {
+                RandomNumberGenerator.Fill(entropy);
+                return GenerateKeyPair(entropy);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(entropy);
+            }
+        }
+
+        internal static (byte[] PublicKey, byte[] PrivateKey) GenerateKeyPair(ReadOnlySpan<byte> entropy)
+        {
+            using var signer = new Signer(entropy);
             byte[] publicKey = new byte[PublicKeyBytes];
             byte[] privateKey = new byte[PrivateKeyBytes];
             try
             {
-                if (KeyPairNative(ref publicKey[0], ref privateKey[0]) != 0 ||
+                if (!signer.Generate(publicKey, privateKey) ||
                     !privateKey.AsSpan(0, PublicKeyBytes).SequenceEqual(publicKey) || !HasSigningKeyFormat(privateKey))
                     throw new CryptographicException("SQIsign did not produce a Neo-compatible key pair.");
                 return (publicKey, privateKey);
             }
-            catch (Exception ex)
+            catch
             {
                 CryptographicOperations.ZeroMemory(privateKey);
-                if (IsUnavailable(ex)) throw new PlatformNotSupportedException(MissingSigner, ex);
                 throw;
             }
         }
@@ -50,26 +65,93 @@ namespace Neo.Cryptography.PostQuantum
             return privateKey[..PublicKeyBytes].ToArray();
         }
 
-        /// <summary>Signs the supplied message using the optional SQIsign reference library.</summary>
-        /// <exception cref="PlatformNotSupportedException">The reference signer is unavailable.</exception>
+        /// <summary>Signs the supplied bytes and returns a detached p324_3 signature.</summary>
         public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
         {
-            var publicKey = GetPublicKey(privateKey);
-            byte[] signature = new byte[SignatureBytes];
-            // The C API needs a valid pointer even for a zero-length message.
-            ReadOnlySpan<byte> input = message.IsEmpty ? "\0"u8 : message;
+            Span<byte> entropy = stackalloc byte[EntropyBytes];
             try
             {
-                int result = SignNative(ref signature[0], out ulong length,
-                    in MemoryMarshal.GetReference(input), (ulong)message.Length, in MemoryMarshal.GetReference(privateKey));
-                // The reference signer can produce fallback hints outside Neo's direct-hint profile.
-                if (result != 0 || length != SignatureBytes || !Verify(message, publicKey, signature))
-                    throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
-                return signature;
+                RandomNumberGenerator.Fill(entropy);
+                return Sign(privateKey, message, entropy);
             }
-            catch (Exception ex) when (IsUnavailable(ex))
+            finally
             {
-                throw new PlatformNotSupportedException(MissingSigner, ex);
+                CryptographicOperations.ZeroMemory(entropy);
+            }
+        }
+
+        internal static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> entropy)
+        {
+            var publicKey = GetPublicKey(privateKey);
+            using var signer = new Signer(entropy);
+            byte[] signature = new byte[SignatureBytes];
+            if (!signer.SignMessage(privateKey, message, signature) || !Verify(message, publicKey, signature))
+                throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
+            return signature;
+        }
+
+        // Keep the reference signer isolated from the public-data verifier. Each operation owns
+        // its parameter buffers, random streams and scratch state. The private routines in SQIsign/
+        // follow the upstream names, limb widths and argument order for comparison with p324_3.
+        private sealed partial class Signer
+        {
+            public bool Generate(Span<byte> publicKey, Span<byte> privateKey)
+            {
+                Span<PublicKeyData> pk = stackalloc PublicKeyData[1];
+                Span<SecretKeyData> sk = stackalloc SecretKeyData[1];
+                try
+                {
+                    pk.Clear();
+                    sk.Clear();
+                    SecretKeyInit(sk);
+                    if (GenerateCore(pk, sk) == 0) return false;
+                    SecretKeyToBytes(privateKey, sk, pk);
+                    PublicKeyToBytes(publicKey, pk);
+                    return true;
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(sk));
+                }
+            }
+
+            public bool SignMessage(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, Span<byte> signature)
+            {
+                Span<PublicKeyData> pk = stackalloc PublicKeyData[1];
+                Span<SecretKeyData> sk = stackalloc SecretKeyData[1];
+                Span<SignatureData> sig = stackalloc SignatureData[1];
+                Span<byte> encoded = stackalloc byte[PrivateKeyBytes];
+                try
+                {
+                    pk.Clear();
+                    sk.Clear();
+                    sig.Clear();
+                    privateKey.CopyTo(encoded);
+                    SecretKeyInit(sk);
+                    SecretKeyFromBytes(sk, pk, encoded);
+                    if (SignCore(sig, pk, sk, message) == 0) return false;
+                    SignatureToBytes(signature, sig);
+                    return true;
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(encoded);
+                    CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(sk));
+                }
+            }
+
+            private const int ThresholdParam = 29;
+            private const int ExtractWParam = 2 * ThresholdParam + 3;
+            private ulong _swapOffset;
+
+            private static int CountLeadingRedundantSignBits(long value) =>
+                BitOperations.LeadingZeroCount((ulong)(value ^ (value >> 63))) - 1;
+
+            private static ref byte Advance(ref Span<byte> span)
+            {
+                ref byte value = ref span[0];
+                span = span[1..];
+                return ref value;
             }
         }
 
@@ -87,22 +169,5 @@ namespace Neo.Cryptography.PostQuantum
             return key[^1] >= 2 && TryReadCurve(key, out var curve) && IsPublicCurve(curve) &&
                 TryPublicBasis(curve, key[^1], out _, out _);
         }
-
-        private static bool IsUnavailable(Exception ex)
-            => ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
-
-        // Only key generation and signing load the optional reference library.
-        private const string MissingSigner = "SQIsign-I signing requires the p324_3 reference library built with ENABLE_SIGN.";
-        private const string SignerLibrary = "sqisign_p324_3";
-        private const string SignerPrefix = "sqisign_p324_3_ref_sqisign_";
-
-        [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        [DllImport(SignerLibrary, EntryPoint = SignerPrefix + "keypair", CallingConvention = CallingConvention.Cdecl)]
-        private static extern int KeyPairNative(ref byte publicKey, ref byte privateKey);
-
-        [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-        [DllImport(SignerLibrary, EntryPoint = SignerPrefix + "sign_signature", CallingConvention = CallingConvention.Cdecl)]
-        private static extern int SignNative(ref byte signature, out ulong length, in byte message,
-            ulong messageLength, in byte privateKey);
     }
 }
