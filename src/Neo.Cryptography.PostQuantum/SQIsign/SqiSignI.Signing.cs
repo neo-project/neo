@@ -156,7 +156,6 @@ namespace Neo.Cryptography.PostQuantum
 
             private const int ThresholdParam = 29;
             private const int ExtractWParam = 2 * ThresholdParam + 3;
-            private ulong _swapOffset;
 
             private static int CountLeadingRedundantSignBits(long value) =>
                 BitOperations.LeadingZeroCount((ulong)(value ^ (value >> 63))) - 1;

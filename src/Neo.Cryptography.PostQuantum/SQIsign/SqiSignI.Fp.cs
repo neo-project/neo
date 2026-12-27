@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System;
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -32,6 +33,48 @@ namespace Neo.Cryptography.PostQuantum
                 return new((ulong)(n & Mask), (ulong)((n >> Bits) & Mask),
                     (ulong)((n >> (2 * Bits)) & Mask), (ulong)((n >> (3 * Bits)) & Mask),
                     (ulong)((n >> (4 * Bits)) & Mask), (ulong)(n >> (5 * Bits)));
+            }
+
+            internal static Fp FromSmall(int value)
+            {
+                if (value == 0) return default;
+                Fp raw = value > 0
+                    ? new Fp((ulong)value, 0, 0, 0, 0, 0)
+                    : default(Fp) - new Fp((ulong)(-(long)value), 0, 0, 0, 0, 0);
+                return raw * s_rSquared;
+            }
+
+            internal static bool TryRead(ReadOnlySpan<byte> input, out Fp value)
+            {
+                ulong w0 = BinaryPrimitives.ReadUInt64LittleEndian(input);
+                ulong w1 = BinaryPrimitives.ReadUInt64LittleEndian(input[8..]);
+                ulong w2 = BinaryPrimitives.ReadUInt64LittleEndian(input[16..]);
+                ulong w3 = BinaryPrimitives.ReadUInt64LittleEndian(input[24..]);
+                ulong w4 = BinaryPrimitives.ReadUInt64LittleEndian(input[32..]);
+                ulong l0 = w0 & Mask;
+                ulong l1 = ((w0 >> 55) | (w1 << 9)) & Mask;
+                ulong l2 = ((w1 >> 46) | (w2 << 18)) & Mask;
+                ulong l3 = ((w2 >> 37) | (w3 << 27)) & Mask;
+                ulong l4 = ((w3 >> 28) | (w4 << 36)) & Mask;
+                ulong l5 = (w4 >> 19) | ((ulong)input[40] << 45);
+                if (l5 >= K || (l5 == K - 1 && (l0 & l1 & l2 & l3 & l4) == Mask))
+                {
+                    value = default;
+                    return false;
+                }
+                value = new Fp(l0, l1, l2, l3, l4, l5) * s_rSquared;
+                return true;
+            }
+
+            internal void Write(Span<byte> destination)
+            {
+                var n = FromMontgomery();
+                BinaryPrimitives.WriteUInt64LittleEndian(destination, n.L0 | (n.L1 << 55));
+                BinaryPrimitives.WriteUInt64LittleEndian(destination[8..], (n.L1 >> 9) | (n.L2 << 46));
+                BinaryPrimitives.WriteUInt64LittleEndian(destination[16..], (n.L2 >> 18) | (n.L3 << 37));
+                BinaryPrimitives.WriteUInt64LittleEndian(destination[24..], (n.L3 >> 27) | (n.L4 << 28));
+                BinaryPrimitives.WriteUInt64LittleEndian(destination[32..], (n.L4 >> 36) | (n.L5 << 19));
+                destination[40] = (byte)(n.L5 >> 45);
             }
 
             // Montgomery multiplication by the ordinary integer 1 removes the factor R.

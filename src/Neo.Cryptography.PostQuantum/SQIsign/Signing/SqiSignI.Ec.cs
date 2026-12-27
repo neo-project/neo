@@ -993,51 +993,24 @@ namespace Neo.Cryptography.PostQuantum
 
             private int XDBLMUL(ref EcPoint S, ref EcPoint P, ref Ibz k, ref EcPoint Q, ref Ibz l, ref EcPoint PQ, int kbits, ref EcCurve curve)
             {
-                int i = default;
-                int A_is_zero = default;
-                ulong evens = default;
-                ulong mevens = default;
-                ulong bitk0 = default;
-                ulong bitl0 = default;
-                ulong maskk = default;
-                ulong maskl = default;
-                ulong temp = default;
-                ulong bs1_ip1 = default;
-                ulong bs2_ip1 = default;
-                ulong bs1_i = default;
-                ulong bs2_i = default;
-                ulong h = default;
-                Span<ulong> sigma = stackalloc ulong[2];
-                sigma.Clear();
-                ulong pre_sigma = 0UL;
-                Ibz k_t = default;
-                Ibz l_t = default;
-                Ibz tmp = default;
-                Span<ulong> r = stackalloc ulong[768];
-                r.Clear();
-                EcPoint DIFF1a = default;
-                EcPoint DIFF1b = default;
-                EcPoint DIFF2a = default;
-                EcPoint DIFF2b = default;
-                Span<EcPoint> R = stackalloc EcPoint[3];
-                R.Clear();
-                Span<EcPoint> T = stackalloc EcPoint[3];
-                T.Clear();
                 uint invalid_input = EcHasZeroCoordinate(ref P) | EcHasZeroCoordinate(ref Q) | EcHasZeroCoordinate(ref PQ);
                 if (invalid_input != 0)
                 {
                     return 0;
                 }
-                bitk0 = (ulong)(1 & IbzIsOdd(ref k));
-                bitl0 = (ulong)(1 & IbzIsOdd(ref l));
-                maskk = 0UL - bitk0;
-                maskl = 0UL - bitl0;
-                sigma[0] = bitk0 ^ 1UL;
-                sigma[1] = bitl0 ^ 1UL;
-                evens = sigma[0] + sigma[1];
-                mevens = 0UL - (evens & 1UL);
-                sigma[0] = sigma[0] & mevens;
-                sigma[1] = sigma[1] & mevens | 1UL & ~mevens;
+                ulong bitk0 = (ulong)(1 & IbzIsOdd(ref k));
+                ulong bitl0 = (ulong)(1 & IbzIsOdd(ref l));
+                ulong maskk = 0UL - bitk0;
+                ulong maskl = 0UL - bitl0;
+                ulong sigma0 = bitk0 ^ 1UL;
+                ulong sigma1 = bitl0 ^ 1UL;
+                ulong evens = sigma0 + sigma1;
+                ulong mevens = 0UL - (evens & 1UL);
+                sigma0 &= mevens;
+                sigma1 = (sigma1 & mevens) | (1UL & ~mevens);
+                Ibz k_t = default;
+                Ibz l_t = default;
+                Ibz tmp = default;
                 IbzSub(ref k_t, ref k, ref _ibzConstOne);
                 IbzMod2exp(ref k_t, ref k_t, (uint)kbits);
                 IbzSub(ref l_t, ref l, ref _ibzConstOne);
@@ -1046,10 +1019,23 @@ namespace Neo.Cryptography.PostQuantum
                 IbzCswap(ref k_t, ref tmp, maskk);
                 IbzCopy(new Span<Ibz>(ref tmp), ref l);
                 IbzCswap(ref l_t, ref tmp, maskl);
-                for (i = 0; i < kbits; i++)
+
+                ulong k0 = k_t.limbs[0], k1 = k_t.limbs[1], k2 = k_t.limbs[2], k3 = k_t.limbs[3], k4 = k_t.limbs[4], k5 = k_t.limbs[5];
+                ulong l0 = l_t.limbs[0], l1 = l_t.limbs[1], l2 = l_t.limbs[2], l3 = l_t.limbs[3], l4 = l_t.limbs[4], l5 = l_t.limbs[5];
+                Span<byte> r = stackalloc byte[2 * kbits];
+                ulong pre_sigma = 0UL;
+                for (int i = 0; i < kbits; i++)
                 {
-                    maskk = 0UL - (sigma[0] ^ pre_sigma);
-                    IbzCswap(ref k_t, ref l_t, maskk);
+                    maskk = 0UL - (sigma0 ^ pre_sigma);
+                    ulong t0 = (k0 ^ l0) & maskk; k0 ^= t0; l0 ^= t0;
+                    ulong t1 = (k1 ^ l1) & maskk; k1 ^= t1; l1 ^= t1;
+                    ulong t2 = (k2 ^ l2) & maskk; k2 ^= t2; l2 ^= t2;
+                    ulong t3 = (k3 ^ l3) & maskk; k3 ^= t3; l3 ^= t3;
+                    ulong t4 = (k4 ^ l4) & maskk; k4 ^= t4; l4 ^= t4;
+                    ulong t5 = (k5 ^ l5) & maskk; k5 ^= t5; l5 ^= t5;
+
+                    ulong bs1_ip1;
+                    ulong bs2_ip1;
                     if (i == kbits - 1)
                     {
                         bs1_ip1 = 0UL;
@@ -1057,25 +1043,43 @@ namespace Neo.Cryptography.PostQuantum
                     }
                     else
                     {
-                        bs1_ip1 = (ulong)(1 & IbzIsOdd(ref k_t));
-                        IbzDiv2exp(new Span<Ibz>(ref k_t), ref k_t, 1U);
-                        IbzSetBound(new Span<Ibz>(ref k_t), 385);
-                        bs2_ip1 = (ulong)(1 & IbzIsOdd(ref l_t));
-                        IbzDiv2exp(new Span<Ibz>(ref l_t), ref l_t, 1U);
-                        IbzSetBound(new Span<Ibz>(ref l_t), 385);
+                        bs1_ip1 = k0 & 1UL;
+                        k0 = (k0 >> 1) | (k1 << 63);
+                        k1 = (k1 >> 1) | (k2 << 63);
+                        k2 = (k2 >> 1) | (k3 << 63);
+                        k3 = (k3 >> 1) | (k4 << 63);
+                        k4 = (k4 >> 1) | (k5 << 63);
+                        k5 >>= 1;
+
+                        bs2_ip1 = l0 & 1UL;
+                        l0 = (l0 >> 1) | (l1 << 63);
+                        l1 = (l1 >> 1) | (l2 << 63);
+                        l2 = (l2 >> 1) | (l3 << 63);
+                        l3 = (l3 >> 1) | (l4 << 63);
+                        l4 = (l4 >> 1) | (l5 << 63);
+                        l5 >>= 1;
                     }
-                    bs1_i = k_t.limbs[0] & 1UL;
-                    bs2_i = l_t.limbs[0] & 1UL;
-                    r[2 * i] = bs1_i ^ bs1_ip1;
-                    r[2 * i + 1] = bs2_i ^ bs2_ip1;
-                    pre_sigma = sigma[0];
-                    maskk = 0UL - r[2 * i + 1];
-                    temp = (sigma[0] ^ sigma[1]) & maskk ^ sigma[0];
-                    sigma[1] = (sigma[1] ^ sigma[0]) & maskk ^ sigma[1];
-                    sigma[0] = temp;
+                    ulong r0 = (k0 & 1UL) ^ bs1_ip1;
+                    ulong r1 = (l0 & 1UL) ^ bs2_ip1;
+                    r[2 * i] = (byte)r0;
+                    r[2 * i + 1] = (byte)r1;
+                    pre_sigma = sigma0;
+                    maskk = 0UL - r1;
+                    ulong swap = (sigma0 ^ sigma1) & maskk;
+                    sigma0 ^= swap;
+                    sigma1 ^= swap;
                 }
+
+                EcPoint DIFF1a = default;
+                EcPoint DIFF1b = default;
+                EcPoint DIFF2a = default;
+                EcPoint DIFF2b = default;
+                Span<EcPoint> R = stackalloc EcPoint[3];
+                R.Clear();
+                Span<EcPoint> T = stackalloc EcPoint[3];
+                T.Clear();
                 EcPointInit(ref R[0]);
-                maskk = 0UL - sigma[0];
+                maskk = 0UL - sigma0;
                 SelectPoint(ref R[1], ref P, ref Q, maskk);
                 SelectPoint(ref R[2], ref Q, ref P, maskk);
                 Fp2Copy(ref DIFF1a.x, ref R[1].x);
@@ -1092,10 +1096,12 @@ namespace Neo.Cryptography.PostQuantum
                 Fp2Copy(ref DIFF2a.z, ref R[2].z);
                 Fp2Copy(ref DIFF2b.x, ref PQ.x);
                 Fp2Copy(ref DIFF2b.z, ref PQ.z);
-                A_is_zero = (int)Fp2IsZero(ref curve.A);
-                for (i = kbits - 1; i >= 0; i--)
+                int A_is_zero = (int)Fp2IsZero(ref curve.A);
+                for (int i = kbits - 1; i >= 0; i--)
                 {
-                    h = r[2 * i] + r[2 * i + 1];
+                    ulong r0 = r[2 * i];
+                    ulong r1 = r[2 * i + 1];
+                    ulong h = r0 + r1;
                     maskk = 0UL - (h & 1UL);
                     SelectPoint(ref T[0], ref R[0], ref R[1], maskk);
                     maskk = 0UL - (h >> 1);
@@ -1108,7 +1114,7 @@ namespace Neo.Cryptography.PostQuantum
                     {
                         EcXDBLA24(ref T[0], ref T[0], ref curve.A24, true);
                     }
-                    maskk = 0UL - r[2 * i + 1];
+                    maskk = 0UL - r1;
                     SelectPoint(ref T[1], ref R[0], ref R[1], maskk);
                     SelectPoint(ref T[2], ref R[1], ref R[2], maskk);
                     CswapPoints(ref DIFF1a, ref DIFF1b, maskk);

@@ -543,21 +543,24 @@ namespace Neo.Cryptography.PostQuantum
 
             private void MpAddInplaceAt(scoped Span<ulong> R, int rlen, scoped Span<ulong> X, int xlen, int off)
             {
-                UInt128 carry = (UInt128)0;
+                ulong carry = 0UL;
                 int i = 0;
                 for (; i < xlen; i++)
                 {
                     int idx = off + i;
-                    UInt128 s = (UInt128)R[idx] + (UInt128)X[i] + carry;
-                    R[idx] = (ulong)s;
-                    carry = s >> (int)64UL;
+                    ulong ri = R[idx];
+                    ulong s1 = ri + X[i];
+                    ulong c1 = s1 < ri ? 1UL : 0UL;
+                    ulong s2 = s1 + carry;
+                    R[idx] = s2;
+                    carry = c1 + (s2 < s1 ? 1UL : 0UL);
                 }
-                while (carry != (UInt128)0)
+                while (carry != 0UL)
                 {
                     int idx2 = off + i;
-                    UInt128 s2 = (UInt128)R[idx2] + carry;
-                    R[idx2] = (ulong)s2;
-                    carry = s2 >> (int)64UL;
+                    ulong s2 = R[idx2] + carry;
+                    R[idx2] = s2;
+                    carry = s2 == 0UL ? 1UL : 0UL;
                     i++;
                 }
             }
@@ -580,43 +583,43 @@ namespace Neo.Cryptography.PostQuantum
 
             private ulong MpAddmul1Raw(scoped Span<ulong> dst, scoped Span<ulong> src, int n, ulong limb)
             {
-                UInt128 carry = 0;
-                int j = 0;
-                for (; j + 4 <= n; j += 4)
+                ulong carry = 0UL;
+                for (int j = 0; j < n; j++)
                 {
-                    UInt128 t0 = Math.BigMul(limb, src[j]) + dst[j] + carry;
-                    dst[j + 0] = (ulong)t0;
-                    carry = t0 >> 64;
-                    UInt128 t1 = Math.BigMul(limb, src[j + 1]) + dst[j + 1] + carry;
-                    dst[j + 1] = (ulong)t1;
-                    carry = t1 >> 64;
-                    UInt128 t2 = Math.BigMul(limb, src[j + 2]) + dst[j + 2] + carry;
-                    dst[j + 2] = (ulong)t2;
-                    carry = t2 >> 64;
-                    UInt128 t3 = Math.BigMul(limb, src[j + 3]) + dst[j + 3] + carry;
-                    dst[j + 3] = (ulong)t3;
-                    carry = t3 >> 64;
+                    ulong hi = Math.BigMul(limb, src[j], out ulong lo);
+                    ulong s1 = lo + dst[j];
+                    ulong c1 = s1 < lo ? 1UL : 0UL;
+                    ulong s2 = s1 + carry;
+                    ulong c2 = s2 < s1 ? 1UL : 0UL;
+                    dst[j] = s2;
+                    carry = hi + c1 + c2;
                 }
-                for (; j < n; j++)
-                {
-                    UInt128 t = Math.BigMul(limb, src[j]) + dst[j] + carry;
-                    dst[j] = (ulong)t;
-                    carry = t >> 64;
-                }
-                return (ulong)carry;
+                return carry;
             }
 
-            private void MpAshrBits(scoped Span<ulong> @out, scoped Span<ulong> x, int nwords, int k)
+            private void MpAshrBits(scoped Span<ulong> @out, scoped Span<ulong> x, int nwords, int nout, int k)
             {
                 ulong sign = nwords > 0 ? 0UL - (x[nwords - 1] >> 63) : 0UL;
-                int word_shift = k / (int)64UL;
-                int bit_shift = k % (int)64UL;
-                for (int i = 0; i < nwords; i++)
+                int word_shift = k >> 6;
+                int bit_shift = k & 63;
+                if (bit_shift == 0)
                 {
-                    int src = i + word_shift;
-                    ulong lo = src < nwords ? x[src] : sign;
-                    ulong hi = src + 1 < nwords ? x[src + 1] : sign;
-                    @out[i] = bit_shift == 0 ? lo : lo >> bit_shift | hi << (int)64UL - bit_shift;
+                    for (int i = 0; i < nout; i++)
+                    {
+                        int src = i + word_shift;
+                        @out[i] = src < nwords ? x[src] : sign;
+                    }
+                }
+                else
+                {
+                    int rshift = 64 - bit_shift;
+                    for (int i = 0; i < nout; i++)
+                    {
+                        int src = i + word_shift;
+                        ulong lo = src < nwords ? x[src] : sign;
+                        ulong hi = src + 1 < nwords ? x[src + 1] : sign;
+                        @out[i] = (lo >> bit_shift) | (hi << rshift);
+                    }
                 }
             }
 
@@ -1010,9 +1013,8 @@ namespace Neo.Cryptography.PostQuantum
                     c0 = 0;
                 }
                 int next = la + lb - c0;
-                Span<ulong> ext = stackalloc ulong[(int)next];
+                Span<ulong> ext = stackalloc ulong[next];
                 ext.Clear();
-                MemoryMarshal.AsBytes(ext).Slice(0, (int)((ulong)next * 8UL)).Clear();
                 for (int i = 0; i < la; i++)
                 {
                     int j0 = c0 > i ? c0 - i : 0;
@@ -1021,16 +1023,20 @@ namespace Neo.Cryptography.PostQuantum
                         continue;
                     }
                     ulong ai = a[i];
-                    UInt128 carry = 0;
+                    ulong carry = 0UL;
                     for (int j = j0; j < lb; j++)
                     {
-                        UInt128 sum = Math.BigMul(ai, b[j]) + ext[i + j - c0] + carry;
-                        ext[i + j - c0] = (ulong)sum;
-                        carry = sum >> 64;
+                        ulong hi = Math.BigMul(ai, b[j], out ulong lo);
+                        ulong s1 = lo + ext[i + j - c0];
+                        ulong c1 = s1 < lo ? 1UL : 0UL;
+                        ulong s2 = s1 + carry;
+                        ulong c2 = s2 < s1 ? 1UL : 0UL;
+                        ext[i + j - c0] = s2;
+                        carry = hi + c1 + c2;
                     }
-                    ext[i + lb - c0] = (ulong)carry;
+                    ext[i + lb - c0] = carry;
                 }
-                MemoryMarshal.AsBytes(ext.Slice((int)((uint)next - keep))).Slice(0, (int)((ulong)keep * 8UL)).CopyTo(MemoryMarshal.AsBytes(r));
+                ext.Slice(next - (int)keep, (int)keep).CopyTo(r);
             }
 
             private void MpMulRaw(scoped Span<ulong> prod, scoped Span<ulong> a, int alen, scoped Span<ulong> b, int blen)
@@ -1099,22 +1105,6 @@ namespace Neo.Cryptography.PostQuantum
                 if (result_neg != 0)
                 {
                     IbzNeg(ref prod, ref prod);
-                }
-            }
-
-            private void MpMulWide(scoped Span<ulong> @out, scoped Span<ulong> a, int na, scoped Span<ulong> b, int nb)
-            {
-                for (int i = 0; i < na; i++)
-                {
-                    ulong ai = a[i];
-                    UInt128 carry = 0;
-                    for (int j = 0; j < nb; j++)
-                    {
-                        UInt128 sum = Math.BigMul(ai, b[j]) + @out[i + j] + carry;
-                        @out[i + j] = (ulong)sum;
-                        carry = sum >> 64;
-                    }
-                    @out[i + nb] = (ulong)carry;
                 }
             }
 
@@ -1267,22 +1257,6 @@ namespace Neo.Cryptography.PostQuantum
                 }
             }
 
-            private void MpSignedFinish(scoped Span<ulong> @out, scoped Span<ulong> mag, int nwords, ulong sign_prod)
-            {
-                Span<ulong> negbuf = stackalloc ulong[61];
-                negbuf.Clear();
-                uint carry = 1U;
-                for (int i = 0; i < nwords; i++)
-                {
-                    {
-                        ulong addcTmp = ~mag[i] + (ulong)carry;
-                        negbuf[i] = 0UL + addcTmp;
-                        carry = (uint)((addcTmp < (ulong)carry ? 1 : 0) | (negbuf[i] < addcTmp ? 1 : 0));
-                    }
-                }
-                CtSelectWords(@out, mag, negbuf, sign_prod, nwords);
-            }
-
             private ulong MpSubRaw(scoped Span<ulong> r, int rlen, scoped Span<ulong> a, int alen, scoped Span<ulong> b, int blen)
             {
                 uint borrow = 0U;
@@ -1302,31 +1276,79 @@ namespace Neo.Cryptography.PostQuantum
 
             private int MpWideSignedMul(scoped Span<ulong> @out, ref Ibz a, ref Ibz b)
             {
+                int na = (a.bitlen + 63) >> 6;
+                int nb = (b.bitlen + 63) >> 6;
+                int nwords = na + nb + 1;
                 ulong sign_a = ~(ulong)IbzIsPositive(new Span<Ibz>(ref a));
                 ulong sign_b = ~(ulong)IbzIsPositive(new Span<Ibz>(ref b));
-                ulong sign_prod = (sign_a ^ sign_b) & IbzCtNonzeroMask(ref a) & IbzCtNonzeroMask(ref b);
-                Ibz abs_a = default;
-                Ibz abs_b = default;
-                IbzCneg(ref abs_a, new Span<Ibz>(ref a), sign_a);
-                IbzCneg(ref abs_b, new Span<Ibz>(ref b), sign_b);
-                int na = (a.bitlen + 63) / (int)64UL;
-                int nb = (b.bitlen + 63) / (int)64UL;
-                int nwords = na + nb + 1;
-                Span<ulong> prodbuf = stackalloc ulong[61];
-                prodbuf.Clear();
-                MpMulWide(prodbuf, (Span<ulong>)abs_a.limbs, na, (Span<ulong>)abs_b.limbs, nb);
-                MpSignedFinish(@out, prodbuf, nwords, sign_prod);
+                ulong sign_prod = sign_a ^ sign_b;
+
+                Span<ulong> absA = stackalloc ulong[na];
+                ulong ca = sign_a & 1UL;
+                for (int i = 0; i < na; i++)
+                {
+                    ulong v = a.limbs[i] ^ sign_a;
+                    ulong s = v + ca;
+                    absA[i] = s;
+                    ca = s < v ? 1UL : 0UL;
+                }
+
+                Span<ulong> absB = stackalloc ulong[nb];
+                ulong cb = sign_b & 1UL;
+                for (int j = 0; j < nb; j++)
+                {
+                    ulong v = b.limbs[j] ^ sign_b;
+                    ulong s = v + cb;
+                    absB[j] = s;
+                    cb = s < v ? 1UL : 0UL;
+                }
+
+                ulong a0 = absA[0];
+                ulong c0 = 0UL;
+                for (int j = 0; j < nb; j++)
+                {
+                    ulong hi = Math.BigMul(a0, absB[j], out ulong lo);
+                    ulong s = lo + c0;
+                    @out[j] = s;
+                    c0 = hi + (s < lo ? 1UL : 0UL);
+                }
+                @out[nb] = c0;
+
+                for (int i = 1; i < na; i++)
+                {
+                    ulong ai = absA[i];
+                    ulong carry = 0UL;
+                    for (int j = 0; j < nb; j++)
+                    {
+                        ulong hi = Math.BigMul(ai, absB[j], out ulong lo);
+                        ulong s1 = lo + @out[i + j];
+                        ulong c1 = s1 < lo ? 1UL : 0UL;
+                        ulong s2 = s1 + carry;
+                        ulong c2 = s2 < s1 ? 1UL : 0UL;
+                        @out[i + j] = s2;
+                        carry = hi + c1 + c2;
+                    }
+                    @out[i + nb] = carry;
+                }
+                @out[na + nb] = 0UL;
+
+                ulong cn = sign_prod & 1UL;
+                for (int i = 0; i < nwords; i++)
+                {
+                    ulong v = @out[i] ^ sign_prod;
+                    ulong s = v + cn;
+                    @out[i] = s;
+                    cn = s < v ? 1UL : 0UL;
+                }
                 return nwords;
             }
 
             private void MpWideToIbzBound(ref Ibz res, scoped Span<ulong> buf, int out_bitlen)
             {
-                int nout = (out_bitlen + 63) / (int)64UL;
-                Ibz @out = default;
-                MemoryMarshal.AsBytes(buf).Slice(0, (int)((ulong)nout * 8UL)).CopyTo(MemoryMarshal.AsBytes((Span<ulong>)@out.limbs));
-                @out.bitlen = nout * (int)64UL;
-                IbzSetBoundCt(ref @out, out_bitlen);
-                IbzCopy(new Span<Ibz>(ref res), ref @out);
+                int nout = (out_bitlen + 63) >> 6;
+                buf.Slice(0, nout).CopyTo(((Span<ulong>)res.limbs).Slice(0, nout));
+                res.bitlen = nout << 6;
+                IbzSetBoundCt(ref res, out_bitlen);
             }
 
             private void MultipleMpShiftl(scoped Span<ulong> x, uint shift, uint nwords)
@@ -1344,13 +1366,28 @@ namespace Neo.Cryptography.PostQuantum
 
             private void MultipleMpShiftr(scoped Span<ulong> x, uint shift, uint nwords)
             {
-                uint t = shift;
-                while (t > (uint)63)
+                int word_shift = (int)(shift >> 6);
+                int bit_shift = (int)(shift & 63U);
+                int len = (int)nwords;
+                if (bit_shift == 0)
                 {
-                    MpShiftr(x, (uint)63, nwords);
-                    t -= (uint)63;
+                    for (int i = 0; i < len; i++)
+                    {
+                        int src = i + word_shift;
+                        x[i] = src < len ? x[src] : 0UL;
+                    }
                 }
-                MpShiftr(x, t, nwords);
+                else
+                {
+                    int lshift = 64 - bit_shift;
+                    for (int i = 0; i < len; i++)
+                    {
+                        int src = i + word_shift;
+                        ulong lo = src < len ? x[src] : 0UL;
+                        ulong hi = src + 1 < len ? x[src + 1] : 0UL;
+                        x[i] = (lo >> bit_shift) | (hi << lshift);
+                    }
+                }
             }
 
             private void Normalise(ref Ibz a)
@@ -2175,13 +2212,14 @@ namespace Neo.Cryptography.PostQuantum
 
             private void IbzCneg(ref Ibz @out, scoped Span<Ibz> a, ulong mask)
             {
-                int n = (a[0].bitlen + 63) / (int)64UL;
-                UInt128 carry = (UInt128)(mask & 1UL);
+                int n = (a[0].bitlen + 63) >> 6;
+                ulong carry = mask & 1UL;
                 for (int i = 0; i < n; i++)
                 {
-                    UInt128 t = (UInt128)(a[0].limbs[i] ^ mask) + carry;
-                    @out.limbs[i] = (ulong)t;
-                    carry = t >> (int)64UL;
+                    ulong v = a[0].limbs[i] ^ mask;
+                    ulong s = v + carry;
+                    @out.limbs[i] = s;
+                    carry = s < v ? 1UL : 0UL;
                 }
                 @out.bitlen = a[0].bitlen;
             }
@@ -2234,10 +2272,10 @@ namespace Neo.Cryptography.PostQuantum
 
             private void IbzCswap(ref Ibz a, ref Ibz b, ulong cond)
             {
-                ulong t = default;
-                for (int i = 0; i < 30; i++)
+                int n = (IntMax(a.bitlen, b.bitlen) + 63) >> 6;
+                for (int i = 0; i < n; i++)
                 {
-                    t = cond & (a.limbs[i] ^ b.limbs[i]);
+                    ulong t = cond & (a.limbs[i] ^ b.limbs[i]);
                     a.limbs[i] ^= t;
                     b.limbs[i] ^= t;
                 }
@@ -2285,22 +2323,21 @@ namespace Neo.Cryptography.PostQuantum
 
             private void IbzCtHighmulP(ref Ibz res, ref Ibz a, ref Ibz b, int P, int out_bitlen)
             {
-                Span<ulong> signed_buf = stackalloc ulong[61];
-                signed_buf.Clear();
+                int maxWords = ((a.bitlen + 63) >> 6) + ((b.bitlen + 63) >> 6) + 1;
+                Span<ulong> signed_buf = stackalloc ulong[maxWords];
                 int nwords = MpWideSignedMul(signed_buf, ref a, ref b);
-                Span<ulong> shifted = stackalloc ulong[61];
-                shifted.Clear();
-                MpAshrBits(shifted, signed_buf, nwords, P);
-                MpWideToIbzBound(ref res, shifted, out_bitlen);
+                int nout = (out_bitlen + 63) >> 6;
+                MpAshrBits(((Span<ulong>)res.limbs).Slice(0, nout), signed_buf, nwords, nout, P);
+                res.bitlen = nout << 6;
+                IbzSetBoundCt(ref res, out_bitlen);
             }
 
             private void IbzCtHighmulS(ref Ibz res, ref Ibz a, ref Ibz b, int shift, int max_shift, int out_bitlen)
             {
-                Span<ulong> t = stackalloc ulong[61];
-                t.Clear();
+                int maxWords = ((a.bitlen + 63) >> 6) + ((b.bitlen + 63) >> 6) + 1;
+                Span<ulong> t = stackalloc ulong[maxWords];
                 int nwords = MpWideSignedMul(t, ref a, ref b);
-                Span<ulong> scratch = stackalloc ulong[61];
-                scratch.Clear();
+                Span<ulong> scratch = stackalloc ulong[nwords];
                 MpShiftCt(t, scratch, nwords, shift, max_shift);
                 MpWideToIbzBound(ref res, t, out_bitlen);
             }
@@ -2493,29 +2530,22 @@ namespace Neo.Cryptography.PostQuantum
             {
                 Ibz abs_a = default;
                 IbzCneg(ref abs_a, new Span<Ibz>(ref a), ~(ulong)IbzIsPositive(new Span<Ibz>(ref a)));
-                int n = (abs_a.bitlen + 63) / (int)64UL;
-                int nlimbs64 = 1;
-                int word_off = offset >> 6;
+                int n = (abs_a.bitlen + 63) >> 6;
+                ulong wordOff = CtBarrierDigit((ulong)(uint)(offset >> 6));
                 int bit_off = offset & 63;
-                Span<ulong> w = stackalloc ulong[2];
-                w.Clear();
-                for (int j = 0; j <= nlimbs64; j++)
+                ulong w0 = 0UL;
+                ulong w1 = 0UL;
+                for (int idx = 0; idx < n; idx++)
                 {
-                    ulong acc = 0UL;
-                    for (int idx = 0; idx < n; idx++)
-                    {
-                        ulong hit = CtBarrierDigit(0UL - (ulong)CtIsDigitZero((ulong)(idx ^ word_off + j)));
-                        acc |= abs_a.limbs[idx] & hit;
-                    }
-                    w[j] = acc;
+                    ulong limb = abs_a.limbs[idx];
+                    ulong d0 = (ulong)idx ^ wordOff;
+                    ulong d1 = (ulong)idx ^ (wordOff + 1UL);
+                    ulong m0 = (d0 - 1UL) >> 63;
+                    ulong m1 = (d1 - 1UL) >> 63;
+                    w0 |= limb & (0UL - m0);
+                    w1 |= limb & (0UL - m1);
                 }
-                ulong ret = 0UL;
-                for (int j2 = 0; j2 < nlimbs64; j2++)
-                {
-                    ulong merged = w[j2] >> bit_off | w[j2 + 1] << 1 << 63 - bit_off;
-                    ret |= merged << j2 * (int)64UL;
-                }
-                return ret;
+                return (w0 >> bit_off) | ((w1 << 1) << (63 - bit_off));
             }
 
             private void IbzGcd(ref Ibz gcd, ref Ibz a, scoped Span<Ibz> b)
@@ -2869,46 +2899,42 @@ namespace Neo.Cryptography.PostQuantum
 
             private int IbzLegendre(ref Ibz a, ref Ibz p)
             {
-                if (IbzIsZero(new Span<Ibz>(ref a)) != 0)
-                {
-                    return 0;
-                }
                 Ibz uu = default;
                 Ibz vv = default;
                 Span<Ibz> u = new Span<Ibz>(ref uu);
                 Span<Ibz> v = new Span<Ibz>(ref vv);
-                IbzCopy(u, ref a);
+                IbzMod(ref u[0], ref a, ref p);
+                if (IbzIsZero(u) != 0)
+                {
+                    return 0;
+                }
                 IbzCopy(v, ref p);
                 uint sym = 1U;
                 while (IbzIsOne(ref u[0]) == 0)
                 {
-                    uint u4 = (uint)(u[0].limbs[0] % 4UL);
-                    if (u4 == 0U)
+                    int tz = IbzTwoAdic(ref u[0]);
+                    if (tz > 0)
                     {
-                        IbzDiv2exp(u, ref u[0], 2U);
-                        continue;
-                    }
-                    if (u4 == 2U)
-                    {
-                        IbzDiv2exp(u, ref u[0], 1U);
-                        if (v[0].limbs[0] % 8UL == 3UL || v[0].limbs[0] % 8UL == 5UL)
+                        IbzDiv2exp(u, ref u[0], (uint)tz);
+                        ulong v8 = v[0].limbs[0] & 7UL;
+                        if ((tz & 1) != 0 && (v8 == 3UL || v8 == 5UL))
                         {
-                            sym = (uint)((sym == 0) ? 1 : 0);
+                            sym ^= 1U;
                         }
                         continue;
                     }
-                    if (IbzCmp(u, ref v[0]) >= 0)
+                    if ((u[0].limbs[0] & 3UL) == 3UL && (v[0].limbs[0] & 3UL) == 3UL)
                     {
-                        IbzSub(ref u[0], ref u[0], ref v[0]);
-                        continue;
-                    }
-                    if (u4 == 3U && v[0].limbs[0] % 4UL == 3UL)
-                    {
-                        sym = (uint)((sym == 0) ? 1 : 0);
+                        sym ^= 1U;
                     }
                     Span<Ibz> w = u;
                     u = v;
                     v = w;
+                    IbzMod(ref u[0], ref u[0], ref v[0]);
+                    if (IbzIsZero(u) != 0)
+                    {
+                        return 0;
+                    }
                 }
                 return sym != 0 ? +1 : -1;
             }
@@ -3007,8 +3033,8 @@ namespace Neo.Cryptography.PostQuantum
                 int n = a.bitlen + b.bitlen - 1;
                 n = IntMin(n, 1920);
                 res.bitlen = n;
-                int n1 = (m1.bitlen + 63) / (int)64UL;
-                int n2 = (m2.bitlen + 63) / (int)64UL;
+                int n1 = (m1.bitlen + 63) >> 6;
+                int n2 = (m2.bitlen + 63) >> 6;
                 for (int i = 0; i < n1; i++)
                 {
                     ulong m1i = m1.limbs[i];
@@ -3016,9 +3042,13 @@ namespace Neo.Cryptography.PostQuantum
                     int n3 = IntMin(n2, 30 - i);
                     for (int j = 0; j < n3; j++)
                     {
-                        UInt128 sum = Math.BigMul(m1i, m2.limbs[j]) + res.limbs[i + j] + carry;
-                        res.limbs[i + j] = (ulong)sum;
-                        carry = (ulong)(sum >> 64);
+                        ulong hi = Math.BigMul(m1i, m2.limbs[j], out ulong lo);
+                        ulong s1 = lo + res.limbs[i + j];
+                        ulong c1 = s1 < lo ? 1UL : 0UL;
+                        ulong s2 = s1 + carry;
+                        ulong c2 = s2 < s1 ? 1UL : 0UL;
+                        res.limbs[i + j] = s2;
+                        carry = hi + c1 + c2;
                     }
                     if (i + n2 < 30)
                     {
@@ -3046,32 +3076,34 @@ namespace Neo.Cryptography.PostQuantum
             {
                 ulong xs = 0UL - (ulong)(b < 0 ? 1 : 0);
                 ulong xmag = ((ulong)(long)b ^ xs) - xs;
-                int La = (a.bitlen + 63) / (int)64UL;
+                int La = (a.bitlen + 63) >> 6;
                 ulong @as = La > 0 ? 0UL - (a.limbs[La - 1] >> 63) : 0UL;
                 IbzCneg(ref prod, new Span<Ibz>(ref a), @as);
-                int n = (result_bound + 63) / (int)64UL;
-                UInt128 carry = (UInt128)0;
+                int n = (result_bound + 63) >> 6;
+                ulong carry = 0UL;
                 for (int i = 0; i < n; i++)
                 {
                     ulong ai = i < La ? prod.limbs[i] : 0UL;
-                    UInt128 t = (UInt128)ai * (UInt128)xmag + carry;
-                    prod.limbs[i] = (ulong)t;
-                    carry = t >> (int)64UL;
+                    ulong hi = Math.BigMul(ai, xmag, out ulong lo);
+                    ulong s = lo + carry;
+                    prod.limbs[i] = s;
+                    carry = hi + (s < lo ? 1UL : 0UL);
                 }
-                prod.bitlen = n * (int)64UL;
+                prod.bitlen = n << 6;
                 IbzCneg(ref prod, new Span<Ibz>(ref prod), @as ^ xs);
                 IbzSetBoundCt(ref prod, result_bound);
             }
 
             private void IbzNeg(ref Ibz neg, ref Ibz a)
             {
-                int n = (a.bitlen + 63) / (int)64UL;
+                int n = (a.bitlen + 63) >> 6;
                 ulong carry = 1UL;
                 for (int i = 0; i < n; i++)
                 {
-                    UInt128 t = (UInt128)~a.limbs[i] + (UInt128)carry;
-                    neg.limbs[i] = (ulong)t;
-                    carry = (ulong)(t >> (int)64UL);
+                    ulong v = ~a.limbs[i];
+                    ulong s = v + carry;
+                    neg.limbs[i] = s;
+                    carry = s < v ? 1UL : 0UL;
                 }
                 neg.bitlen = a.bitlen;
             }

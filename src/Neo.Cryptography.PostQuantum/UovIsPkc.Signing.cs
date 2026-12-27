@@ -16,10 +16,14 @@
 using Org.BouncyCastle.Crypto.Digests;
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
+using Aes = System.Runtime.Intrinsics.X86.Aes;
+using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 namespace Neo.Cryptography.PostQuantum
 {
@@ -119,11 +123,7 @@ namespace Neo.Cryptography.PostQuantum
                         dst[k] = GetNibble(oilCol, k);
                 }
 
-                using (var aes = System.Security.Cryptography.Aes.Create())
-                {
-                    aes.SetKey(pkSeed);
-                    aes.EncryptEcb(s_managedCounters.Value, coefficients, PaddingMode.None);
-                }
+                ExpandCoefficients(pkSeed, coefficients);
 
                 var p1Vecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[..P1Bytes]);
                 var sVecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[P1Bytes..]);
@@ -377,6 +377,130 @@ namespace Neo.Cryptography.PostQuantum
             {
                 CryptographicOperations.ZeroMemory(rowBytes);
                 CryptographicOperations.ZeroMemory(b);
+            }
+        }
+
+        private static void ExpandCoefficients(ReadOnlySpan<byte> pkSeed, Span<byte> coefficients)
+        {
+            switch (GetPath())
+            {
+                case Path.X86:
+                    ExpandCoefficientsX86(pkSeed, MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients));
+                    break;
+                case Path.Arm64:
+                    ExpandCoefficientsArm64(pkSeed, MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients));
+                    break;
+                default:
+                    using (var aes = System.Security.Cryptography.Aes.Create())
+                    {
+                        aes.SetKey(pkSeed);
+                        aes.EncryptEcb(s_managedCounters.Value, coefficients, PaddingMode.None);
+                    }
+                    break;
+            }
+        }
+
+        private static void ExpandCoefficientsX86(ReadOnlySpan<byte> seed, Span<Vector256<byte>> output)
+        {
+            Span<Vector128<byte>> keys = stackalloc Vector128<byte>[11];
+            ExpandKey(seed, keys);
+            Span<Vector128<byte>> low = stackalloc Vector128<byte>[256];
+            for (int i = 0; i < low.Length; i++)
+                low[i] = FirstTwoRounds(keys, (ulong)i << 56);
+
+            for (int start = 0; start < GeneratedTerms; start += 128)
+            {
+                var high = low[0] ^ FirstTwoRounds(keys, (ulong)(start / 128) << 48);
+                int count = Math.Min(GeneratedTerms - start, 128);
+                for (int i = 0; i < count; i += 4)
+                {
+                    var blocks = low.Slice(2 * i, 8);
+                    var b0 = blocks[0] ^ high;
+                    var b1 = blocks[1] ^ high;
+                    var b2 = blocks[2] ^ high;
+                    var b3 = blocks[3] ^ high;
+                    var b4 = blocks[4] ^ high;
+                    var b5 = blocks[5] ^ high;
+                    var b6 = blocks[6] ^ high;
+                    var b7 = blocks[7] ^ high;
+                    for (int round = 3; round < 10; round++)
+                    {
+                        var k = keys[round];
+                        b0 = Aes.Encrypt(b0, k);
+                        b1 = Aes.Encrypt(b1, k);
+                        b2 = Aes.Encrypt(b2, k);
+                        b3 = Aes.Encrypt(b3, k);
+                        b4 = Aes.Encrypt(b4, k);
+                        b5 = Aes.Encrypt(b5, k);
+                        b6 = Aes.Encrypt(b6, k);
+                        b7 = Aes.Encrypt(b7, k);
+                    }
+                    var last = keys[10];
+                    output[start + i] = LastRound(b0, b1, last);
+                    output[start + i + 1] = LastRound(b2, b3, last);
+                    output[start + i + 2] = LastRound(b4, b5, last);
+                    output[start + i + 3] = LastRound(b6, b7, last);
+                }
+            }
+        }
+
+        [ExcludeFromCodeCoverage]
+        private static void ExpandCoefficientsArm64(ReadOnlySpan<byte> seed, Span<Vector256<byte>> output)
+        {
+            Span<Vector128<byte>> keys = stackalloc Vector128<byte>[11];
+            ExpandArmKey(seed, keys);
+
+            static Vector128<byte> Round(Vector128<byte> block, Vector128<byte> key) =>
+                ArmAes.MixColumns(ArmAes.Encrypt(block, key));
+
+            static Vector256<byte> Finish(Vector128<byte> left, Vector128<byte> right,
+                Vector128<byte> k9, Vector128<byte> k10) =>
+                Vector256.Create(ArmAes.Encrypt(left, k9) ^ k10, ArmAes.Encrypt(right, k9) ^ k10);
+
+            static Vector128<byte> FirstTwo(ReadOnlySpan<Vector128<byte>> keys, int block)
+            {
+                var counter = Vector128.Create(0UL, BinaryPrimitives.ReverseEndianness((ulong)block)).AsByte();
+                return Round(Round(counter, keys[0]), keys[1]);
+            }
+
+            Span<Vector128<byte>> low = stackalloc Vector128<byte>[256];
+            for (int i = 0; i < low.Length; i++)
+                low[i] = FirstTwo(keys, i);
+
+            for (int start = 0; start < GeneratedTerms; start += 128)
+            {
+                var high = FirstTwo(keys, 2 * start) ^ low[0];
+                int count = Math.Min(GeneratedTerms - start, 128);
+                for (int i = 0; i < count; i += 4)
+                {
+                    var blocks = low.Slice(2 * i, 8);
+                    var b0 = blocks[0] ^ high;
+                    var b1 = blocks[1] ^ high;
+                    var b2 = blocks[2] ^ high;
+                    var b3 = blocks[3] ^ high;
+                    var b4 = blocks[4] ^ high;
+                    var b5 = blocks[5] ^ high;
+                    var b6 = blocks[6] ^ high;
+                    var b7 = blocks[7] ^ high;
+                    for (int round = 2; round < 9; round++)
+                    {
+                        var k = keys[round];
+                        b0 = Round(b0, k);
+                        b1 = Round(b1, k);
+                        b2 = Round(b2, k);
+                        b3 = Round(b3, k);
+                        b4 = Round(b4, k);
+                        b5 = Round(b5, k);
+                        b6 = Round(b6, k);
+                        b7 = Round(b7, k);
+                    }
+                    var k9 = keys[9];
+                    var k10 = keys[10];
+                    output[start + i] = Finish(b0, b1, k9, k10);
+                    output[start + i + 1] = Finish(b2, b3, k9, k10);
+                    output[start + i + 2] = Finish(b4, b5, k9, k10);
+                    output[start + i + 3] = Finish(b6, b7, k9, k10);
+                }
             }
         }
 

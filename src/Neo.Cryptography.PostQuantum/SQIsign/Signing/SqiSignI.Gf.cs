@@ -24,13 +24,16 @@ namespace Neo.Cryptography.PostQuantum
     {
         private sealed partial class Signer
         {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private void FpSelect(ref FieldElement d, ref FieldElement a0, ref FieldElement a1, uint ctl)
             {
                 ulong cw = (ulong)(int)ctl;
-                for (uint i = 0U; i < 6U; i++)
-                {
-                    d.fp[(int)i] = a0.fp[(int)i] ^ cw & (a0.fp[(int)i] ^ a1.fp[(int)i]);
-                }
+                d.fp[0] = a0.fp[0] ^ (cw & (a0.fp[0] ^ a1.fp[0]));
+                d.fp[1] = a0.fp[1] ^ (cw & (a0.fp[1] ^ a1.fp[1]));
+                d.fp[2] = a0.fp[2] ^ (cw & (a0.fp[2] ^ a1.fp[2]));
+                d.fp[3] = a0.fp[3] ^ (cw & (a0.fp[3] ^ a1.fp[3]));
+                d.fp[4] = a0.fp[4] ^ (cw & (a0.fp[4] ^ a1.fp[4]));
+                d.fp[5] = a0.fp[5] ^ (cw & (a0.fp[5] ^ a1.fp[5]));
             }
 
             private uint CtEqU8(byte a, byte b)
@@ -318,32 +321,6 @@ namespace Neo.Cryptography.PostQuantum
                 return (int)(carry & 1UL);
             }
 
-            private void FieldModcsw(int b, scoped Span<ulong> g, scoped Span<ulong> f)
-            {
-                int i = default;
-                ulong c0 = default;
-                ulong c1 = default;
-                ulong s = default;
-                ulong t = default;
-                ulong w = default;
-                ulong v = default;
-                ulong aux = default;
-                _swapOffset += 0x3cc3c33c5aa5a55aUL;
-                w = _swapOffset;
-                c0 = (ulong)~b & w + 1UL;
-                c1 = (ulong)b + w;
-                for (i = 0; i < 6; i++)
-                {
-                    s = g[i];
-                    t = f[i];
-                    v = w * (t + s);
-                    f[i] = aux = c0 * t + c1 * s;
-                    f[i] = aux - v;
-                    g[i] = aux = c0 * s + c1 * t;
-                    g[i] = aux - v;
-                }
-            }
-
             private int FieldModfsb(scoped Span<ulong> n)
             {
                 n[0] += (ulong)1U;
@@ -395,23 +372,6 @@ namespace Neo.Cryptography.PostQuantum
                 return 0UL - (n5 >> 63);
             }
 
-            private void Modadd(scoped Span<ulong> a, scoped Span<ulong> b, scoped Span<ulong> n)
-            {
-                ulong carry = default;
-                n[0] = a[0] + b[0];
-                n[1] = a[1] + b[1];
-                n[2] = a[2] + b[2];
-                n[3] = a[3] + b[3];
-                n[4] = a[4] + b[4];
-                n[5] = a[5] + b[5];
-                n[0] += (ulong)2U;
-                n[5] -= 0xc000000000000UL;
-                carry = FieldProp(n);
-                n[0] -= (ulong)2U & carry;
-                n[5] += 0xc000000000000UL & carry;
-                FieldProp(n);
-            }
-
             private int Modcmp(scoped Span<ulong> a, scoped Span<ulong> b)
             {
                 Span<ulong> c = stackalloc ulong[6];
@@ -429,15 +389,6 @@ namespace Neo.Cryptography.PostQuantum
                 return eq;
             }
 
-            private void Modcpy(scoped Span<ulong> a, scoped Span<ulong> c)
-            {
-                int i = default;
-                for (i = 0; i < 6; i++)
-                {
-                    c[i] = a[i];
-                }
-            }
-
             private void Modint(int x, scoped Span<ulong> a)
             {
                 int i = default;
@@ -447,25 +398,6 @@ namespace Neo.Cryptography.PostQuantum
                     a[i] = 0UL;
                 }
                 Nres(a, a);
-            }
-
-            private void Modinv(scoped Span<ulong> x, scoped Span<ulong> h, scoped Span<ulong> z)
-            {
-                Span<ulong> s = stackalloc ulong[6];
-                s.Clear();
-                Span<ulong> t = stackalloc ulong[6];
-                t.Clear();
-                if (h.IsEmpty)
-                {
-                    Modpro(x, t);
-                }
-                else
-                {
-                    Modcpy(h, t);
-                }
-                Modcpy(x, s);
-                Modnsqr(t, 2);
-                Modmul(s, t, z);
             }
 
             private int Modis0(scoped Span<ulong> a)
@@ -501,110 +433,23 @@ namespace Neo.Cryptography.PostQuantum
             private const ulong LimbMask = (1UL << 55) - 1;
             private const ulong ModulusHigh = 0x6000000000000UL;
 
-            // Splitting the product keeps the UInt128 operations small enough for the JIT to inline.
-            // The result may alias either input. Consume each limb before overwriting it.
             private static void Modmul(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> c)
             {
-                Buffer6<ulong> v = default;
-                UInt128 t = MultiplyLow(a, b, ref v);
-                t += Math.BigMul(a[0], b[5]);
-                t += Math.BigMul(a[1], b[4]);
-                t += Math.BigMul(a[2], b[3]);
-                t += Math.BigMul(a[3], b[2]);
-                t += Math.BigMul(a[4], b[1]);
-                t += Math.BigMul(a[5], b[0]);
-                t += Math.BigMul(v[0], ModulusHigh);
-                v[5] = (ulong)t & LimbMask;
-                MultiplyHigh(a, b, c, in v, t >> 55);
-            }
-
-            private static UInt128 MultiplyLow(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, ref Buffer6<ulong> v)
-            {
-                UInt128 t = Math.BigMul(a[0], b[0]);
-                v[0] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[0], b[1]);
-                t += Math.BigMul(a[1], b[0]);
-                v[1] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[0], b[2]);
-                t += Math.BigMul(a[1], b[1]);
-                t += Math.BigMul(a[2], b[0]);
-                v[2] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[0], b[3]);
-                t += Math.BigMul(a[1], b[2]);
-                t += Math.BigMul(a[2], b[1]);
-                t += Math.BigMul(a[3], b[0]);
-                v[3] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[0], b[4]);
-                t += Math.BigMul(a[1], b[3]);
-                t += Math.BigMul(a[2], b[2]);
-                t += Math.BigMul(a[3], b[1]);
-                t += Math.BigMul(a[4], b[0]);
-                v[4] = (ulong)t & LimbMask;
-                return t >> 55;
-            }
-
-            private static void MultiplyHigh(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> c,
-                in Buffer6<ulong> v, UInt128 t)
-            {
-                t += Math.BigMul(a[1], b[5]);
-                t += Math.BigMul(a[2], b[4]);
-                t += Math.BigMul(a[3], b[3]);
-                t += Math.BigMul(a[4], b[2]);
-                t += Math.BigMul(a[5], b[1]);
-                t += Math.BigMul(v[1], ModulusHigh);
-                c[0] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[2], b[5]);
-                t += Math.BigMul(a[3], b[4]);
-                t += Math.BigMul(a[4], b[3]);
-                t += Math.BigMul(a[5], b[2]);
-                t += Math.BigMul(v[2], ModulusHigh);
-                c[1] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[3], b[5]);
-                t += Math.BigMul(a[4], b[4]);
-                t += Math.BigMul(a[5], b[3]);
-                t += Math.BigMul(v[3], ModulusHigh);
-                c[2] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[4], b[5]);
-                t += Math.BigMul(a[5], b[4]);
-                t += Math.BigMul(v[4], ModulusHigh);
-                c[3] = (ulong)t & LimbMask;
-                t >>= 55;
-                t += Math.BigMul(a[5], b[5]);
-                t += Math.BigMul(v[5], ModulusHigh);
-                c[4] = (ulong)t & LimbMask;
-                t >>= 55;
-                c[5] = (ulong)t;
-            }
-
-            private void Modneg(scoped Span<ulong> b, scoped Span<ulong> n)
-            {
-                ulong carry = default;
-                n[0] = 0UL - b[0];
-                n[1] = 0UL - b[1];
-                n[2] = 0UL - b[2];
-                n[3] = 0UL - b[3];
-                n[4] = 0UL - b[4];
-                n[5] = 0UL - b[5];
-                carry = FieldProp(n);
-                n[0] -= (ulong)2U & carry;
-                n[5] += 0xc000000000000UL & carry;
-                FieldProp(n);
-            }
-
-            private void Modnsqr(scoped Span<ulong> a, int n)
-            {
-                int i = default;
-                for (i = 0; i < n; i++)
-                {
-                    Modsqr(a, a);
-                }
+                ulong a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5];
+                ulong b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5];
+                ulong r0 = 0, r1 = 0, r2 = 0, r3 = 0, r4 = 0, r5 = 0;
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b0);
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b1);
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b2);
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b3);
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b4);
+                StepField(ref r0, ref r1, ref r2, ref r3, ref r4, ref r5, a0, a1, a2, a3, a4, a5, b5);
+                r1 += r0 >> 55; c[0] = r0 & LimbMask;
+                r2 += r1 >> 55; c[1] = r1 & LimbMask;
+                r3 += r2 >> 55; c[2] = r2 & LimbMask;
+                r4 += r3 >> 55; c[3] = r3 & LimbMask;
+                r5 += r4 >> 55; c[4] = r4 & LimbMask;
+                c[5] = r5;
             }
 
             private void Modone(scoped Span<ulong> a)
@@ -618,58 +463,51 @@ namespace Neo.Cryptography.PostQuantum
                 Nres(a, a);
             }
 
+            private static void FpSquareIter(ref FieldElement x, int count)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    FpMulCore(in x, in x, ref x);
+                }
+            }
+
+            // Compute w^((p - 3) / 4) = w^(3 * 2^322 - 1) in 322 squarings and 10 multiplications.
+            private static void FpPowPMinus3Over4(in FieldElement x, ref FieldElement result)
+            {
+                FieldElement t = default;
+                FieldElement tmp = default;
+                FpMulCore(in x, in x, ref t);
+                FpMulCore(in t, in x, ref t);          // f(2)
+                tmp = t;
+                FpSquareIter(ref tmp, 2);
+                FpMulCore(in tmp, in t, ref t);        // f(4)
+                FpMulCore(in t, in t, ref t);
+                FpMulCore(in t, in x, ref t);          // f(5)
+                for (int k = 5; k <= 80; k <<= 1)
+                {
+                    tmp = t;
+                    FpSquareIter(ref tmp, k);
+                    FpMulCore(in tmp, in t, ref t);    // f(2k)
+                }
+                FpMulCore(in t, in t, ref t);
+                FpMulCore(in t, in x, ref t);          // f(161)
+                tmp = t;
+                FpSquareIter(ref tmp, 161);
+                FpMulCore(in tmp, in t, ref t);        // f(322)
+                FpMulCore(in t, in x, ref tmp);
+                FpMulCore(in tmp, in tmp, ref tmp);
+                FpMulCore(in t, in tmp, ref result);
+            }
+
             private void Modpro(scoped Span<ulong> w, scoped Span<ulong> z)
             {
-                Span<ulong> x = stackalloc ulong[6];
-                x.Clear();
-                Span<ulong> t0 = stackalloc ulong[6];
-                t0.Clear();
-                Span<ulong> t1 = stackalloc ulong[6];
-                t1.Clear();
-                Span<ulong> t2 = stackalloc ulong[6];
-                t2.Clear();
-                Span<ulong> t3 = stackalloc ulong[6];
-                t3.Clear();
-                Modcpy(w, x);
-                Modsqr(x, z);
-                Modmul(x, z, z);
-                Modcpy(z, t0);
-                Modnsqr(t0, 2);
-                Modmul(z, t0, t0);
-                Modcpy(t0, t1);
-                Modnsqr(t1, 4);
-                Modmul(t0, t1, t0);
-                Modcpy(t0, t1);
-                Modnsqr(t1, 2);
-                Modmul(z, t1, z);
-                Modcpy(z, t2);
-                Modnsqr(t2, 4);
-                Modcpy(t2, t1);
-                Modnsqr(t1, 4);
-                Modcpy(t1, t3);
-                Modnsqr(t3, 10);
-                Modmul(t1, t3, t1);
-                Modcpy(t1, t3);
-                Modnsqr(t3, 6);
-                Modmul(t2, t3, t2);
-                Modnsqr(t2, 24);
-                Modmul(t1, t2, t1);
-                Modmul(t0, t1, t0);
-                Modcpy(t0, t1);
-                Modnsqr(t1, 10);
-                Modmul(z, t1, z);
-                Modcpy(z, t1);
-                Modnsqr(t1, 58);
-                Modmul(t0, t1, t1);
-                Modmul(x, t1, t0);
-                Modsqr(t0, t2);
-                Modmul(t1, t2, t1);
-                Modcpy(t1, t2);
-                Modnsqr(t2, 128);
-                Modmul(t1, t2, t1);
-                Modmul(t0, t1, t0);
-                Modnsqr(t0, 68);
-                Modmul(z, t0, z);
+                FieldElement x = default;
+                x.fp[0] = w[0]; x.fp[1] = w[1]; x.fp[2] = w[2];
+                x.fp[3] = w[3]; x.fp[4] = w[4]; x.fp[5] = w[5];
+                FieldElement r = default;
+                FpPowPMinus3Over4(in x, ref r);
+                z[0] = r.fp[0]; z[1] = r.fp[1]; z[2] = r.fp[2];
+                z[3] = r.fp[3]; z[4] = r.fp[4]; z[5] = r.fp[5];
             }
 
             private int Modqr(scoped Span<ulong> h, scoped Span<ulong> x)
@@ -770,39 +608,6 @@ namespace Neo.Cryptography.PostQuantum
                 c[5] = r5;
             }
 
-            private void Modsqrt(scoped Span<ulong> x, scoped Span<ulong> h, scoped Span<ulong> r)
-            {
-                Span<ulong> s = stackalloc ulong[6];
-                s.Clear();
-                Span<ulong> y = stackalloc ulong[6];
-                y.Clear();
-                if (h.IsEmpty)
-                {
-                    Modpro(x, y);
-                }
-                else
-                {
-                    Modcpy(h, y);
-                }
-                Modmul(y, x, s);
-                Modcpy(s, r);
-            }
-
-            private void Modsub(scoped Span<ulong> a, scoped Span<ulong> b, scoped Span<ulong> n)
-            {
-                ulong carry = default;
-                n[0] = a[0] - b[0];
-                n[1] = a[1] - b[1];
-                n[2] = a[2] - b[2];
-                n[3] = a[3] - b[3];
-                n[4] = a[4] - b[4];
-                n[5] = a[5] - b[5];
-                carry = FieldProp(n);
-                n[0] -= (ulong)2U & carry;
-                n[5] += 0xc000000000000UL & carry;
-                FieldProp(n);
-            }
-
             private void Modzer(scoped Span<ulong> a)
             {
                 int i = default;
@@ -849,7 +654,29 @@ namespace Neo.Cryptography.PostQuantum
 
             private void FpAdd(ref FieldElement @out, ref FieldElement a, ref FieldElement b)
             {
-                Modadd((Span<ulong>)a.fp, (Span<ulong>)b.fp, (Span<ulong>)@out.fp);
+                long c = (long)(a.fp[0] + b.fp[0] + 2UL);
+                ulong r0 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[1] + b.fp[1]);
+                ulong r1 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[2] + b.fp[2]);
+                ulong r2 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[3] + b.fp[3]);
+                ulong r3 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[4] + b.fp[4]);
+                ulong r4 = (ulong)c & LimbMask;
+                ulong r5 = a.fp[5] + b.fp[5] - 0xc000000000000UL + (ulong)(c >> 55);
+                ulong borrow = 0UL - (r5 >> 63);
+                c = (long)(r0 - (2UL & borrow));
+                @out.fp[0] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r1;
+                @out.fp[1] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r2;
+                @out.fp[2] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r3;
+                @out.fp[3] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r4;
+                @out.fp[4] = (ulong)c & LimbMask;
+                @out.fp[5] = r5 + (0xc000000000000UL & borrow) + (ulong)(c >> 55);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -858,9 +685,16 @@ namespace Neo.Cryptography.PostQuantum
                 @out = a;
             }
 
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private void FpCswap(ref FieldElement a, ref FieldElement b, uint ctl)
             {
-                FieldModcsw((int)(ctl & 1U), (Span<ulong>)a.fp, (Span<ulong>)b.fp);
+                ulong mask = 0UL - (ctl & 1UL);
+                ulong t0 = (a.fp[0] ^ b.fp[0]) & mask; a.fp[0] ^= t0; b.fp[0] ^= t0;
+                ulong t1 = (a.fp[1] ^ b.fp[1]) & mask; a.fp[1] ^= t1; b.fp[1] ^= t1;
+                ulong t2 = (a.fp[2] ^ b.fp[2]) & mask; a.fp[2] ^= t2; b.fp[2] ^= t2;
+                ulong t3 = (a.fp[3] ^ b.fp[3]) & mask; a.fp[3] ^= t3; b.fp[3] ^= t3;
+                ulong t4 = (a.fp[4] ^ b.fp[4]) & mask; a.fp[4] ^= t4; b.fp[4] ^= t4;
+                ulong t5 = (a.fp[5] ^ b.fp[5]) & mask; a.fp[5] ^= t5; b.fp[5] ^= t5;
             }
 
             private uint FpDecode(ref FieldElement d, scoped Span<byte> src)
@@ -902,7 +736,7 @@ namespace Neo.Cryptography.PostQuantum
 
             private void FpExp3div4(ref FieldElement @out, ref FieldElement a)
             {
-                Modpro((Span<ulong>)a.fp, (Span<ulong>)@out.fp);
+                FpPowPMinus3Over4(in a, ref @out);
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -913,7 +747,11 @@ namespace Neo.Cryptography.PostQuantum
 
             private void FpInv(ref FieldElement x)
             {
-                Modinv((Span<ulong>)x.fp, default, (Span<ulong>)x.fp);
+                FieldElement t = default;
+                FpPowPMinus3Over4(in x, ref t);
+                FpMulCore(in t, in t, ref t);
+                FpMulCore(in t, in t, ref t);
+                FpMulCore(in x, in t, ref x);
             }
 
             private uint FpIsEqual(ref FieldElement a, ref FieldElement b)
@@ -946,7 +784,29 @@ namespace Neo.Cryptography.PostQuantum
 
             private void FpNeg(ref FieldElement @out, ref FieldElement a)
             {
-                Modneg((Span<ulong>)a.fp, (Span<ulong>)@out.fp);
+                long c = -(long)a.fp[0];
+                ulong r0 = (ulong)c & LimbMask;
+                c = (c >> 55) - (long)a.fp[1];
+                ulong r1 = (ulong)c & LimbMask;
+                c = (c >> 55) - (long)a.fp[2];
+                ulong r2 = (ulong)c & LimbMask;
+                c = (c >> 55) - (long)a.fp[3];
+                ulong r3 = (ulong)c & LimbMask;
+                c = (c >> 55) - (long)a.fp[4];
+                ulong r4 = (ulong)c & LimbMask;
+                ulong r5 = (0UL - a.fp[5]) + (ulong)(c >> 55);
+                ulong borrow = 0UL - (r5 >> 63);
+                c = (long)(r0 - (2UL & borrow));
+                @out.fp[0] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r1;
+                @out.fp[1] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r2;
+                @out.fp[2] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r3;
+                @out.fp[3] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r4;
+                @out.fp[4] = (ulong)c & LimbMask;
+                @out.fp[5] = r5 + (0xc000000000000UL & borrow) + (ulong)(c >> 55);
             }
 
             private void FpSetOne(ref FieldElement x)
@@ -972,12 +832,36 @@ namespace Neo.Cryptography.PostQuantum
 
             private void FpSqrt(ref FieldElement a)
             {
-                Modsqrt((Span<ulong>)a.fp, default, (Span<ulong>)a.fp);
+                FieldElement y = default;
+                FpPowPMinus3Over4(in a, ref y);
+                FpMulCore(in y, in a, ref a);
             }
 
             private void FpSub(ref FieldElement @out, ref FieldElement a, ref FieldElement b)
             {
-                Modsub((Span<ulong>)a.fp, (Span<ulong>)b.fp, (Span<ulong>)@out.fp);
+                long c = (long)(a.fp[0] - b.fp[0]);
+                ulong r0 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[1] - b.fp[1]);
+                ulong r1 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[2] - b.fp[2]);
+                ulong r2 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[3] - b.fp[3]);
+                ulong r3 = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)(a.fp[4] - b.fp[4]);
+                ulong r4 = (ulong)c & LimbMask;
+                ulong r5 = (a.fp[5] - b.fp[5]) + (ulong)(c >> 55);
+                ulong borrow = 0UL - (r5 >> 63);
+                c = (long)(r0 - (2UL & borrow));
+                @out.fp[0] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r1;
+                @out.fp[1] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r2;
+                @out.fp[2] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r3;
+                @out.fp[3] = (ulong)c & LimbMask;
+                c = (c >> 55) + (long)r4;
+                @out.fp[4] = (ulong)c & LimbMask;
+                @out.fp[5] = r5 + (0xc000000000000UL & borrow) + (ulong)(c >> 55);
             }
         }
     }
