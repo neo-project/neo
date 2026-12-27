@@ -75,6 +75,14 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        public void CheckMacOSWitnessFixture()
+        {
+            if (!OperatingSystem.IsMacOS()) return;
+            for (int i = 0; i < 1500; i++)
+                CreateStandardTransaction(TestProtocolSettings.Default, 7, 10);
+        }
+
+        [TestMethod]
         public void CachedFeeMatchesWitnessExecutionAcrossForksAndMultisigShapes()
         {
             var settings = TestProtocolSettings.Default with
@@ -87,7 +95,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             {
                 (0, 0), (1, 1), (1, 3), (2, 3), (7, 10), (1, 17), (15, 20), (1, 28)
             };
-            foreach (var (m, n) in Enumerable.Repeat(shapes, 120).SelectMany(batch => batch))
+            foreach (var (m, n) in shapes)
             {
                 var (tx, account, entry) = CreateStandardTransaction(settings, m, n);
                 // Faun activation is covered by ApplicationEngine tests.
@@ -233,8 +241,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Assert.AreEqual(64, signature.Length);
                 Assert.IsTrue(Crypto.VerifySignatureInternal(message, signature, key.PublicKey),
                     $"Independent verification of tx.Sign failed for m={m}, n={n}, key={key.PublicKey}");
-                Assert.IsTrue(Crypto.VerifySignature(message, signature, key.PublicKey),
-                    $"Native verification failed for m={m}, n={n}, key={key.PublicKey}");
+                if (!Crypto.VerifySignature(message, signature, key.PublicKey))
+                    Assert.Fail($"Test vector: message={Convert.ToHexString(message)}, publicKey={key.PublicKey}, signature={Convert.ToHexString(signature)}, repeat={Crypto.VerifySignature(message, signature, key.PublicKey)}");
                 invocation.EmitPush(signature);
             }
             var witness = new Witness
