@@ -82,7 +82,7 @@ namespace Neo.Cryptography.PostQuantum
             ReadOnlySpan<byte> signature, Path path)
         {
             if (publicKey.Length != SeedBytes + StoredTerms * VectorBytes ||
-                signature.Length != Variables / 2 + SaltBytes)
+                signature.Length != SignatureSize)
                 return false;
 
             Span<byte> terms = stackalloc byte[GeneratedTerms + StoredTerms + VectorBytes - 1];

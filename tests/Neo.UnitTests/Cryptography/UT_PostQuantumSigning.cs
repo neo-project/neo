@@ -20,6 +20,7 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
+using Neo.Wallets;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.Pkcs;
 using Org.BouncyCastle.Pqc.Crypto.Falcon;
@@ -41,7 +42,7 @@ namespace Neo.UnitTests.Cryptography
         {
             var pair = FalconPadded1024.GenerateKeyPair();
             CheckSigning(pair, 1793, 1280, FalconPadded1024.GetPublicKey, FalconPadded1024.Sign,
-                FalconPadded1024.Verify, CryptoLib.VerifyWithFalconPadded1024, "verifyWithFalconPadded1024");
+                FalconPadded1024.Verify, CryptoLib.VerifyWithFalconPadded1024, (_, key) => PostQuantumContract.CreateFalconPadded1024(key));
         }
 
         [TestMethod]
@@ -49,7 +50,7 @@ namespace Neo.UnitTests.Cryptography
         {
             var pair = UovIsPkc.GenerateKeyPair();
             CheckSigning(pair, 66576, 96, UovIsPkc.GetPublicKey, UovIsPkc.Sign,
-                UovIsPkc.Verify, CryptoLib.VerifyWithUovIsPkc, "verifyWithUovIsPkc");
+                UovIsPkc.Verify, CryptoLib.VerifyWithUovIsPkc, DeployUovContract);
         }
 
         [TestMethod]
@@ -57,7 +58,7 @@ namespace Neo.UnitTests.Cryptography
         {
             var pair = SqiSignI.GenerateKeyPair();
             CheckSigning(pair, 83, 200, SqiSignI.GetPublicKey, SqiSignI.Sign,
-                SqiSignI.Verify, CryptoLib.VerifyWithSQIsignI, "verifyWithSQIsignI");
+                SqiSignI.Verify, CryptoLib.VerifyWithSQIsignI, (_, key) => PostQuantumContract.CreateSqiSignI(key));
         }
 
         // SQISign/the-sqisign 6d017708, PQCsignKAT_270_SQIsign_p324_3.rsp.
@@ -114,14 +115,15 @@ namespace Neo.UnitTests.Cryptography
             Func<ReadOnlySpan<byte>, byte[]> getPublicKey,
             Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, byte[]> sign,
             Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, ReadOnlySpan<byte>, bool> verify,
-            Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, bool> verifyWithCryptoLib, string method)
+            Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, bool> verifyWithCryptoLib,
+            Func<DataCache, byte[], PostQuantumContract> createContract)
         {
             var (publicKey, privateKey) = pair;
             try
             {
                 Assert.AreEqual(keySize, publicKey.Length);
                 Assert.AreSequenceEqual(publicKey, getPublicKey(privateKey));
-                CheckTransactionWitness(method, publicKey, privateKey, sign, verifyWithCryptoLib);
+                CheckTransactionWitness(createContract, publicKey, privateKey, verifyWithCryptoLib);
 
                 foreach (int size in new[] { 0, 32, 4096, 4097 })
                 {
@@ -141,46 +143,45 @@ namespace Neo.UnitTests.Cryptography
             }
         }
 
-        private static void CheckTransactionWitness(string method, byte[] publicKey, byte[] privateKey,
-            Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, byte[]> sign,
+        private static void CheckTransactionWitness(Func<DataCache, byte[], PostQuantumContract> createContract,
+            byte[] publicKey, byte[] privateKey,
             Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, bool> verifyWithCryptoLib)
         {
             using var system = TestBlockchain.GetSystem();
-            using var snapshot = system.GetSnapshotCache();
+            using var inactive = system.GetSnapshotCache();
             var settings = system.Settings;
             const long gas = Neo.SmartContract.Helper.MaxVerificationGas;
-            var before = TestUtils.MakeBlock(snapshot, NativeContract.Ledger.CurrentHash(snapshot), 0);
-            var verifier = CreateVerifier(snapshot, method, publicKey);
+            var account = createContract(inactive, publicKey);
+            var snapshot = ActivateIara(inactive, settings, out var activation);
             var tx = new Transaction
             {
-                Signers = [new Signer { Account = verifier.ScriptHash, Scopes = WitnessScope.CalledByEntry }],
+                Signers = [new Signer { Account = account.ScriptHash, Scopes = WitnessScope.CalledByEntry }],
                 Attributes = [],
-                NetworkFee = gas,
-                ValidUntilBlock = before.Index + 2,
+                ValidUntilBlock = activation.Index + 1,
                 Script = new byte[] { (byte)OpCode.PUSH1 },
-                Witnesses = []
+                Witnesses = [account.CreateFeeWitness()]
             };
-            byte[] data = tx.GetSignData(settings.Network);
-            var proof = sign(privateKey, data);
+
+            tx.NetworkFee = tx.CalculateNetworkFee(snapshot, settings);
+            var context = new ContractParametersContext(snapshot, tx, settings.Network);
+            Assert.IsTrue(account.Sign(context, settings, privateKey));
+            Assert.IsTrue(context.Completed);
+            var proof = (byte[])context.GetParameter(account.ScriptHash, 0)!.Value!;
+            var data = tx.GetSignData(settings.Network);
             Assert.AreEqual(36, data.Length);
             Assert.IsTrue(verifyWithCryptoLib(data, publicKey, proof));
-            var context = new ContractParametersContext(snapshot, tx, settings.Network);
-            Assert.IsTrue(context.Add(verifier, proof));
+
             tx.Witnesses = context.GetWitnesses();
             Assert.AreEqual(publicKey.Length > Witness.MaxVerificationScript, tx.Witnesses[0].VerificationScript.IsEmpty);
-
-            // Verification uses the next block height. Check H-1, H and H+1 with the same witness.
-            snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(before.Index + 1));
-            Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, gas));
-            TestUtils.BlocksAdd(snapshot, before.Hash, before);
-            var activation = TestUtils.MakeBlock(snapshot, before.Hash, 0);
-            activation.Header.Version = 1;
-            Persist(TriggerType.OnPersist, ApplicationEngine.System_Contract_NativeOnPersist);
+            Assert.AreEqual(tx.NetworkFee, tx.CalculateNetworkFee(snapshot, settings));
+            Assert.IsFalse(tx.VerifyWitnesses(settings, inactive, gas));
             Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, gas));
-            Persist(TriggerType.PostPersist, ApplicationEngine.System_Contract_NativePostPersist);
+            Persist(snapshot, settings, activation, TriggerType.PostPersist, ApplicationEngine.System_Contract_NativePostPersist);
             Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, gas));
 
-            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, null!, []));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings);
+            _ = NativeContract.GAS.Mint(engine, account.ScriptHash, tx.NetworkFee, false);
+            Assert.AreEqual(VerifyResult.Succeed, tx.Verify(settings, snapshot, new TransactionVerificationContext(), []));
 
             var otherNetwork = settings with { Network = settings.Network ^ 1 };
             Assert.IsFalse(verifyWithCryptoLib(tx.GetSignData(otherNetwork.Network), publicKey, proof));
@@ -188,32 +189,104 @@ namespace Neo.UnitTests.Cryptography
             tx.Nonce++;
             Assert.IsFalse(verifyWithCryptoLib(tx.GetSignData(settings.Network), publicKey, proof));
             Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, gas));
+        }
 
-            void Persist(TriggerType trigger, uint syscall)
+        private static DataCache ActivateIara(DataCache inactive, ProtocolSettings settings, out Block activation)
+        {
+            // Keep H-1 to check the same signed transaction before activation.
+            var before = TestUtils.MakeBlock(inactive, NativeContract.Ledger.CurrentHash(inactive), 0);
+            inactive.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(before.Index + 1));
+            var snapshot = inactive.CloneCache();
+            TestUtils.BlocksAdd(snapshot, before.Hash, before);
+            activation = TestUtils.MakeBlock(snapshot, before.Hash, 0);
+            activation.Header.Version = 1;
+            Persist(snapshot, settings, activation, TriggerType.OnPersist, ApplicationEngine.System_Contract_NativeOnPersist);
+            return snapshot;
+        }
+
+        private static void Persist(DataCache snapshot, ProtocolSettings settings, Block activation, TriggerType trigger, uint syscall)
+        {
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(syscall);
+            using var engine = ApplicationEngine.Create(trigger, null, snapshot, activation, settings);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+        }
+
+        [TestMethod]
+        public void RejectInvalidVerificationKeys()
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => PostQuantumContract.CreateFalconPadded1024(new byte[1793]));
+            Assert.ThrowsExactly<ArgumentException>(() => PostQuantumContract.CreateSqiSignI(new byte[83]));
+            Assert.ThrowsExactly<ArgumentNullException>(() => PostQuantumContract.CreateUovIsPkc(null!));
+        }
+
+        [TestMethod]
+        [DataRow(1u)]
+        [DataRow(uint.MaxValue)]
+        public void SignPartialTransactionInReverseOrder(uint network)
+        {
+            using var system = TestBlockchain.GetSystem();
+            using var inactive = system.GetSnapshotCache();
+            var settings = system.Settings with { Network = network };
+            var falcon = FalconPadded1024.GenerateKeyPair();
+            var uov = UovIsPkc.GenerateKeyPair();
+            var other = UovIsPkc.GenerateKeyPair();
+            try
             {
-                using var script = new ScriptBuilder();
-                script.EmitSysCall(syscall);
-                using var engine = ApplicationEngine.Create(trigger, null, snapshot, activation, settings);
-                engine.LoadScript(script.ToArray());
-                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                var first = PostQuantumContract.CreateFalconPadded1024(falcon.PublicKey);
+                var second = DeployUovContract(inactive, uov.PublicKey);
+                var snapshot = ActivateIara(inactive, settings, out var activation);
+                var tx = new Transaction
+                {
+                    Signers = [new Signer { Account = first.ScriptHash }, new Signer { Account = second.ScriptHash }],
+                    Attributes = [],
+                    ValidUntilBlock = activation.Index + 1,
+                    Script = new byte[] { (byte)OpCode.PUSH1 },
+                    Witnesses = [first.CreateFeeWitness(), second.CreateFeeWitness()]
+                };
+                tx.NetworkFee = tx.CalculateNetworkFee(snapshot, settings);
+                var context = new ContractParametersContext(snapshot, tx, settings.Network);
+                var before = new ContractParametersContext(inactive, tx, network);
+                Assert.IsFalse(first.Sign(before, settings, falcon.PrivateKey));
+                Assert.IsNull(before.GetParameters(first.ScriptHash));
+                Assert.IsFalse(first.Sign(new ContractParametersContext(snapshot, activation, network), settings, []));
+                Assert.IsFalse(first.Sign(context, settings with { Network = settings.Network ^ 1 }, falcon.PrivateKey));
+                Assert.IsFalse(PostQuantumContract.CreateUovIsPkc(UInt160.Zero).Sign(context, settings, []));
+                Assert.IsFalse(second.Sign(context, settings, other.PrivateKey));
+                Assert.IsNull(context.GetParameters(first.ScriptHash));
+                Assert.IsNull(context.GetParameters(second.ScriptHash));
+
+                Assert.IsTrue(second.Sign(context, settings, uov.PrivateKey));
+                Assert.IsFalse(context.Completed);
+                var partial = context.ToString();
+                Assert.IsFalse(second.Sign(context, settings, uov.PrivateKey));
+                Assert.AreEqual(partial, context.ToString());
+
+                var resumed = ContractParametersContext.Parse(partial, snapshot);
+                Assert.IsTrue(first.Sign(resumed, settings, falcon.PrivateKey));
+                Assert.IsTrue(resumed.Completed);
+                tx.Witnesses = resumed.GetWitnesses();
+                Assert.AreEqual(first.ScriptHash, tx.Witnesses[0].ScriptHash);
+                Assert.IsTrue(tx.Witnesses[1].VerificationScript.IsEmpty);
+                Assert.AreEqual(tx.NetworkFee, tx.CalculateNetworkFee(snapshot, settings));
+                Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, Neo.SmartContract.Helper.MaxVerificationGas));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(falcon.PrivateKey);
+                CryptographicOperations.ZeroMemory(uov.PrivateKey);
+                CryptographicOperations.ZeroMemory(other.PrivateKey);
             }
         }
 
-        private static Contract CreateVerifier(DataCache snapshot, string method, byte[] publicKey)
+        private static PostQuantumContract DeployUovContract(DataCache snapshot, byte[] publicKey)
         {
+            // The deployed contract owns the key registration and storage layout.
             using var script = new ScriptBuilder();
-            bool deployed = publicKey.Length > Witness.MaxVerificationScript;
-            if (deployed)
-            {
-                // The UOV public key is too large for a verification script.
-                script.Emit(OpCode.PUSH1);
-                script.EmitSysCall(ApplicationEngine.System_Storage_GetReadOnlyContext);
-                script.EmitSysCall(ApplicationEngine.System_Storage_Get);
-            }
-            else
-            {
-                script.EmitPush(publicKey);
-            }
+            script.Emit(OpCode.PUSH1);
+            script.EmitSysCall(ApplicationEngine.System_Storage_GetReadOnlyContext);
+            script.EmitSysCall(ApplicationEngine.System_Storage_Get);
 
             // Reconstruct GetSignData in the VM, preserving all four little-endian network bytes.
             script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
@@ -222,18 +295,15 @@ namespace Neo.UnitTests.Cryptography
             script.EmitSysCall(ApplicationEngine.System_Runtime_GetScriptContainer);
             script.Emit(OpCode.PUSH0, OpCode.PICKITEM, OpCode.CAT, OpCode.PUSH3, OpCode.PACK);
             script.EmitPush((byte)CallFlags.None);
-            script.EmitPush(method);
+            script.EmitPush("verifyWithUovIsPkc");
             script.EmitPush(NativeContract.CryptoLib.Hash);
             script.EmitSysCall(ApplicationEngine.System_Contract_Call);
-
-            if (!deployed)
-                return Contract.Create([ContractParameterType.ByteArray], script.ToArray());
 
             var manifest = TestUtils.CreateManifest(ContractBasicMethod.Verify, ContractParameterType.Boolean, ContractParameterType.ByteArray);
             var contract = TestUtils.GetContract(script.ToArray(), manifest);
             snapshot.AddContract(contract.Hash, contract);
             snapshot.Add(StorageKey.Create(contract.Id, 1), new StorageItem(publicKey));
-            return new DeployedContract(contract);
+            return PostQuantumContract.CreateUovIsPkc(contract.Hash);
         }
 
         [TestMethod]
