@@ -588,8 +588,7 @@ namespace Neo.SmartContract.Native
             // Its VM result and the first divergent height were not established.
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
-                await NEO.VoteInternal(engine, account, null,
-                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
+                await NEO.VoteInternal(engine, account, null, Treasury.Hash);
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
