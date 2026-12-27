@@ -34,7 +34,6 @@ namespace Neo.Cryptography.PostQuantum
                     throw new PlatformNotSupportedException("SQIsign signing requires a little-endian platform.");
                 if (entropy.Length != EntropyBytes)
                     throw new ArgumentException("Expected 48 bytes of SQIsign entropy.", nameof(entropy));
-                InitializeParameters();
                 _entropy = entropy.ToArray();
             }
 

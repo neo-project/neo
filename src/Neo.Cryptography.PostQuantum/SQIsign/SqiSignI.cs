@@ -39,13 +39,30 @@ namespace Neo.Cryptography.PostQuantum
 
             // A direct hint supplies a nonzero index in its upper seven bits.
             if (publicKey[^1] < 2 || signature[^2] < 2 || signature[^1] < 2 ||
-                !TryReadCurve(publicKey, out var publicA) || !TryReadCurve(signature, out var auxA))
+                !TryReadCurve(publicKey, out var publicA) || !IsPublicCurve(publicA) ||
+                !TryReadCurve(signature, out var auxA) || auxA == 2 || auxA == -2 ||
+                !IsNormalized(signature.Slice(CurveBytes, 4 * ScalarBytes)) ||
+                !TryPublicBasis(publicA, publicKey[^1], out var publicA24, out var publicBasis))
                 return false;
 
+            return VerifyCore(message, publicKey, publicA, publicA24, in publicBasis, auxA, signature);
+        }
+
+        private static bool VerifyWithPublicBasis(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey,
+            Fp2 publicA, Fp2 publicA24, in Basis publicBasis, ReadOnlySpan<byte> signature)
+        {
+            return signature[^2] >= 2 && signature[^1] >= 2 &&
+                TryReadCurve(signature, out var auxA) && auxA != 2 && auxA != -2 &&
+                IsNormalized(signature.Slice(CurveBytes, 4 * ScalarBytes)) &&
+                VerifyCore(message, publicKey, publicA, publicA24, in publicBasis, auxA, signature);
+        }
+
+        private static bool VerifyCore(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey,
+            Fp2 publicA, Fp2 publicA24, in Basis publicBasis, Fp2 auxA, ReadOnlySpan<byte> signature)
+        {
             var matrix = signature.Slice(CurveBytes, 4 * ScalarBytes);
             var challenge = signature.Slice(CurveBytes + matrix.Length, ChallengeBytes);
-            if (!IsNormalized(matrix) ||
-                !TryComputeBases(publicA, publicKey[^1], auxA, signature[^2], signature[^1],
+            if (!TryComputeBases(publicA, publicA24, in publicBasis, auxA, signature[^2], signature[^1],
                     BinaryPrimitives.ReadUInt128LittleEndian(challenge),
                     ReadScalar(matrix, 0), ReadScalar(matrix, 1), ReadScalar(matrix, 2), ReadScalar(matrix, 3),
                     out var challengeA, out var challengeBasis, out var auxBasis) ||

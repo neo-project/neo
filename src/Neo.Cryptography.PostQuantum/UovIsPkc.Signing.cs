@@ -17,6 +17,8 @@ using Org.BouncyCastle.Crypto.Digests;
 using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
 
 namespace Neo.Cryptography.PostQuantum
@@ -99,8 +101,8 @@ namespace Neo.Cryptography.PostQuantum
             byte[] publicKey = new byte[SeedBytes + StoredTerms * VectorBytes];
             Span<byte> material = stackalloc byte[SeedBytes + OilSpaceBytes];
             Span<byte> coefficients = privateKey[^CoefficientBytes..];
-            byte[] oil = new byte[Vinegar * Oil];
-            Span<byte> column = stackalloc byte[Oil * VectorBytes];
+            Span<byte> oilT = stackalloc byte[Oil * Vinegar];
+            Span<Vector256<byte>> colScratch = stackalloc Vector256<byte>[Vinegar];
             var shake = new ShakeDigest(256);
             try
             {
@@ -109,53 +111,45 @@ namespace Neo.Cryptography.PostQuantum
 
                 var pkSeed = material[..SeedBytes];
                 var oilSpace = material[SeedBytes..];
-                for (int k = 0; k < Vinegar; k++)
+                for (int i = 0; i < Oil; i++)
                 {
-                    for (int i = 0; i < Oil; i++)
-                        oil[k * Oil + i] = GetNibble(oilSpace.Slice(i * VinegarBytes, VinegarBytes), k);
+                    var oilCol = oilSpace.Slice(i * VinegarBytes, VinegarBytes);
+                    var dst = oilT.Slice(i * Vinegar, Vinegar);
+                    for (int k = 0; k < Vinegar; k++)
+                        dst[k] = GetNibble(oilCol, k);
                 }
 
-                using (var aes = Aes.Create())
+                using (var aes = System.Security.Cryptography.Aes.Create())
                 {
                     aes.SetKey(pkSeed);
                     aes.EncryptEcb(s_managedCounters.Value, coefficients, PaddingMode.None);
                 }
 
-                var p1 = coefficients[..P1Bytes];
-                var s = coefficients[P1Bytes..];
+                var p1Vecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[..P1Bytes]);
+                var sVecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[P1Bytes..]);
 
                 // S = P2 + P1 * Oil.
                 for (int i = 0; i < Vinegar; i++)
                 {
-                    Span<byte> rowS = s.Slice(i * Oil * VectorBytes, Oil * VectorBytes);
-                    int triStart = TriIndex(i, i, Vinegar);
-                    for (int col = 0; col < Vinegar - i; col++)
-                    {
-                        ReadOnlySpan<byte> src = p1.Slice((triStart + col) * VectorBytes, VectorBytes);
-                        ReadOnlySpan<byte> oilRow = oil.AsSpan((i + col) * Oil, Oil);
-                        for (int t = 0; t < Oil; t++)
-                            Madd(rowS.Slice(t * VectorBytes, VectorBytes), src, oilRow[t]);
-                    }
+                    int len = Vinegar - i;
+                    var p1Row = p1Vecs.Slice(TriIndex(i, i, Vinegar), len);
+                    var rowS = sVecs.Slice(i * Oil, Oil);
+                    for (int t = 0; t < Oil; t++)
+                        rowS[t] ^= DotProductSimd(p1Row, oilT.Slice(t * Vinegar + i, len));
                 }
 
                 pkSeed.CopyTo(publicKey);
-                Span<byte> p3 = publicKey.AsSpan(SeedBytes);
+                var p3Vecs = MemoryMarshal.Cast<byte, Vector256<byte>>(publicKey.AsSpan(SeedBytes));
                 // Fold the off-diagonal terms of the public map into its upper triangle.
                 for (int j = 0; j < Oil; j++)
                 {
-                    column.Clear();
                     for (int k = 0; k < Vinegar; k++)
-                    {
-                        ReadOnlySpan<byte> sBlock = s.Slice((k * Oil + j) * VectorBytes, VectorBytes);
-                        ReadOnlySpan<byte> oilRow = oil.AsSpan(k * Oil, Oil);
-                        for (int t = 0; t < Oil; t++)
-                            Madd(column.Slice(t * VectorBytes, VectorBytes), sBlock, oilRow[t]);
-                    }
+                        colScratch[k] = sVecs[k * Oil + j];
                     for (int i = 0; i < Oil; i++)
                     {
                         int a = i <= j ? i : j;
                         int b = i <= j ? j : i;
-                        XorInPlace(p3.Slice(TriIndex(a, b, Oil) * VectorBytes, VectorBytes), column.Slice(i * VectorBytes, VectorBytes));
+                        p3Vecs[TriIndex(a, b, Oil)] ^= DotProductSimd(colScratch, oilT.Slice(i * Vinegar, Vinegar));
                     }
                 }
                 if (publicKeyOnly) return publicKey;
@@ -165,14 +159,13 @@ namespace Neo.Cryptography.PostQuantum
                 // The private map also includes P1 transposed times Oil.
                 for (int i = 0; i < Vinegar; i++)
                 {
-                    Span<byte> rowS = s.Slice(i * Oil * VectorBytes, Oil * VectorBytes);
-                    for (int k = 0; k <= i; k++)
-                    {
-                        ReadOnlySpan<byte> src = p1.Slice(TriIndex(k, i, Vinegar) * VectorBytes, VectorBytes);
-                        ReadOnlySpan<byte> oilRow = oil.AsSpan(k * Oil, Oil);
-                        for (int t = 0; t < Oil; t++)
-                            Madd(rowS.Slice(t * VectorBytes, VectorBytes), src, oilRow[t]);
-                    }
+                    int len = i + 1;
+                    for (int k = 0; k < len; k++)
+                        colScratch[k] = p1Vecs[TriIndex(k, i, Vinegar)];
+                    var rowS = sVecs.Slice(i * Oil, Oil);
+                    var p1Col = colScratch[..len];
+                    for (int t = 0; t < Oil; t++)
+                        rowS[t] ^= DotProductSimd(p1Col, oilT.Slice(t * Vinegar, len));
                 }
                 return publicKey;
             }
@@ -180,8 +173,8 @@ namespace Neo.Cryptography.PostQuantum
             {
                 shake.Reset();
                 CryptographicOperations.ZeroMemory(material);
-                CryptographicOperations.ZeroMemory(column);
-                CryptographicOperations.ZeroMemory(oil);
+                CryptographicOperations.ZeroMemory(oilT);
+                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(colScratch));
             }
         }
 
@@ -194,14 +187,15 @@ namespace Neo.Cryptography.PostQuantum
 
             var oilSpace = privateKey.Slice(PrivateSeedBytes, OilSpaceBytes);
             var coefficients = privateKey[^CoefficientBytes..];
-            var p1 = coefficients[..P1Bytes];
-            var s = coefficients[P1Bytes..];
+            var p1Vecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[..P1Bytes]);
+            var sVecs = MemoryMarshal.Cast<byte, Vector256<byte>>(coefficients[P1Bytes..]);
             Span<byte> target = stackalloc byte[VectorBytes];
             var targetShake = new ShakeDigest(256);
             targetShake.BlockUpdate(message);
             targetShake.BlockUpdate(salt);
             var baseShake = new ShakeDigest(targetShake);
             targetShake.OutputFinal(target);
+            var targetVec = Vector256.Create(target);
 
             Span<byte> vinegar = stackalloc byte[VinegarBytes];
             Span<byte> oil = stackalloc byte[VectorBytes];
@@ -209,11 +203,18 @@ namespace Neo.Cryptography.PostQuantum
             Span<byte> constant = stackalloc byte[VectorBytes];
             Span<byte> solution = stackalloc byte[Oil];
             Span<byte> matrix = stackalloc byte[Oil * VectorBytes];
+            var matrixVecs = MemoryMarshal.Cast<byte, Vector256<byte>>(matrix);
+            Span<Vector256<byte>> matPlanes = stackalloc Vector256<byte>[4 * Oil];
             bool solved = false;
 
             try
             {
                 baseShake.BlockUpdate(privateKey[..PrivateSeedBytes]);
+                var mp0 = matPlanes.Slice(0, Oil);
+                var mp1 = matPlanes.Slice(Oil, Oil);
+                var mp2 = matPlanes.Slice(2 * Oil, Oil);
+                var mp3 = matPlanes.Slice(3 * Oil, Oil);
+
                 for (int attempt = 0; attempt < MaxVinegarAttempts; attempt++)
                 {
                     var attemptShake = new ShakeDigest(baseShake);
@@ -230,22 +231,43 @@ namespace Neo.Cryptography.PostQuantum
                     for (int i = 0; i < Vinegar; i++)
                         sample[i] = GetNibble(vinegar, i);
 
-                    matrix.Clear();
+                    matPlanes.Clear();
                     for (int k = 0; k < Vinegar; k++)
-                        Madd(matrix, s.Slice(k * Oil * VectorBytes, Oil * VectorBytes), sample[k]);
+                    {
+                        byte vk = sample[k];
+                        var m0 = Vector256.Create((byte)-(vk & 1));
+                        var m1 = Vector256.Create((byte)-((vk >> 1) & 1));
+                        var m2 = Vector256.Create((byte)-((vk >> 2) & 1));
+                        var m3 = Vector256.Create((byte)-((vk >> 3) & 1));
+                        var sRow = sVecs.Slice(k * Oil, Oil);
+                        for (int c = 0; c < Oil; c++)
+                        {
+                            var v = sRow[c];
+                            mp0[c] ^= v & m0;
+                            mp1[c] ^= v & m1;
+                            mp2[c] ^= v & m2;
+                            mp3[c] ^= v & m3;
+                        }
+                    }
+                    for (int c = 0; c < Oil; c++)
+                        matrixVecs[c] = HornerSimd(mp0[c], mp1[c], mp2[c], mp3[c]);
 
-                    constant.Clear();
+                    Vector256<byte> c0 = default, c1 = default, c2 = default, c3 = default;
+                    int p1Idx = 0;
                     for (int i = 0; i < Vinegar; i++)
                     {
-                        int start = TriIndex(i, i, Vinegar);
                         byte vi = sample[i];
                         for (int j = i; j < Vinegar; j++)
                         {
                             byte scalar = GfMul(vi, sample[j]);
-                            Madd(constant, p1.Slice((start + (j - i)) * VectorBytes, VectorBytes), scalar);
+                            var v = p1Vecs[p1Idx++];
+                            c0 ^= v & Vector256.Create((byte)-(scalar & 1));
+                            c1 ^= v & Vector256.Create((byte)-((scalar >> 1) & 1));
+                            c2 ^= v & Vector256.Create((byte)-((scalar >> 2) & 1));
+                            c3 ^= v & Vector256.Create((byte)-((scalar >> 3) & 1));
                         }
                     }
-                    XorInPlace(constant, target);
+                    (HornerSimd(c0, c1, c2, c3) ^ targetVec).CopyTo(constant);
 
                     if (TrySolve(matrix, constant, solution))
                     {
@@ -265,7 +287,7 @@ namespace Neo.Cryptography.PostQuantum
                 oil.CopyTo(signature.AsSpan(VinegarBytes, VectorBytes));
 
                 for (int j = 0; j < Oil; j++)
-                    Madd(signature.AsSpan(0, VinegarBytes), oilSpace.Slice(j * VinegarBytes, VinegarBytes), GetNibble(oil, j));
+                    Madd(signature.AsSpan(0, VinegarBytes), oilSpace.Slice(j * VinegarBytes, VinegarBytes), solution[j]);
 
                 salt.CopyTo(signature.AsSpan(Variables / 2));
                 return signature;
@@ -275,6 +297,7 @@ namespace Neo.Cryptography.PostQuantum
                 baseShake.Reset();
                 CryptographicOperations.ZeroMemory(target);
                 CryptographicOperations.ZeroMemory(matrix);
+                CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(matPlanes));
                 CryptographicOperations.ZeroMemory(vinegar);
                 CryptographicOperations.ZeroMemory(oil);
                 CryptographicOperations.ZeroMemory(sample);
@@ -285,15 +308,22 @@ namespace Neo.Cryptography.PostQuantum
 
         private static bool TrySolve(ReadOnlySpan<byte> matrix, ReadOnlySpan<byte> constant, Span<byte> solution)
         {
-            Span<byte> a = stackalloc byte[Oil * Oil];
+            Span<byte> rowBytes = stackalloc byte[Oil * VectorBytes];
             Span<byte> b = stackalloc byte[Oil];
             try
             {
+                rowBytes.Clear();
+                var rows = MemoryMarshal.Cast<byte, Vector256<byte>>(rowBytes);
                 for (int c = 0; c < Oil; c++)
                 {
-                    ReadOnlySpan<byte> col = matrix.Slice(c * VectorBytes, VectorBytes);
+                    var colSpan = matrix.Slice(c * VectorBytes, VectorBytes);
+                    int cByte = c >> 1;
+                    int cShift = (c & 1) << 2;
                     for (int r = 0; r < Oil; r++)
-                        a[r * Oil + c] = GetNibble(col, r);
+                    {
+                        byte nib = GetNibble(colSpan, r);
+                        rowBytes[r * VectorBytes + cByte] |= (byte)(nib << cShift);
+                    }
                 }
                 for (int r = 0; r < Oil; r++)
                     b[r] = GetNibble(constant, r);
@@ -301,28 +331,40 @@ namespace Neo.Cryptography.PostQuantum
                 byte invertible = 0xff;
                 for (int col = 0; col < Oil; col++)
                 {
+                    int colByte = col >> 1;
+                    int colShift = (col & 1) << 2;
+                    int pivotByteIdx = col * VectorBytes + colByte;
+
                     // Use a mask to combine lower rows while the diagonal entry is zero.
                     for (int row = col + 1; row < Oil; row++)
                     {
-                        byte needPivot = (byte)~NonZeroMask(a[col * Oil + col]);
-                        for (int c = col; c < Oil; c++)
-                            a[col * Oil + c] ^= (byte)(a[row * Oil + c] & needPivot);
+                        byte diag = (byte)((rowBytes[pivotByteIdx] >> colShift) & 0x0f);
+                        byte needPivot = (byte)~NonZeroMask(diag);
+                        rows[col] ^= rows[row] & Vector256.Create(needPivot);
                         b[col] ^= (byte)(b[row] & needPivot);
                     }
 
-                    invertible &= NonZeroMask(a[col * Oil + col]);
-                    byte inv = GfInv(a[col * Oil + col]);
-                    for (int c = col; c < Oil; c++)
-                        a[col * Oil + c] = GfMul(a[col * Oil + c], inv);
-                    b[col] = GfMul(b[col], inv);
+                    byte pivot = (byte)((rowBytes[pivotByteIdx] >> colShift) & 0x0f);
+                    invertible &= NonZeroMask(pivot);
+                    byte inv = GfInv(pivot);
+                    var p1Row = PackedMulSimd(rows[col], inv);
+                    rows[col] = p1Row;
+                    byte bCol = GfMul(b[col], inv);
+                    b[col] = bCol;
+
+                    var p2Row = DoubleSimd(p1Row);
+                    var p4Row = DoubleSimd(p2Row);
+                    var p8Row = DoubleSimd(p4Row);
 
                     for (int row = 0; row < Oil; row++)
                     {
                         if (row == col) continue;
-                        byte factor = a[row * Oil + col];
-                        for (int c = col; c < Oil; c++)
-                            a[row * Oil + c] ^= GfMul(a[col * Oil + c], factor);
-                        b[row] ^= GfMul(b[col], factor);
+                        byte factor = (byte)((rowBytes[row * VectorBytes + colByte] >> colShift) & 0x0f);
+                        rows[row] ^= (p1Row & Vector256.Create((byte)-(factor & 1)))
+                                   ^ (p2Row & Vector256.Create((byte)-((factor >> 1) & 1)))
+                                   ^ (p4Row & Vector256.Create((byte)-((factor >> 2) & 1)))
+                                   ^ (p8Row & Vector256.Create((byte)-((factor >> 3) & 1)));
+                        b[row] ^= GfMul(bCol, factor);
                     }
                 }
 
@@ -333,9 +375,54 @@ namespace Neo.Cryptography.PostQuantum
             }
             finally
             {
-                CryptographicOperations.ZeroMemory(a);
+                CryptographicOperations.ZeroMemory(rowBytes);
                 CryptographicOperations.ZeroMemory(b);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> DoubleSimd(Vector256<byte> x)
+        {
+            var w = x.AsUInt16();
+            var lo = (w & Vector256.Create((ushort)0x7777)) << 1;
+            var hi = (w & Vector256.Create((ushort)0x8888)) >> 3;
+            return (lo ^ hi ^ (hi << 1)).AsByte();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> HornerSimd(Vector256<byte> b0, Vector256<byte> b1, Vector256<byte> b2, Vector256<byte> b3)
+        {
+            var r = DoubleSimd(b3) ^ b2;
+            r = DoubleSimd(r) ^ b1;
+            return DoubleSimd(r) ^ b0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> PackedMulSimd(Vector256<byte> value, byte scalar)
+        {
+            var x2 = DoubleSimd(value);
+            var x4 = DoubleSimd(x2);
+            var x8 = DoubleSimd(x4);
+            return (value & Vector256.Create((byte)-(scalar & 1)))
+                 ^ (x2 & Vector256.Create((byte)-((scalar >> 1) & 1)))
+                 ^ (x4 & Vector256.Create((byte)-((scalar >> 2) & 1)))
+                 ^ (x8 & Vector256.Create((byte)-((scalar >> 3) & 1)));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> DotProductSimd(ReadOnlySpan<Vector256<byte>> vectors, ReadOnlySpan<byte> scalars)
+        {
+            Vector256<byte> b0 = default, b1 = default, b2 = default, b3 = default;
+            for (int i = 0; i < scalars.Length; i++)
+            {
+                byte c = scalars[i];
+                var v = vectors[i];
+                b0 ^= v & Vector256.Create((byte)-(c & 1));
+                b1 ^= v & Vector256.Create((byte)-((c >> 1) & 1));
+                b2 ^= v & Vector256.Create((byte)-((c >> 2) & 1));
+                b3 ^= v & Vector256.Create((byte)-((c >> 3) & 1));
+            }
+            return HornerSimd(b0, b1, b2, b3);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -407,15 +494,15 @@ namespace Neo.Cryptography.PostQuantum
         private static void Madd(Span<byte> accu, ReadOnlySpan<byte> source, byte scalar)
         {
             scalar &= 0x0f;
+            if (accu.Length == VinegarBytes)
+            {
+                (Vector256.Create(accu[..VectorBytes]) ^ PackedMulSimd(Vector256.Create(source[..VectorBytes]), scalar)).CopyTo(accu[..VectorBytes]);
+                for (int i = VectorBytes; i < VinegarBytes; i++)
+                    accu[i] ^= PackedMul(source[i], scalar);
+                return;
+            }
             for (int i = 0; i < accu.Length; i++)
                 accu[i] ^= PackedMul(source[i], scalar);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void XorInPlace(Span<byte> accu, ReadOnlySpan<byte> source)
-        {
-            for (int i = 0; i < accu.Length; i++)
-                accu[i] ^= source[i];
         }
     }
 }

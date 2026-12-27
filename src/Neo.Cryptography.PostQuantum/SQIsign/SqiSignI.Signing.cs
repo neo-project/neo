@@ -92,10 +92,12 @@ namespace Neo.Cryptography.PostQuantum
             try
             {
                 privateKey.CopyTo(encoded);
-                var publicKey = GetPublicKey(encoded);
+                if (!TryReadSigningKey(encoded, out var publicA, out var publicA24, out var publicBasis))
+                    throw new ArgumentException("Expected a Neo-compatible p324_3 private key.", nameof(privateKey));
                 using var signer = new Signer(entropy);
                 byte[] signature = new byte[SignatureBytes];
-                if (!signer.SignMessage(encoded, message, signature) || !Verify(message, publicKey, signature))
+                if (!signer.SignMessage(encoded, message, signature) ||
+                    !VerifyWithPublicBasis(message, encoded[..PublicKeyBytes], publicA, publicA24, in publicBasis, signature))
                     throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
                 return signature;
             }
@@ -167,16 +169,22 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
-        private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey)
+        private static bool TryReadSigningKey(ReadOnlySpan<byte> privateKey, out Fp2 curve, out Fp2 a24, out Basis basis)
         {
+            curve = default;
+            a24 = default;
+            basis = default;
             if (privateKey.Length != PrivateKeyBytes) return false;
 
             var key = privateKey[..PublicKeyBytes];
-            return key[^1] >= 2 && TryReadCurve(key, out var curve) && IsPublicCurve(curve) &&
-                TryPublicBasis(curve, key[^1], out _, out _) &&
+            return key[^1] >= 2 && TryReadCurve(key, out curve) && IsPublicCurve(curve) &&
+                TryPublicBasis(curve, key[^1], out a24, out basis) &&
                 IsSigningIdeal(privateKey.Slice(PublicKeyBytes, IdealBytes)) &&
                 IsSigningBasis(privateKey[(PublicKeyBytes + IdealBytes)..]);
         }
+
+        private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey) =>
+            TryReadSigningKey(privateKey, out _, out _, out _);
 
         private static bool IsSigningIdeal(ReadOnlySpan<byte> ideal)
         {

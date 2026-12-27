@@ -580,28 +580,28 @@ namespace Neo.Cryptography.PostQuantum
 
             private ulong MpAddmul1Raw(scoped Span<ulong> dst, scoped Span<ulong> src, int n, ulong limb)
             {
-                UInt128 carry = (UInt128)0;
+                UInt128 carry = 0;
                 int j = 0;
                 for (; j + 4 <= n; j += 4)
                 {
-                    UInt128 t0 = (UInt128)limb * (UInt128)src[j] + (UInt128)dst[j] + carry;
+                    UInt128 t0 = Math.BigMul(limb, src[j]) + dst[j] + carry;
                     dst[j + 0] = (ulong)t0;
-                    carry = t0 >> (int)64UL;
-                    UInt128 t1 = (UInt128)limb * (UInt128)src[j + 1] + (UInt128)dst[j + 1] + carry;
+                    carry = t0 >> 64;
+                    UInt128 t1 = Math.BigMul(limb, src[j + 1]) + dst[j + 1] + carry;
                     dst[j + 1] = (ulong)t1;
-                    carry = t1 >> (int)64UL;
-                    UInt128 t2 = (UInt128)limb * (UInt128)src[j + 2] + (UInt128)dst[j + 2] + carry;
+                    carry = t1 >> 64;
+                    UInt128 t2 = Math.BigMul(limb, src[j + 2]) + dst[j + 2] + carry;
                     dst[j + 2] = (ulong)t2;
-                    carry = t2 >> (int)64UL;
-                    UInt128 t3 = (UInt128)limb * (UInt128)src[j + 3] + (UInt128)dst[j + 3] + carry;
+                    carry = t2 >> 64;
+                    UInt128 t3 = Math.BigMul(limb, src[j + 3]) + dst[j + 3] + carry;
                     dst[j + 3] = (ulong)t3;
-                    carry = t3 >> (int)64UL;
+                    carry = t3 >> 64;
                 }
                 for (; j < n; j++)
                 {
-                    UInt128 t = (UInt128)limb * (UInt128)src[j] + (UInt128)dst[j] + carry;
+                    UInt128 t = Math.BigMul(limb, src[j]) + dst[j] + carry;
                     dst[j] = (ulong)t;
-                    carry = t >> (int)64UL;
+                    carry = t >> 64;
                 }
                 return (ulong)carry;
             }
@@ -632,19 +632,7 @@ namespace Neo.Cryptography.PostQuantum
                 return 0;
             }
 
-            private uint MpClzDigit(ulong x)
-            {
-                uint c = 0U;
-                for (int bit = 63; bit >= 0; bit--)
-                {
-                    if ((x >> bit & 1UL) != 0)
-                    {
-                        break;
-                    }
-                    c++;
-                }
-                return c;
-            }
+            private uint MpClzDigit(ulong x) => (uint)BitOperations.LeadingZeroCount(x);
 
             private int MpCompare(scoped Span<ulong> a, scoped Span<ulong> b, uint nwords)
             {
@@ -1032,12 +1020,13 @@ namespace Neo.Cryptography.PostQuantum
                     {
                         continue;
                     }
-                    UInt128 carry = (UInt128)0;
+                    ulong ai = a[i];
+                    UInt128 carry = 0;
                     for (int j = j0; j < lb; j++)
                     {
-                        UInt128 sum = (UInt128)a[i] * (UInt128)b[j] + (UInt128)ext[i + j - c0] + carry;
+                        UInt128 sum = Math.BigMul(ai, b[j]) + ext[i + j - c0] + carry;
                         ext[i + j - c0] = (ulong)sum;
-                        carry = sum >> (int)64UL;
+                        carry = sum >> 64;
                     }
                     ext[i + lb - c0] = (ulong)carry;
                 }
@@ -1117,13 +1106,13 @@ namespace Neo.Cryptography.PostQuantum
             {
                 for (int i = 0; i < na; i++)
                 {
-                    UInt128 carry = (UInt128)0;
+                    ulong ai = a[i];
+                    UInt128 carry = 0;
                     for (int j = 0; j < nb; j++)
                     {
-                        UInt128 prod_ij = (UInt128)a[i] * (UInt128)b[j];
-                        UInt128 sum = (UInt128)@out[i + j] + prod_ij + carry;
+                        UInt128 sum = Math.BigMul(ai, b[j]) + @out[i + j] + carry;
                         @out[i + j] = (ulong)sum;
-                        carry = sum >> (int)64UL;
+                        carry = sum >> 64;
                     }
                     @out[i + nb] = (ulong)carry;
                 }
@@ -1757,11 +1746,9 @@ namespace Neo.Cryptography.PostQuantum
 
             private ulong ProbprimeRem2by1PreinvInternal(ulong nh, ulong nl, ulong d, ulong di)
             {
-                UInt128 p = (UInt128)nh * (UInt128)di;
-                ulong qh = (ulong)(p >> (int)64UL);
-                ulong ql = (ulong)p;
+                ulong qh = Math.BigMul(nh, di, out ulong ql);
                 ulong suml = ql + nl;
-                ulong carry = (ulong)(suml < ql ? 1 : 0);
+                ulong carry = suml < ql ? 1UL : 0UL;
                 ql = suml;
                 qh += nh + 1UL + carry;
                 ulong r = nl - qh * d;
@@ -2127,14 +2114,9 @@ namespace Neo.Cryptography.PostQuantum
                 }
                 if (d == 0)
                 {
-                    return l + (int)64UL + 1;
+                    return l + 65;
                 }
-                while (d != 0)
-                {
-                    d >>= 1;
-                    ++l;
-                }
-                return l;
+                return l + (64 - BitOperations.LeadingZeroCount(d));
             }
 
             private int IbzBitsizeCt(ref Ibz a)
@@ -3029,14 +3011,14 @@ namespace Neo.Cryptography.PostQuantum
                 int n2 = (m2.bitlen + 63) / (int)64UL;
                 for (int i = 0; i < n1; i++)
                 {
+                    ulong m1i = m1.limbs[i];
                     ulong carry = 0UL;
                     int n3 = IntMin(n2, 30 - i);
                     for (int j = 0; j < n3; j++)
                     {
-                        UInt128 prod_ij = (UInt128)m1.limbs[i] * (UInt128)m2.limbs[j];
-                        UInt128 sum = prod_ij + (UInt128)res.limbs[i + j] + (UInt128)carry;
+                        UInt128 sum = Math.BigMul(m1i, m2.limbs[j]) + res.limbs[i + j] + carry;
                         res.limbs[i + j] = (ulong)sum;
-                        carry = (ulong)(sum >> (int)64UL);
+                        carry = (ulong)(sum >> 64);
                     }
                     if (i + n2 < 30)
                     {

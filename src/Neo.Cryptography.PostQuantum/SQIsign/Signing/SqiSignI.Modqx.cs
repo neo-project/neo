@@ -252,29 +252,27 @@ namespace Neo.Cryptography.PostQuantum
 
             private void ModqxModmul(scoped Span<ulong> a, scoped Span<ulong> b, scoped Span<ulong> c, scoped Span<ulong> p, ulong ndash, int numwords)
             {
-                int i = default;
-                int j = default;
-                UInt128 t = (UInt128)0;
+                UInt128 t = 0;
                 ulong mask = (1UL << 61) - 1UL;
-                Span<ulong> v = stackalloc ulong[32];
-                v.Clear();
-                for (i = 0; i < numwords; i++)
+                Buffer32<ulong> v = default;
+                for (int i = 0; i < numwords; i++)
                 {
-                    for (j = 0; j < i; j++)
+                    for (int j = 0; j < i; j++)
                     {
-                        t += (UInt128)a[j] * (UInt128)b[i - j] + (UInt128)v[j] * (UInt128)p[i - j];
+                        t += Math.BigMul(a[j], b[i - j]) + Math.BigMul(v[j], p[i - j]);
                     }
-                    t += (UInt128)a[i] * (UInt128)b[0];
-                    v[i] = (ulong)t * ndash & mask;
-                    t += (UInt128)v[i] * (UInt128)p[0];
+                    t += Math.BigMul(a[i], b[0]);
+                    ulong vi = (ulong)t * ndash & mask;
+                    v[i] = vi;
+                    t += Math.BigMul(vi, p[0]);
                     t >>= 61;
                 }
-                for (i = numwords; i < 2 * numwords - 1; i++)
+                for (int i = numwords; i < 2 * numwords - 1; i++)
                 {
                     int jlo = i - numwords + 1;
-                    for (j = jlo; j < numwords; j++)
+                    for (int j = jlo; j < numwords; j++)
                     {
-                        t += (UInt128)a[j] * (UInt128)b[i - j] + (UInt128)v[j] * (UInt128)p[i - j];
+                        t += Math.BigMul(a[j], b[i - j]) + Math.BigMul(v[j], p[i - j]);
                     }
                     c[i - numwords] = (ulong)t & mask;
                     t >>= 61;
@@ -323,54 +321,50 @@ namespace Neo.Cryptography.PostQuantum
 
             private void ModqxModsqr(scoped Span<ulong> a, scoped Span<ulong> c, scoped Span<ulong> p, ulong ndash, int numwords)
             {
-                int i = default;
-                int j = default;
-                int mid = default;
-                UInt128 t = (UInt128)0;
-                UInt128 tot = default;
+                UInt128 t = 0;
                 ulong mask = (1UL << 61) - 1UL;
-                Span<ulong> v = stackalloc ulong[32];
-                v.Clear();
-                for (i = 0; i < numwords; i++)
+                Buffer32<ulong> v = default;
+                for (int i = 0; i < numwords; i++)
                 {
-                    tot = (UInt128)0;
-                    for (j = 0; 2 * j < i; j++)
+                    UInt128 tot = 0;
+                    for (int j = 0; 2 * j < i; j++)
                     {
-                        tot += (UInt128)a[j] * (UInt128)a[i - j];
+                        tot += Math.BigMul(a[j], a[i - j]);
                     }
-                    tot *= (UInt128)2;
+                    tot <<= 1;
                     if ((i & 1) == 0)
                     {
-                        mid = i / 2;
-                        tot += (UInt128)a[mid] * (UInt128)a[mid];
+                        ulong amid = a[i >> 1];
+                        tot += Math.BigMul(amid, amid);
                     }
                     t += tot;
-                    for (j = 0; j < i; j++)
+                    for (int j = 0; j < i; j++)
                     {
-                        t += (UInt128)v[j] * (UInt128)p[i - j];
+                        t += Math.BigMul(v[j], p[i - j]);
                     }
-                    v[i] = (ulong)t * ndash & mask;
-                    t += (UInt128)v[i] * (UInt128)p[0];
+                    ulong vi = (ulong)t * ndash & mask;
+                    v[i] = vi;
+                    t += Math.BigMul(vi, p[0]);
                     t >>= 61;
                 }
-                for (i = numwords; i < 2 * numwords - 1; i++)
+                for (int i = numwords; i < 2 * numwords - 1; i++)
                 {
                     int jlo = i - numwords + 1;
-                    tot = (UInt128)0;
-                    for (j = jlo; 2 * j < i; j++)
+                    UInt128 tot = 0;
+                    for (int j = jlo; 2 * j < i; j++)
                     {
-                        tot += (UInt128)a[j] * (UInt128)a[i - j];
+                        tot += Math.BigMul(a[j], a[i - j]);
                     }
-                    tot *= (UInt128)2;
+                    tot <<= 1;
                     if ((i & 1) == 0)
                     {
-                        mid = i / 2;
-                        tot += (UInt128)a[mid] * (UInt128)a[mid];
+                        ulong amid = a[i >> 1];
+                        tot += Math.BigMul(amid, amid);
                     }
                     t += tot;
-                    for (j = jlo; j < numwords; j++)
+                    for (int j = jlo; j < numwords; j++)
                     {
-                        t += (UInt128)v[j] * (UInt128)p[i - j];
+                        t += Math.BigMul(v[j], p[i - j]);
                     }
                     c[i - numwords] = (ulong)t & mask;
                     t >>= 61;

@@ -20,31 +20,31 @@ namespace Neo.Cryptography.PostQuantum
     {
         private sealed partial class Signer
         {
-            private Buffer13<Buffer3<sbyte>> _mkTSub;
-            private FieldElement _twoInv;
-            private Buffer13<ProbprimeSieveBatch> _probprimeSieveBatches1021;
-            private Buffer1<ProbprimeSieveBatch> _probprimeSieveBatches509;
-            private Buffer10<ProbprimeSieveBatch> _probprimeSieveBatchesCommon;
-            private Buffer171<uint> _qlapotyAggressivePrimes;
-            private Buffer34<uint> _qlapotyJacobiBases;
-            private Ibz _ibzConstOne;
-            private Ibz _ibzConstThree;
-            private Ibz _ibzConstTwo;
-            private Ibz _ibzConstZero;
-            private ExtensionElement _basisE0Px;
-            private ExtensionElement _basisE0Qx;
-            private Ibz _comDegree;
-            private CurveWithEndomorphismRing _curveWithEndomorphisms;
-            private QuatLattice _maxordO0;
-            private FieldElement _one;
-            private QuatAlg _quatalgPinfty;
-            private Ibz _quatPrimeCofactor;
-            private Ibz _secDegree;
-            private Ibz _twoToChallengeBits;
-            private Buffer1<ulong> _pCofactorFor2f;
+            private static Buffer13<Buffer3<sbyte>> _mkTSub;
+            private static FieldElement _twoInv;
+            private static Buffer13<ProbprimeSieveBatch> _probprimeSieveBatches1021;
+            private static Buffer1<ProbprimeSieveBatch> _probprimeSieveBatches509;
+            private static Buffer10<ProbprimeSieveBatch> _probprimeSieveBatchesCommon;
+            private static Buffer171<uint> _qlapotyAggressivePrimes;
+            private static Buffer34<uint> _qlapotyJacobiBases;
+            private static Ibz _ibzConstOne;
+            private static Ibz _ibzConstThree;
+            private static Ibz _ibzConstTwo;
+            private static Ibz _ibzConstZero;
+            private static ExtensionElement _basisE0Px;
+            private static ExtensionElement _basisE0Qx;
+            private static Ibz _comDegree;
+            private static CurveWithEndomorphismRing _curveWithEndomorphisms;
+            private static QuatLattice _maxordO0;
+            private static FieldElement _one;
+            private static QuatAlg _quatalgPinfty;
+            private static Ibz _quatPrimeCofactor;
+            private static Ibz _secDegree;
+            private static Ibz _twoToChallengeBits;
+            private static Buffer1<ulong> _pCofactorFor2f;
 
-            // The arithmetic routines pass buffers by ref. Keep them private to this operation.
-            private void InitializeParameters()
+            // None of the protocol tables are mutated after initialization.
+            static Signer()
             {
                 _mkTSub[0][2] = 1;
                 _mkTSub[1][1] = 1;

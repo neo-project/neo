@@ -36,14 +36,13 @@ namespace Neo.Cryptography.PostQuantum
                 HasChallengeOrder(basis.PmQ, a24) && !basis.PmQ.X.IsZero;
         }
 
-        private static bool TryComputeBases(Fp2 publicA, byte publicHint, Fp2 auxA, byte auxHint,
+        private static bool TryComputeBases(Fp2 publicA, Fp2 a24, in Basis basis, Fp2 auxA, byte auxHint,
             byte challengeHint, UInt128 challenge, BigInteger m00, BigInteger m01, BigInteger m10,
             BigInteger m11, out Fp2 challengeA, out Basis challengeBasis, out Basis auxBasis)
         {
             challengeA = default;
             challengeBasis = auxBasis = default;
-            if (!IsPublicCurve(publicA) || auxA == 2 || auxA == -2 ||
-                !TryPublicBasis(publicA, publicHint, out var a24, out var basis))
+            if (auxA == 2 || auxA == -2)
                 return false;
 
             var kernel = Ladder(basis, challenge, a24);

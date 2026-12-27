@@ -159,7 +159,10 @@ namespace Neo.Cryptography.PostQuantum
                             {
                                 for (int l = 0; l < 2; ++l)
                                 {
-                                    IbzSub(ref mat.m[k][l], ref tmp, ref mat.m[k][l]);
+                                    if (IbzIsZero(((Span<Ibz>)mat.m[k]).Slice(l)) == 0)
+                                    {
+                                        IbzSub(ref mat.m[k][l], ref tmp, ref mat.m[k][l]);
+                                    }
                                 }
                             }
                             return;

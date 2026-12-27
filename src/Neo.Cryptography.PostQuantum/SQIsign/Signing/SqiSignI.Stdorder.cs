@@ -132,7 +132,9 @@ namespace Neo.Cryptography.PostQuantum
                     IbzMul(ref cornacchia_target, ref cornacchia_target, ref _quatalgPinfty.p);
                     IbzSub(ref cornacchia_target, ref n_gamma, ref cornacchia_target);
                     IbzSetBound(new Span<Ibz>(ref cornacchia_target), IbzGetBound(ref n_gamma));
-                    if (IbzProbabPrime(ref cornacchia_target, 64) != 0)
+                    if (((IbzGet(ref cornacchia_target) & 3) == 1 ||
+                        IbzCmp(new Span<Ibz>(ref cornacchia_target), ref _ibzConstTwo) == 0) &&
+                        IbzProbabPrime(ref cornacchia_target, 64) != 0)
                     {
                         found = IbzCornacchiaPrime(ref coeffs.v[0], ref coeffs.v[1], ref cornacchia_target);
                     }
