@@ -10,9 +10,7 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.Cryptography.ECC;
 using Neo.Extensions;
-using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
@@ -122,8 +120,11 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         public void RuntimeLog_InvalidUtf8_Throws()
         {
-            using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
-            Assert.ThrowsExactly<ArgumentException>(() => engine.RuntimeLog([0xFF, 0xFE]));
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_Log, new byte[] { 0xFF, 0xFE });
+            using var engine = TestEngineRunner.CreateWithScript(_snapshot, script.ToArray());
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<ArgumentException>(engine.FaultException.GetBaseException());
         }
 
         [TestMethod]

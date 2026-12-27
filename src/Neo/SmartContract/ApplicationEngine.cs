@@ -83,12 +83,21 @@ namespace Neo.SmartContract
         private List<NotifyEventArgs>? notifications;
         private List<IDisposable>? disposables;
         private readonly Dictionary<UInt160, int> invocationCounter = new();
-        private readonly Dictionary<ExecutionContext, ContractTaskAwaiter> contractTasks = new();
+        private Dictionary<ExecutionContext, ContractTaskAwaiter>? contractTasks;
         // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
         private readonly BigInteger _execFeeFactor;
         // In the unit of datoshi, 1 datoshi = 1e-8 GAS
         internal readonly uint StoragePrice;
-        private byte[] nonceData;
+        private NonceBuffer nonceData;
+
+        // InlineArray repeats the single byte field 16 times inside the engine.
+        // This avoids a separate byte[] allocation even when GetRandom is never called.
+        [InlineArray(16)]
+        private struct NonceBuffer
+        {
+            private byte _element0;
+        }
+
         /// <summary>
         /// Charges VM instruction price prior to opcode execution. Applied before Huyao hardfork.
         /// </summary>
@@ -102,6 +111,15 @@ namespace Neo.SmartContract
         /// Gets or sets the provider used to create the <see cref="ApplicationEngine"/>.
         /// </summary>
         public static IApplicationEngineProvider? Provider { get; set; }
+
+        /// <summary>
+        /// Whether execution has used only stateless operations across all loaded scripts.
+        /// The result can still depend on the input, protocol rules and execution fees.
+        /// </summary>
+        public bool IsStateless { get; private set; } = true;
+
+        private HardforkChecks _hardforkChecks;
+        internal HardforkChecks HardforkChecks => _hardforkChecks;
 
         /// <summary>
         /// Gets the descriptors of all interoperable services available in NEO.
@@ -253,8 +271,10 @@ namespace Neo.SmartContract
                 gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
-            DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable.Clone();
-            nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
+            DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
+            // Without a transaction, all 16 bytes remain zero until the block nonce is mixed in.
+            if (container is Transaction tx)
+                tx.Hash.GetSpan()[..16].CopyTo(nonceData);
 
             if (snapshotCache is null || persistingIndex == 0)
             {
@@ -271,7 +291,10 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
-            if (settings == null || !settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex))
+            // Use the same Huyao decision for the jump table, opcode prices and syscalls.
+            var huyao = settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
+            _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
+            if (!huyao)
                 _preExecuteInstruction = instruction =>
                     AddFee(_execFeeFactor * OpCodePriceTable[(byte)instruction.OpCode], false);
             else
@@ -424,6 +447,7 @@ namespace Neo.SmartContract
             {
                 uint tokenId = instruction.TokenU16;
 
+                app.IsStateless = false;
                 app.ValidateCallFlags(CallFlags.ReadStates | CallFlags.AllowCall);
                 ContractState? contract = app.CurrentContext!.GetState<ExecutionContextState>().Contract;
                 if (contract is null || tokenId >= contract.Nef.Tokens.Length)
@@ -447,6 +471,8 @@ namespace Neo.SmartContract
             if (engine is ApplicationEngine app)
             {
                 var interop = GetInteropDescriptor(instruction.TokenU32);
+                if (app.IsStateless && !interop.IsStateless)
+                    app.IsStateless = false;
 
                 if (interop.Hardfork != null && !app.IsHardforkEnabled(interop.Hardfork.Value))
                 {
@@ -567,7 +593,7 @@ namespace Neo.SmartContract
             var state = contextNew.GetState<ExecutionContextState>();
             state.NativeCallingScriptHash = callingScriptHash;
             ContractTask task = new();
-            contractTasks.Add(contextNew, task.GetAwaiter());
+            (contractTasks ??= []).Add(contextNew, task.GetAwaiter());
             return task;
         }
 
@@ -578,7 +604,7 @@ namespace Neo.SmartContract
             var state = contextNew.GetState<ExecutionContextState>();
             state.NativeCallingScriptHash = callingScriptHash;
             ContractTask<T> task = new();
-            contractTasks.Add(contextNew, task.GetAwaiter());
+            (contractTasks ??= []).Add(contextNew, task.GetAwaiter());
             return task;
         }
 
@@ -611,7 +637,7 @@ namespace Neo.SmartContract
                 }
             }
             Diagnostic?.ContextUnloaded(context);
-            if (contractTasks.Remove(context, out var awaiter))
+            if (contractTasks is not null && contractTasks.Remove(context, out var awaiter))
             {
                 if (UncaughtException is not null)
                     throw new VMUnhandledException(UncaughtException);
@@ -665,6 +691,8 @@ namespace Neo.SmartContract
         {
             // Set default execution context state
             var state = context.GetState<ExecutionContextState>();
+            if (state.Contract is not null)
+                IsStateless = false;
             state.ScriptHash ??= context.Script.ToScriptHash();
             invocationCounter.TryAdd(state.ScriptHash, 1);
             base.LoadContext(context);
@@ -850,9 +878,18 @@ namespace Neo.SmartContract
             ValidateCallFlags(descriptor.RequiredCallFlags);
             AddFemtoGas(GetSysCallPrice(descriptor), false);
 
-            object?[] parameters = new object?[descriptor.Parameters.Count];
-            for (int i = 0; i < parameters.Length; i++)
-                parameters[i] = Convert(Pop(), descriptor.Parameters[i]);
+            int count = descriptor.Parameters.Count;
+            object?[] parameters;
+            if (count == 0)
+            {
+                parameters = [];
+            }
+            else
+            {
+                parameters = new object?[count];
+                for (int i = 0; i < parameters.Length; i++)
+                    parameters[i] = Convert(Pop(), descriptor.Parameters[i]);
+            }
 
             object? returnValue = descriptor.Handler.Invoke(this, parameters);
             if (descriptor.Handler.ReturnType != typeof(void))
@@ -867,7 +904,7 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of femtoGAS.</returns>
         private BigInteger GetSysCallPrice(InteropDescriptor descriptor)
         {
-            return descriptor.GetPrice(IsHardforkEnabled) * _execFeeFactor;
+            return descriptor.GetPrice(this) * _execFeeFactor;
         }
 
         protected override void PreExecuteInstruction(Instruction instruction)
@@ -886,7 +923,7 @@ namespace Neo.SmartContract
         private static Block CreateDummyBlock(IReadOnlyStore snapshot, ProtocolSettings settings)
         {
             UInt256 hash = NativeContract.Ledger.CurrentHash(snapshot);
-            Block currentBlock = NativeContract.Ledger.GetBlock(snapshot, hash)!;
+            Header currentHeader = NativeContract.Ledger.GetHeader(snapshot, hash)!;
             return new Block
             {
                 Header = new Header
@@ -894,9 +931,9 @@ namespace Neo.SmartContract
                     Version = 0,
                     PrevHash = hash,
                     MerkleRoot = new UInt256(),
-                    Timestamp = currentBlock.Timestamp + (uint)snapshot.GetTimePerBlock(settings).TotalMilliseconds,
-                    Index = currentBlock.Index + 1,
-                    NextConsensus = currentBlock.NextConsensus,
+                    Timestamp = currentHeader.Timestamp + (uint)snapshot.GetTimePerBlock(settings).TotalMilliseconds,
+                    Index = currentHeader.Index + 1,
+                    NextConsensus = currentHeader.NextConsensus,
                     Witness = Witness.Empty,
                 },
                 Transactions = [],
@@ -904,6 +941,9 @@ namespace Neo.SmartContract
         }
 
         protected static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, Hardfork? hardfork = null)
+            => Register(name, handler, fixedPrice, requiredCallFlags, stateLess: false, hardfork);
+
+        private static InteropDescriptor Register(string name, string handler, long fixedPrice, CallFlags requiredCallFlags, bool stateLess, Hardfork? hardfork = null)
         {
             var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
             MemberInfo member = (MemberInfo?)typeof(ApplicationEngine).GetMethod(handler, flags)
@@ -925,7 +965,8 @@ namespace Neo.SmartContract
                 Handler = method,
                 Hardfork = hardfork,
                 Prices = prices,
-                RequiredCallFlags = requiredCallFlags
+                RequiredCallFlags = requiredCallFlags,
+                IsStateless = stateLess && (requiredCallFlags & CallFlags.States) == 0
             };
             services ??= [];
             services.Add(descriptor.Hash, descriptor);
@@ -1001,8 +1042,7 @@ namespace Neo.SmartContract
             if (ProtocolSettings == null)
                 return false;
 
-            var persistingIndex = GetPersistingIndex();
-            return PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
+            return _hardforkChecks.GetOrAdd(this, hardfork);
         }
 
         /// <summary>

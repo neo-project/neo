@@ -47,6 +47,29 @@ namespace Neo.UnitTests.IO.Caching
         }
 
         [TestMethod]
+        public void TestEnqueueAfterEmptyCollection()
+        {
+            var queue = new IndexedQueue<int>(Array.Empty<int>());
+
+            queue.Enqueue(42);
+
+            Assert.HasCount(1, queue);
+            Assert.AreEqual(42, queue.Dequeue());
+            Assert.IsEmpty(queue);
+        }
+
+        [TestMethod]
+        public void Enqueue_GrowingWrappedQueue_PreservesOrder()
+        {
+            var queue = new IndexedQueue<int>(new[] { 1, 2, 3 });
+            Assert.AreEqual(1, queue.Dequeue());
+            queue.Enqueue(4);
+            queue.Enqueue(5);
+
+            Assert.AreSequenceEqual(new[] { 2, 3, 4, 5 }, queue.ToArray());
+        }
+
+        [TestMethod]
         public void TestQueue()
         {
             var queue = new IndexedQueue<int>(new int[] { 1, 2, 3 });

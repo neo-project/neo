@@ -9,7 +9,6 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
-using Neo.Extensions;
 using Neo.SmartContract;
 using System;
 using System.Collections.Generic;
@@ -49,12 +48,12 @@ namespace Neo.Persistence
 
         protected override void UpdateInternal(StorageKey key, StorageItem value)
         {
-            _snapshot?.Put(key.ToArray(), value.ToArray());
+            _snapshot?.Put(key.ToArray(), value.Value.ToArray());
         }
 
         protected override void AddInternal(StorageKey key, StorageItem value)
         {
-            _snapshot?.Put(key.ToArray(), value.ToArray());
+            _snapshot?.Put(key.ToArray(), value.Value.ToArray());
         }
 
         protected override void DeleteInternal(StorageKey key)

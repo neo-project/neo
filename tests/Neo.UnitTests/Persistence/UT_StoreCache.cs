@@ -10,12 +10,16 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
+using Neo.Extensions;
 using Neo.Persistence;
 using Neo.Persistence.Providers;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 namespace Neo.UnitTests.Persistence
 {
@@ -28,6 +32,94 @@ namespace Neo.UnitTests.Persistence
             BitConverter.TryWriteBytes(key.AsSpan(0, sizeof(int)), id);
             suffix.CopyTo(key.AsSpan(sizeof(int)));
             return key;
+        }
+
+        [TestMethod]
+        public void AddAndUpdateMatchOriginalSerialization()
+        {
+            StorageItem[] items =
+            [
+                new StorageItem(),
+                new StorageItem { Value = new byte[] { 0, 1, 2, 3 }.AsMemory(1, 2) },
+                new StorageItem(new byte[4096]),
+                new StorageItem(new BigInteger(128)),
+                new StorageItem(new BigInteger(-129)),
+                new StorageItem(new AccountState { Balance = 12345 })
+            ];
+
+            foreach (var item in items)
+            {
+                var key = StorageKey.Create(1, 2);
+                var snapshot = new Mock<IStoreSnapshot>();
+                var writes = new List<byte[]>();
+                snapshot.Setup(s => s.Put(It.IsAny<byte[]>(), It.IsAny<byte[]>()))
+                    .Callback<byte[], byte[]>((k, v) =>
+                    {
+                        Assert.AreSequenceEqual(key.ToArray(), k);
+                        writes.Add(v);
+                    });
+
+                using var cache = new StoreCache(snapshot.Object);
+                cache.Add(key, item);
+                cache.Commit();
+                var expected = item.ToArray();
+                Assert.HasCount(1, writes);
+                Assert.AreSequenceEqual(expected, writes[0]);
+
+                // Replacing a deleted entry commits through UpdateInternal.
+                cache.Delete(key);
+                cache.Add(key, item);
+                Assert.AreEqual(TrackState.Changed, cache.GetChangeSet().Single().Value.State);
+                cache.Commit();
+                Assert.HasCount(2, writes);
+                Assert.AreSequenceEqual(expected, writes[1]);
+            }
+        }
+
+        [TestMethod]
+        public void SnapshotOwnsTheBytesForBothWrites()
+        {
+            var key = StorageKey.Create(1, 2);
+            var snapshot = new Mock<IStoreSnapshot>();
+            var writes = new List<byte[]>();
+            snapshot.Setup(s => s.Put(It.IsAny<byte[]>(), It.IsAny<byte[]>()))
+                .Callback<byte[], byte[]>((_, bytes) => writes.Add(bytes));
+
+            byte[] data = [0, 1, 2, 3];
+            using var cache = new StoreCache(snapshot.Object);
+            cache.Add(key, new StorageItem { Value = data.AsMemory(1, 2) });
+            cache.Commit();
+            data[1] = 4;
+            cache.GetAndChange(key).Value = data.AsMemory(1, 2);
+            cache.Commit();
+            data.AsSpan().Clear();
+            Assert.HasCount(2, writes);
+            Assert.AreSequenceEqual(new byte[] { 1, 2 }, writes[0]);
+            Assert.AreSequenceEqual(new byte[] { 4, 2 }, writes[1]);
+        }
+
+        [TestMethod]
+        public void CommitCopiesOnlyTheValueSliceForAddsAndUpdates()
+        {
+            using var store = new MemoryStore();
+            var key = StorageKey.Create(1, 2);
+            byte[] data = [0, 1, 2, 3];
+            using (var cache = new StoreCache(store.GetSnapshot()))
+            {
+                cache.Add(key, new StorageItem { Value = data.AsMemory(1, 2) });
+                cache.Commit();
+            }
+            data.AsSpan().Clear();
+            Assert.IsTrue(store.TryGet(key.ToArray(), out var added));
+            Assert.AreSequenceEqual(new byte[] { 1, 2 }, added);
+
+            using (var cache = new StoreCache(store.GetSnapshot()))
+            {
+                cache.GetAndChange(key).Set(128);
+                cache.Commit();
+            }
+            Assert.IsTrue(store.TryGet(key.ToArray(), out var updated));
+            Assert.AreSequenceEqual(new byte[] { 0x80, 0 }, updated);
         }
 
         [TestMethod]

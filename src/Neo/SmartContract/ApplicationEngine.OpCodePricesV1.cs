@@ -13,6 +13,7 @@ using Neo.Json;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace Neo.SmartContract
@@ -84,76 +85,75 @@ namespace Neo.SmartContract
 
         private static DynamicPriceTable ComposeDynamicPriceTable()
         {
-            var table = new DynamicPriceTable();
-
-            table[OpCode.APPEND] = AppendGas;
-            table[OpCode.ASSERT] = AssertGas;
-            table[OpCode.ASSERTMSG] = AssertGas;
-            table[OpCode.CAT] = CatGas;
-            table[OpCode.CLEAR] = ClearGas;
-            table[OpCode.CLEARITEMS] = ClearItemsGas;
-            table[OpCode.CONVERT] = ConvertGas;
-            table[OpCode.DROP] = DropGas;
-            table[OpCode.ENDFINALLY] = EndFinallyGas;
-            table[OpCode.HASKEY] = HasKeyGas;
-            table[OpCode.INITSLOT] = InitSlotGas;
-            table[OpCode.INITSSLOT] = InitSlotGas;
-            table[OpCode.ISNULL] = IsNullGas;
-            table[OpCode.ISTYPE] = IsTypeGas;
-            table[OpCode.KEYS] = KeysGas;
-            table[OpCode.LEFT] = SubstrGas;
-            table[OpCode.MEMCPY] = MemcpyGas;
-            table[OpCode.NEWARRAY] = NewArrayGas;
-            table[OpCode.NEWARRAY_T] = NewArrayGas;
-            table[OpCode.NEWBUFFER] = NewBufferGas;
-            table[OpCode.NEWSTRUCT] = NewArrayGas;
-            table[OpCode.NIP] = DropGas;
-            table[OpCode.PACK] = PackGas;
-            table[OpCode.PACKMAP] = PackMapGas;
-            table[OpCode.PACKSTRUCT] = PackGas;
-            table[OpCode.PICKITEM] = PickItemGas;
-            table[OpCode.POPITEM] = PopItemGas;
-            table[OpCode.REMOVE] = RemoveGas;
-            table[OpCode.REVERSEITEMS] = ReverseItemsGas;
-            table[OpCode.REVERSE3] = ReverseGas;
-            table[OpCode.REVERSE4] = ReverseGas;
-            table[OpCode.REVERSEN] = ReverseGas;
-            table[OpCode.RIGHT] = SubstrGas;
-            table[OpCode.ROLL] = RollGas;
-            table[OpCode.ROT] = RollGas;
-            table[OpCode.SETITEM] = SetItemGas;
-            table[OpCode.SIZE] = SizeGas;
-            table[OpCode.STSFLD0] = StGas;
-            table[OpCode.STSFLD1] = StGas;
-            table[OpCode.STSFLD2] = StGas;
-            table[OpCode.STSFLD3] = StGas;
-            table[OpCode.STSFLD4] = StGas;
-            table[OpCode.STSFLD5] = StGas;
-            table[OpCode.STSFLD6] = StGas;
-            table[OpCode.STSFLD] = StGas;
-            table[OpCode.STLOC0] = StGas;
-            table[OpCode.STLOC1] = StGas;
-            table[OpCode.STLOC2] = StGas;
-            table[OpCode.STLOC3] = StGas;
-            table[OpCode.STLOC4] = StGas;
-            table[OpCode.STLOC5] = StGas;
-            table[OpCode.STLOC6] = StGas;
-            table[OpCode.STLOC] = StGas;
-            table[OpCode.STARG0] = StGas;
-            table[OpCode.STARG1] = StGas;
-            table[OpCode.STARG2] = StGas;
-            table[OpCode.STARG3] = StGas;
-            table[OpCode.STARG4] = StGas;
-            table[OpCode.STARG5] = StGas;
-            table[OpCode.STARG6] = StGas;
-            table[OpCode.STARG] = StGas;
-            table[OpCode.SUBSTR] = SubstrGas;
-            table[OpCode.THROW] = ThrowGas;
-            table[OpCode.UNPACK] = UnpackGas;
-            table[OpCode.VALUES] = ValuesGas;
-            table[OpCode.XDROP] = XDropGas;
-
-            return table;
+            return new DynamicPriceTable(new Dictionary<OpCode, DynamicPriceTable.PriceFunc?>
+            {
+                [OpCode.APPEND] = AppendGas,
+                [OpCode.ASSERT] = AssertGas,
+                [OpCode.ASSERTMSG] = AssertGas,
+                [OpCode.CAT] = CatGas,
+                [OpCode.CLEAR] = ClearGas,
+                [OpCode.CLEARITEMS] = ClearItemsGas,
+                [OpCode.CONVERT] = ConvertGas,
+                [OpCode.DROP] = DropGas,
+                [OpCode.ENDFINALLY] = EndFinallyGas,
+                [OpCode.HASKEY] = HasKeyGas,
+                [OpCode.INITSLOT] = InitSlotGas,
+                [OpCode.INITSSLOT] = InitSlotGas,
+                [OpCode.ISNULL] = IsNullGas,
+                [OpCode.ISTYPE] = IsTypeGas,
+                [OpCode.KEYS] = KeysGas,
+                [OpCode.LEFT] = SubstrGas,
+                [OpCode.MEMCPY] = MemcpyGas,
+                [OpCode.NEWARRAY] = NewArrayGas,
+                [OpCode.NEWARRAY_T] = NewArrayGas,
+                [OpCode.NEWBUFFER] = NewBufferGas,
+                [OpCode.NEWSTRUCT] = NewArrayGas,
+                [OpCode.NIP] = DropGas,
+                [OpCode.PACK] = PackGas,
+                [OpCode.PACKMAP] = PackMapGas,
+                [OpCode.PACKSTRUCT] = PackGas,
+                [OpCode.PICKITEM] = PickItemGas,
+                [OpCode.POPITEM] = PopItemGas,
+                [OpCode.REMOVE] = RemoveGas,
+                [OpCode.REVERSEITEMS] = ReverseItemsGas,
+                [OpCode.REVERSE3] = ReverseGas,
+                [OpCode.REVERSE4] = ReverseGas,
+                [OpCode.REVERSEN] = ReverseGas,
+                [OpCode.RIGHT] = SubstrGas,
+                [OpCode.ROLL] = RollGas,
+                [OpCode.ROT] = RollGas,
+                [OpCode.SETITEM] = SetItemGas,
+                [OpCode.SIZE] = SizeGas,
+                [OpCode.STSFLD0] = StGas,
+                [OpCode.STSFLD1] = StGas,
+                [OpCode.STSFLD2] = StGas,
+                [OpCode.STSFLD3] = StGas,
+                [OpCode.STSFLD4] = StGas,
+                [OpCode.STSFLD5] = StGas,
+                [OpCode.STSFLD6] = StGas,
+                [OpCode.STSFLD] = StGas,
+                [OpCode.STLOC0] = StGas,
+                [OpCode.STLOC1] = StGas,
+                [OpCode.STLOC2] = StGas,
+                [OpCode.STLOC3] = StGas,
+                [OpCode.STLOC4] = StGas,
+                [OpCode.STLOC5] = StGas,
+                [OpCode.STLOC6] = StGas,
+                [OpCode.STLOC] = StGas,
+                [OpCode.STARG0] = StGas,
+                [OpCode.STARG1] = StGas,
+                [OpCode.STARG2] = StGas,
+                [OpCode.STARG3] = StGas,
+                [OpCode.STARG4] = StGas,
+                [OpCode.STARG5] = StGas,
+                [OpCode.STARG6] = StGas,
+                [OpCode.STARG] = StGas,
+                [OpCode.SUBSTR] = SubstrGas,
+                [OpCode.THROW] = ThrowGas,
+                [OpCode.UNPACK] = UnpackGas,
+                [OpCode.VALUES] = ValuesGas,
+                [OpCode.XDROP] = XDropGas,
+            });
         }
 
         /// <summary>

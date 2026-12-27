@@ -51,7 +51,7 @@ namespace Neo.SmartContract.Native
                 State = VMState.NONE
             }).ToArray();
             engine.SnapshotCache.Add(CreateStorageKey(Prefix_BlockHash, engine.PersistingBlock.Index), new StorageItem(engine.PersistingBlock.Hash.ToArray()));
-            engine.SnapshotCache.Add(CreateStorageKey(Prefix_Block, engine.PersistingBlock.Hash), new StorageItem(TrimmedBlock.Create(engine.PersistingBlock).ToArray()));
+            engine.SnapshotCache.Add(CreateStorageKey(Prefix_Block, engine.PersistingBlock.Hash), new StorageItem(TrimmedBlock.Serialize(engine.PersistingBlock)));
             foreach (TransactionState tx in transactions)
             {
                 // It's possible that there are previously saved malicious conflict records for this transaction.
@@ -60,14 +60,13 @@ namespace Neo.SmartContract.Native
                     .FromReplica(new StorageItem(tx));
 
                 // Store transaction's conflicits.
-                var conflictingSigners = tx.Transaction.Signers.Select(s => s.Account);
                 foreach (var attr in tx.Transaction.GetAttributes<Conflicts>())
                 {
                     engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Transaction, attr.Hash), () => new StorageItem(new TransactionState()))
                         .FromReplica(new StorageItem(new TransactionState() { BlockIndex = engine.PersistingBlock.Index }));
-                    foreach (var signer in conflictingSigners)
+                    foreach (var signer in tx.Transaction.Signers)
                     {
-                        engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Transaction, attr.Hash, signer), () => new StorageItem(new TransactionState()))
+                        engine.SnapshotCache.GetAndChange(CreateStorageKey(Prefix_Transaction, attr.Hash, signer.Account), () => new StorageItem(new TransactionState()))
                             .FromReplica(new StorageItem(new TransactionState() { BlockIndex = engine.PersistingBlock.Index }));
                     }
                 }
@@ -115,7 +114,7 @@ namespace Neo.SmartContract.Native
             ArgumentNullException.ThrowIfNull(snapshot);
 
             if (!snapshot.TryGet(_lastHeaderWithScript, out var item)) return null;
-            return GetTrimmedBlock(snapshot, new UInt256(item.Value.Span))?.Header;
+            return GetHeader(snapshot, new UInt256(item.Value.Span));
         }
 
         /// <summary>
@@ -274,13 +273,13 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private TrimmedBlock? GetBlock(ApplicationEngine engine, byte[] indexOrHash)
+        private TrimmedBlock? GetBlock(ApplicationEngine engine, ReadOnlyMemory<byte> indexOrHash)
         {
             UInt256? hash;
             if (indexOrHash.Length < UInt256.Length)
-                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(indexOrHash));
+                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(indexOrHash.Span));
             else if (indexOrHash.Length == UInt256.Length)
-                hash = new UInt256(indexOrHash);
+                hash = new UInt256(indexOrHash.Span);
             else
                 throw new ArgumentException($"Invalid indexOrHash length: {indexOrHash.Length}", nameof(indexOrHash));
             if (hash is null) return null;
@@ -327,7 +326,31 @@ namespace Neo.SmartContract.Native
         /// <returns>The block header with the specified hash.</returns>
         public Header? GetHeader(IReadOnlyStore snapshot, UInt256 hash)
         {
-            return GetTrimmedBlock(snapshot, hash)?.Header;
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            // TrimmedBlock serializes the header first, followed by the transaction hashes.
+            var key = CreateStorageKey(Prefix_Block, hash);
+            if (snapshot.TryGet(key, out var item))
+                return item.Value.AsSerializable<Header>();
+            return null;
+        }
+
+        /// <summary>
+        /// Reads only the next consensus address from a persisted block header.
+        /// </summary>
+        internal UInt160? GetHeaderNextConsensus(IReadOnlyStore snapshot, UInt256 hash)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            var key = CreateStorageKey(Prefix_Block, hash);
+            if (snapshot.TryGet(key, out var item))
+            {
+                var data = item.Value;
+                if (data.Length < Header.NextConsensusOffset + UInt160.Length)
+                    throw new FormatException("Incomplete next consensus address in block header.");
+                return data.Slice(Header.NextConsensusOffset, UInt160.Length).AsSerializable<UInt160>();
+            }
+            return null;
         }
 
         /// <summary>
@@ -402,13 +425,13 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 16, RequiredCallFlags = CallFlags.ReadStates)]
-        private Transaction? GetTransactionFromBlock(ApplicationEngine engine, byte[] blockIndexOrHash, int txIndex)
+        private Transaction? GetTransactionFromBlock(ApplicationEngine engine, ReadOnlyMemory<byte> blockIndexOrHash, int txIndex)
         {
             UInt256? hash;
             if (blockIndexOrHash.Length < UInt256.Length)
-                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(blockIndexOrHash));
+                hash = GetBlockHash(engine.SnapshotCache, (uint)new BigInteger(blockIndexOrHash.Span));
             else if (blockIndexOrHash.Length == UInt256.Length)
-                hash = new UInt256(blockIndexOrHash);
+                hash = new UInt256(blockIndexOrHash.Span);
             else
                 throw new ArgumentException($"Invalid blockIndexOrHash length: {blockIndexOrHash.Length}", nameof(blockIndexOrHash));
             if (hash is null) return null;

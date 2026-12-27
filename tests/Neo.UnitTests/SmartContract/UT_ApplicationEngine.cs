@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
@@ -30,6 +31,131 @@ namespace Neo.UnitTests.SmartContract
     public partial class UT_ApplicationEngine
     {
         private string eventName = null;
+
+        private sealed class CountingCache(DataCache inner) : ClonedCache(inner)
+        {
+            public int Reads { get; private set; }
+
+            protected override StorageItem TryGetInternal(StorageKey key)
+            {
+                Reads++;
+                return base.TryGetInternal(key);
+            }
+        }
+
+        [TestMethod]
+        public void HuyaoUsesOpcodeSettingsEvenWhenPolicyEntryIsMissing()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            snapshot.Delete(StorageKey.Create(NativeContract.Policy.Id, 25, "Huyao"u8));
+            var settings = TestProtocolSettings.Default;
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings);
+            var index = engine.GetPersistingIndex();
+            Assert.IsTrue(settings.IsHardforkEnabled(Hardfork.HF_Huyao, index));
+            Assert.IsFalse(PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Huyao, index));
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
+        }
+
+        [TestMethod]
+        public void ReusesMissingHardforkAcrossContexts()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var cache = new CountingCache(snapshot);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, cache, settings: TestProtocolSettings.Default);
+            var reads = cache.Reads;
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(reads, cache.Reads);
+
+            var contract = TestUtils.GetContract([(byte)OpCode.RET]);
+            engine.LoadScript(contract.Script, configureState: state => state.Contract = contract);
+            Assert.IsFalse(engine.IsStateless);
+            reads = cache.Reads;
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(reads, cache.Reads);
+        }
+
+        [TestMethod]
+        public void HardforkChecksCanRecordHighestDefinedHardforkWithoutOverflow()
+        {
+            var latest = Enum.GetValues<Hardfork>()[^1];
+            var settings = TestProtocolSettings.Default;
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var index = NativeContract.Ledger.CurrentIndex(snapshot) + 1;
+            var enabled = PolicyContract.IsHardforkEnabled(settings, snapshot, latest, index);
+            var checks = new HardforkChecks();
+            var opposite = checks;
+
+            checks.Record(latest, enabled);
+            opposite.Record(latest, !enabled);
+            var current = new HardforkChecks();
+            Assert.IsTrue(checks.Matches(settings, snapshot, index, ref current), $"HardforkChecks cannot represent {latest} ({(int)latest}).");
+            Assert.IsFalse(opposite.Matches(settings, snapshot, index, ref current), $"HardforkChecks ignored {latest}.");
+        }
+
+        [TestMethod]
+        public void HardforkChecksRejectOverflowWithoutWrapping()
+        {
+            var checks = new HardforkChecks();
+            checks.Record((Hardfork)byte.MaxValue, true);
+            checks.Record(Hardfork.HF_Huyao, true);
+            Assert.IsFalse(checks.IsValid);
+        }
+
+        [TestMethod]
+        [DataRow(TriggerType.Application)]
+        [DataRow(TriggerType.Verification)]
+        public void IsStatelessDoesNotRequireATransaction(TriggerType trigger)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            using var engine = ApplicationEngine.Create(trigger, null, snapshot, settings: TestProtocolSettings.Default);
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsTrue(engine.IsStateless);
+        }
+
+        [TestMethod]
+        public void IsStatelessTracksContractsConfiguredByLoadScript()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Verification, null, snapshot, settings: TestProtocolSettings.Default);
+            var contract = TestUtils.GetContract([(byte)OpCode.PUSH1]);
+
+            engine.LoadScript(contract.Script, configureState: state => state.Contract = contract);
+            Assert.IsFalse(engine.IsStateless);
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+        }
+
+        [TestMethod]
+        public void IsStatelessTracksStorageAccessAcrossContexts()
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            using var read = new ScriptBuilder();
+            read.EmitSysCall(ApplicationEngine.System_Storage_GetReadOnlyContext);
+            read.Emit(OpCode.DROP);
+            var contract = TestUtils.GetContract(read.ToArray());
+            snapshot.AddContract(contract.Hash, contract);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var script = new ScriptBuilder();
+            script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
+            engine.LoadScript(script.ToArray());
+            engine.LoadScript(read.ToArray());
+            Assert.IsTrue(engine.IsStateless);
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsFalse(engine.IsStateless);
+        }
+
+        [TestMethod]
+        public void StatefulSyscallsAreNeverClassifiedAsStateless()
+        {
+            foreach (var service in ApplicationEngine.Services.Values)
+                if ((service.RequiredCallFlags & CallFlags.States) != 0)
+                    Assert.IsFalse(service.IsStateless, service.Name);
+            Assert.IsFalse(ApplicationEngine.System_Runtime_CheckWitness.IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Contract_CallNative.IsStateless);
+        }
 
         [TestMethod]
         [DataRow(false)]

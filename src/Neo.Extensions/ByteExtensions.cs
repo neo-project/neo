@@ -12,34 +12,51 @@
 using System;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 
 namespace Neo.Extensions
 {
     public static class ByteExtensions
     {
-        private const int DefaultXxHash3Seed = 40343;
+        private static readonly long s_xxHash3Seed = BitConverter.ToInt64(RandomNumberGenerator.GetBytes(sizeof(long)));
         private const string s_hexChars = "0123456789abcdef";
 
         /// <summary>
-        /// Computes the 32-bit hash value for the specified byte array using the xxhash3 algorithm.
+        /// Computes a 32-bit hash code using XXH3 with the per-process seed.
         /// </summary>
         /// <param name="value">The input to compute the hash code for.</param>
-        /// <param name="seed">The seed used by the xxhash3 algorithm.</param>
         /// <returns>The computed hash code.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int XxHash3_32(this ReadOnlySpan<byte> value, long seed = DefaultXxHash3Seed)
+        public static int XxHash3_32(this ReadOnlySpan<byte> value) => value.XxHash3_32(s_xxHash3Seed);
+
+        /// <summary>
+        /// Computes a 32-bit hash code using XXH3 with the specified seed.
+        /// </summary>
+        /// <param name="value">The input to compute the hash code for.</param>
+        /// <param name="seed">The seed used by XXH3.</param>
+        /// <returns>The computed hash code.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int XxHash3_32(this ReadOnlySpan<byte> value, long seed)
         {
             return HashCode.Combine(XxHash3.HashToUInt64(value, seed));
         }
 
         /// <summary>
-        /// Computes the 32-bit hash value for the specified byte array using the xxhash3 algorithm.
+        /// Computes a 32-bit hash code using XXH3 with the per-process seed.
         /// </summary>
         /// <param name="value">The input to compute the hash code for.</param>
-        /// <param name="seed">The seed used by the xxhash3 algorithm.</param>
         /// <returns>The computed hash code.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int XxHash3_32(this byte[] value, long seed = DefaultXxHash3Seed)
+        public static int XxHash3_32(this byte[] value) => XxHash3_32(value.AsSpan());
+
+        /// <summary>
+        /// Computes a 32-bit hash code using XXH3 with the specified seed.
+        /// </summary>
+        /// <param name="value">The input to compute the hash code for.</param>
+        /// <param name="seed">The seed used by XXH3.</param>
+        /// <returns>The computed hash code.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int XxHash3_32(this byte[] value, long seed)
         {
             return XxHash3_32(value.AsSpan(), seed);
         }

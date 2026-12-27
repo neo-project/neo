@@ -188,13 +188,13 @@ namespace Neo.Network.P2P
             int count = payload.Count < 0 || payload.Count > InvPayload.MaxHashesCount ? InvPayload.MaxHashesCount : payload.Count;
             var snapshot = _system.StoreView;
             UInt256? hash = payload.HashStart;
-            TrimmedBlock? state = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash);
-            if (state == null) return;
+            Header? header = NativeContract.Ledger.GetHeader(snapshot, hash);
+            if (header == null) return;
             uint currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             List<UInt256> hashes = new();
             for (uint i = 1; i <= count; i++)
             {
-                uint index = state.Index + i;
+                uint index = header.Index + i;
                 if (index > currentHeight)
                     break;
                 hash = NativeContract.Ledger.GetBlockHash(snapshot, index);
@@ -306,18 +306,32 @@ namespace Neo.Network.P2P
         private void OnGetHeadersMessageReceived(GetBlockByIndexPayload payload)
         {
             var snapshot = _system.StoreView;
-            if (payload.IndexStart > NativeContract.Ledger.CurrentIndex(snapshot)) return;
+            var currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
+            if (payload.IndexStart > currentHeight) return;
             var headers = new List<Header>();
             uint count = payload.Count == -1 ? HeadersPayload.MaxHeadersCount : (uint)payload.Count;
+            bool? iaraKnownActive = null;
             for (uint i = 0; i < count; i++)
             {
                 uint index = payload.IndexStart + i;
-                Header? header = _system.HeaderCache[index];
-                if (header == null)
+                Header? header;
+                if (index <= currentHeight)
                 {
                     header = NativeContract.Ledger.GetHeader(snapshot, index);
-                    if (header == null) break;
                 }
+                else
+                {
+                    header = _system.HeaderCache[index];
+                    if (header != null && header.Witness.ExceedsLegacyScriptLimits())
+                    {
+                        // Until HF_Iara is active at the next persisted height, an unpersisted block
+                        // can still postpone or reschedule it, so cached headers above the legacy
+                        // witness limits must not be served yet.
+                        iaraKnownActive ??= PolicyContract.IsHardforkEnabled(_system.Settings, snapshot, Hardfork.HF_Iara, currentHeight + 1);
+                        if (!iaraKnownActive.Value) break;
+                    }
+                }
+                if (header == null) break;
                 headers.Add(header);
             }
             if (headers.Count == 0) return;

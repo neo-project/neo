@@ -10,7 +10,6 @@
 // modifications are permitted.
 
 using Neo.Extensions;
-using Neo.VM;
 using Neo.VM.Types;
 
 namespace Neo.SmartContract.Native

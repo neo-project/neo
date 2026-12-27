@@ -15,7 +15,6 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract.Iterators;
-using Neo.SmartContract.Manifest;
 using Neo.VM.Types;
 using System;
 using System.Collections.Immutable;
@@ -135,7 +134,8 @@ namespace Neo.SmartContract.Native
             "contract", ContractParameterType.Hash160,
             "method", ContractParameterType.String,
             "argCount", ContractParameterType.Integer,
-            "fee", ContractParameterType.Any
+            "fee", ContractParameterType.Any,
+            deprecatedIn: Hardfork.HF_Iara
         )]
         [ContractEvent(Hardfork.HF_Faun, 2, name: RecoveredFundEventName, "account", ContractParameterType.Hash160)]
         [ContractEvent(Hardfork.HF_Huyao, 3, name: HardforkActivationScheduledEventName,

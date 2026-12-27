@@ -90,15 +90,17 @@ namespace Neo.Network.P2P.Payloads
             }
         }
 
-        public int Size =>
+        internal const int NextConsensusOffset =
             sizeof(uint) +      // Version
             UInt256.Length +    // PrevHash
             UInt256.Length +    // MerkleRoot
             sizeof(ulong) +     // Timestamp
             sizeof(ulong) +     // Nonce
             sizeof(uint) +      // Index
-            sizeof(byte) +      // PrimaryIndex
-            UInt160.Length +    // NextConsensus
+            sizeof(byte);       // PrimaryIndex
+
+        public int Size =>
+            NextConsensusOffset + UInt160.Length +
             (Witness is null ? 1 : 1 + Witness.Size); // Witness, cannot be null for valid header
 
         Witness[] IVerifiable.Witnesses
@@ -158,9 +160,9 @@ namespace Neo.Network.P2P.Payloads
         UInt160[] IVerifiable.GetScriptHashesForVerifying(DataCache snapshot)
         {
             if (PrevHash == UInt256.Zero) return [Witness.ScriptHash];
-            var prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)
+            var nextConsensus = NativeContract.Ledger.GetHeaderNextConsensus(snapshot, PrevHash)
                 ?? throw new InvalidOperationException($"Block {PrevHash} was not found");
-            return [prev.Header.NextConsensus];
+            return [nextConsensus];
         }
 
         public void Serialize(BinaryWriter writer)
@@ -211,10 +213,10 @@ namespace Neo.Network.P2P.Payloads
         /// <returns><see langword="true"/> if the header is valid; otherwise, <see langword="false"/>.</returns>
         internal bool Verify(ProtocolSettings settings, DataCache snapshot)
         {
-            TrimmedBlock? prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash);
+            Header? prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null) return false;
-            if (!VerifyUnsigned(settings, prev.Header)) return false;
-            return VerifyWitness(settings, snapshot, prev.Header, null);
+            if (!VerifyUnsigned(settings, prev)) return false;
+            return VerifyWitness(settings, snapshot, prev, null);
         }
 
         /// <summary>
@@ -245,7 +247,7 @@ namespace Neo.Network.P2P.Payloads
         internal bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, HeaderCache? headerCache, long datoshi = MaxVerificationGas)
         {
             Header? prev = headerCache?[Index - 1];
-            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null || prev.Hash != PrevHash) return false;
             return VerifyWitness(settings, snapshot, prev, headerCache, datoshi);
         }
@@ -272,7 +274,7 @@ namespace Neo.Network.P2P.Payloads
         internal bool IsWitnessInvalid(ProtocolSettings settings, DataCache snapshot, HeaderCache headerCache)
         {
             Header? prev = headerCache.Last;
-            if (prev is null) prev = NativeContract.Ledger.GetTrimmedBlock(snapshot, PrevHash)?.Header;
+            if (prev is null) prev = NativeContract.Ledger.GetHeader(snapshot, PrevHash);
             if (prev is null) return false;
             if (!VerifyUnsigned(settings, prev)) return false;
             return !VerifyWitness(settings, snapshot, prev, headerCache);
@@ -299,17 +301,29 @@ namespace Neo.Network.P2P.Payloads
         private bool VerifyWitness(ProtocolSettings settings, DataCache snapshot, Header prev, HeaderCache? headerCache, long datoshi = MaxVerificationGas)
         {
             if (Witness is null) return false;
+            // The absolute ceilings hold in every hardfork state, even for a header built in memory whose parent
+            // is not persisted yet: the deserializer reads up to them, so a witness over them is never acceptable.
+            if (Witness.ExceedsScriptLimits()) return false;
+            // Before HF_Iara the witness has to stay within the limits an unupgraded node deserializes, or
+            // accepting one would split the chain. The hardfork state can only be judged when the parent is
+            // already persisted, which is exactly when it is not held by the header cache: while it is, an
+            // unpersisted block can still schedule or reschedule HF_Iara, so the legacy gate is deferred to the
+            // persist loop, which checks the header witness against the state at the persist height.
+            if (headerCache?[Index - 1] is null
+                && !PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, Index)
+                && Witness.ExceedsLegacyScriptLimits())
+                return false;
             if (Version == 0)
                 return this.VerifyWitness(settings, snapshot, prev.NextConsensus, Witness, datoshi, out _);
 
-            Header? prevPrev = headerCache?[Index - 2];
-            if (prevPrev is null || prevPrev.Hash != prev.PrevHash)
-                prevPrev = NativeContract.Ledger.GetTrimmedBlock(snapshot, prev.PrevHash)?.Header;
+            UInt160? previousConsensus = headerCache?[Index - 2] is Header prevPrev && prevPrev.Hash == prev.PrevHash
+                ? prevPrev.NextConsensus
+                : NativeContract.Ledger.GetHeaderNextConsensus(snapshot, prev.PrevHash);
 
             // The first version 1 block carries the script, and so does the first block signed by a new
             // validator set: the consensus nodes of the block before it are not the ones of the block before that.
             bool carriesTheScript = prev.Version == 0
-                || (prevPrev is not null && prevPrev.NextConsensus != prev.NextConsensus);
+                || (previousConsensus is not null && previousConsensus != prev.NextConsensus);
             if (carriesTheScript)
             {
                 if (Witness.VerificationScript.IsEmpty) return false;
@@ -387,7 +401,7 @@ namespace Neo.Network.P2P.Payloads
         /// <returns>The verification script, or <see langword="null"/> when no header carries one for it.</returns>
         private static ReadOnlyMemory<byte>? FindPersistedVerificationScript(DataCache snapshot, UInt256 hash, UInt160 scriptHash)
         {
-            for (Header? current = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash)?.Header; current is not null; current = NativeContract.Ledger.GetTrimmedBlock(snapshot, current.PrevHash)?.Header)
+            for (Header? current = NativeContract.Ledger.GetHeader(snapshot, hash); current is not null; current = NativeContract.Ledger.GetHeader(snapshot, current.PrevHash))
             {
                 if (!current.Witness.VerificationScript.IsEmpty)
                     return ScriptFor(current, scriptHash);

@@ -10,7 +10,6 @@
 // modifications are permitted.
 
 using Neo.Extensions;
-using Neo.VM;
 using Neo.VM.Types;
 using Array = Neo.VM.Types.Array;
 

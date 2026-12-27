@@ -10,12 +10,13 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.VM;
-using System.Reflection;
+using System.Numerics;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -58,9 +59,14 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestInitNonce()
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void TestInitNonce(bool withTransaction, bool withBlock)
         {
-            var block = new Block
+            var tx = withTransaction ? TestUtils.GetTransaction(UInt160.Zero) : null;
+            var block = withBlock ? new Block
             {
                 Header = new()
                 {
@@ -71,15 +77,36 @@ namespace Neo.UnitTests.SmartContract
                     Witness = null!
                 },
                 Transactions = []
+            } : null;
+            using var app = new TestEngine(TriggerType.Application,
+                tx, null, block, TestProtocolSettings.Default, 1_00000000, null, null);
+
+            var nonce = withBlock ? "08070605040302010000000000000000".HexToBytes() : new byte[16];
+            if (tx is not null)
+            {
+                var hash = tx.Hash.GetSpan();
+                for (int i = 0; i < nonce.Length; i++)
+                    nonce[i] ^= hash[i];
+            }
+            var expected = nonce.Murmur128(TestProtocolSettings.Default.Network);
+            Assert.AreEqual(new BigInteger(expected, isUnsigned: true), app.GetRandom());
+        }
+
+        [TestMethod]
+        public void GetRandomBeforeAspidocheloneUsesPreviousResultAsNonce()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.Clear().Add(Hardfork.HF_Aspidochelone, 1)
             };
             using var app = new TestEngine(TriggerType.Application,
-                null, null, block, TestProtocolSettings.Default, 0, null, null);
+                null, null, null, settings, 1_00000000, null, null);
+            Assert.IsFalse(app.IsHardforkEnabled(Hardfork.HF_Aspidochelone));
 
-            var nonceData = typeof(ApplicationEngine)
-                .GetField("nonceData", BindingFlags.NonPublic | BindingFlags.Instance)
-                .GetValue(app) as byte[];
-            Assert.IsNotNull(nonceData);
-            Assert.AreEqual("08070605040302010000000000000000", nonceData.ToHexString());
+            var first = new byte[16].Murmur128(settings.Network);
+            var second = first.Murmur128(settings.Network);
+            Assert.AreEqual(new BigInteger(first, isUnsigned: true), app.GetRandom());
+            Assert.AreEqual(new BigInteger(second, isUnsigned: true), app.GetRandom());
         }
 
         class TestProvider : IApplicationEngineProvider

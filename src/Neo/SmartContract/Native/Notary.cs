@@ -46,7 +46,7 @@ namespace Neo.SmartContract.Native
 
         internal Notary() : base() { }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_Echidna, Hardfork.HF_Faun]; // supported standards update at Faun.
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Echidna, Hardfork.HF_Faun]; // Supported standards update at Faun.
 
         internal override ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardfork)
         {
@@ -156,9 +156,7 @@ namespace Neo.SmartContract.Native
 
             var to = from;
             if (!additionalParams[0].IsNull)
-                to = engine.IsHardforkEnabled(Hardfork.HF_Huyao)
-                    ? new UInt160(additionalParams[0].GetSpan())
-                    : additionalParams[0].GetSpan().ToArray().AsSerializable<UInt160>();
+                to = new UInt160(additionalParams[0].GetSpan());
 
             var till = (uint)additionalParams[1].GetInteger();
             var tx = (Transaction)engine.ScriptContainer!;

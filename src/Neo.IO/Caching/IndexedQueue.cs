@@ -92,7 +92,7 @@ namespace Neo.IO.Caching
         {
             if (_array.Length == _count)
             {
-                var newSize = _array.Length * GrowthFactor;
+                var newSize = _array.Length == 0 ? DefaultCapacity : _array.Length * GrowthFactor;
                 if (_head == 0)
                 {
                     Array.Resize(ref _array, newSize);

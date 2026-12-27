@@ -11,7 +11,6 @@
 
 // Adapted from the SQIsign reference implementation (Apache-2.0). See THIRD-PARTY-NOTICES.txt.
 
-using Org.BouncyCastle.Crypto.Digests;
 using System;
 using System.Buffers.Binary;
 using System.Numerics;
@@ -58,7 +57,7 @@ namespace Neo.Cryptography.PostQuantum
             encoded.Clear();
             commitmentA.Re.TryWriteBytes(encoded[..FieldBytes], out _, isUnsigned: true);
             commitmentA.Im.TryWriteBytes(encoded[FieldBytes..], out _, isUnsigned: true);
-            var hash = new ShakeDigest(256);
+            var hash = ShakePool.RentShake256();
             hash.BlockUpdate("SQI"u8);
             hash.BlockUpdate(publicKey);
             hash.BlockUpdate(encoded);

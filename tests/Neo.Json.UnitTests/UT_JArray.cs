@@ -62,6 +62,27 @@ namespace Neo.Json.UnitTests
         }
 
         [TestMethod]
+        public void ConstructorMaterializesProjectionOnceAndPreservesNulls()
+        {
+            JToken[] source = [alice, null, bob];
+            int calls = 0;
+            var array = new JArray(source.Select(token =>
+            {
+                calls++;
+                return token;
+            }));
+
+            Assert.AreEqual(3, calls);
+            source[0] = bob;
+            Assert.AreSame(alice, array[0]);
+            Assert.IsNull(array[1]);
+            Assert.AreSame(bob, array[2]);
+            array.Clear();
+            Assert.AreSame(bob, source[0]);
+            Assert.AreEqual(3, calls);
+        }
+
+        [TestMethod]
         public void TestAdd()
         {
             var jArray = new JArray

@@ -11,7 +11,6 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.SmartContract.Native;
-using Neo.VM.Types;
 using Array = Neo.VM.Types.Array;
 
 namespace Neo.UnitTests.SmartContract.Native

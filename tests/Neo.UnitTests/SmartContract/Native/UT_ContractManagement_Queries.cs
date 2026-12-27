@@ -19,7 +19,9 @@ using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.VM.Types;
+using System;
 using System.Numerics;
+using Boolean = Neo.VM.Types.Boolean;
 
 namespace Neo.UnitTests.SmartContract.Native
 {
@@ -27,6 +29,28 @@ namespace Neo.UnitTests.SmartContract.Native
     public class UT_ContractManagement_Queries
     {
         private DataCache _snapshot;
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Deploy_LoadsScriptFromSerializedStateFromIara(bool iara)
+        {
+            if (iara)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            var contract = TestUtils.GetContract([(byte)OpCode.RET]);
+            var deployed = _snapshot.DeployContract(UInt160.Zero, contract.Nef.ToArray(),
+                contract.Manifest.ToJson().ToByteArray(false));
+            var key = StorageKey.Create(NativeContract.ContractManagement.Id, 8, deployed.Hash);
+            var serialized = _snapshot[key].Value;
+
+            var stored = NativeContract.ContractManagement.GetContract(_snapshot, deployed.Hash);
+            Assert.IsNotNull(stored);
+            Assert.AreSequenceEqual(deployed.Nef.ToArray(), stored.Nef.ToArray());
+            // The first read uses the original object before Iara and the stored bytes afterwards.
+            ReadOnlyMemory<byte> script = stored.Script;
+            Assert.AreEqual(iara, serialized.Span.Overlaps(script.Span));
+            Assert.AreSequenceEqual(serialized.ToArray(), _snapshot[key].Value.ToArray());
+        }
 
         [TestMethod]
         [DataRow(false, false, 100)]
@@ -179,6 +203,32 @@ namespace Neo.UnitTests.SmartContract.Native
             var byId = NativeContract.ContractManagement.Call(_snapshot, "getContractById",
                 new ContractParameter(ContractParameterType.Integer) { Value = neo.Id });
             Assert.IsFalse(byId.IsNull);
+        }
+
+        [TestMethod]
+        public void GetContractId_DoesNotSealAnUpdateInProgress()
+        {
+            var contract = TestUtils.GetContract();
+            var item = new StorageItem(contract);
+            var management = NativeContract.ContractManagement;
+            _snapshot.Add(management.CreateStorageKey(8, contract.Hash), item);
+
+            using (item.GetInteroperable(out ContractState state, false))
+            {
+                Assert.AreEqual(contract.Id, management.GetContractId(_snapshot, contract.Hash));
+                state.UpdateCounter++;
+            }
+
+            // A lookup that serialized the state too early would leave the old counter in Value.
+            Assert.AreEqual(contract.UpdateCounter, item.GetInteroperableClone<ContractState>(false).UpdateCounter);
+        }
+
+        [TestMethod]
+        public void GetContractId_HandlesNativeAndMissingContracts()
+        {
+            var management = NativeContract.ContractManagement;
+            Assert.AreEqual(NativeContract.NEO.Id, management.GetContractId(_snapshot, NativeContract.NEO.Hash));
+            Assert.IsNull(management.GetContractId(_snapshot, UInt160.Zero));
         }
 
         [TestMethod]

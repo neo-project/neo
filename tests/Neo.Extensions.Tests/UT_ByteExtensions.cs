@@ -39,10 +39,27 @@ namespace Neo.Extensions.Tests
         }
 
         [TestMethod]
-        public void TestXxHash3()
+        public void XxHash3_32IsStableWithinProcess()
+        {
+            byte[] data = "Neo.Extensions"u8.ToArray();
+            ReadOnlySpan<byte> copy = data.ToArray();
+            int hash = data.XxHash3_32();
+
+            Assert.AreEqual(hash, data.XxHash3_32());
+            Assert.AreEqual(hash, copy.XxHash3_32());
+        }
+
+        [TestMethod]
+        [DataRow(40343L)]
+        [DataRow(long.MinValue)]
+        public void XxHash3_32UsesExplicitSeed(long seed)
         {
             byte[] data = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("Hello, World!^_^", 16 * 1024)));
-            Assert.AreEqual(HashCode.Combine(XxHash3.HashToUInt64(data, 40343)), data.XxHash3_32());
+            ReadOnlySpan<byte> span = data;
+            int expected = HashCode.Combine(XxHash3.HashToUInt64(data, seed));
+
+            Assert.AreEqual(expected, data.XxHash3_32(seed));
+            Assert.AreEqual(expected, span.XxHash3_32(seed));
         }
 
         [TestMethod]

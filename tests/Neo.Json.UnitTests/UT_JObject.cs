@@ -52,6 +52,25 @@ namespace Neo.Json.UnitTests
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void EncodedTextMatchesUtf8Bytes(bool indented)
+        {
+            var json = new JObject
+            {
+                ["text"] = "é\n\"雪🌍" + new string('x', 8192),
+                ["nested"] = new JArray(_alice, null, _bob)
+            };
+            var text = json.ToString(indented);
+            var bytes = json.ToByteArray(indented);
+            Assert.AreEqual(text, System.Text.Encoding.UTF8.GetString(bytes));
+            Assert.AreEqual(indented, text.Contains('\n'));
+            Assert.AreEqual(json["text"].AsString(), JToken.Parse(bytes)["text"].AsString());
+            bytes[0] = 0;
+            Assert.AreEqual(text, json.ToString(indented));
+        }
+
+        [TestMethod]
         public void TestAsBoolean()
         {
             Assert.IsTrue(_alice.AsBoolean());
