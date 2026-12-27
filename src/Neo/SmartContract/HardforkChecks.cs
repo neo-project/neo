@@ -29,6 +29,21 @@ namespace Neo.SmartContract
 
         public readonly bool IsValid => _checks != HardforkMask.MaxValue;
 
+        public bool GetOrAdd(ApplicationEngine engine, Hardfork hardfork)
+        {
+            var shift = (int)hardfork * 2;
+            if (shift < sizeof(HardforkMask) * 8)
+            {
+                var value = (_checks >> shift) & 3;
+                if (value is 1 or 2) return value == 2;
+            }
+
+            // Policy schedules activation for a future block, so both results are stable during execution.
+            var enabled = PolicyContract.IsHardforkEnabled(engine.ProtocolSettings, engine.SnapshotCache, hardfork, engine.GetPersistingIndex());
+            Record(hardfork, enabled);
+            return enabled;
+        }
+
         public void Record(Hardfork hardfork, bool enabled)
         {
             var shift = (int)hardfork * 2;

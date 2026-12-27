@@ -1962,8 +1962,14 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
 
             iaraActivation.Set(1);
-            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
-            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+
+            using var next = ApplicationEngine.Create(TriggerType.Application, null, snapshot, null, settings);
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Huyao));
+
+            iaraActivation.Set(42);
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Iara));
         }
 
         [TestMethod]

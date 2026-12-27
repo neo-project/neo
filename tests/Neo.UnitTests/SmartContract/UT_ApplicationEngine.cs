@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
@@ -30,6 +31,35 @@ namespace Neo.UnitTests.SmartContract
     public partial class UT_ApplicationEngine
     {
         private string eventName = null;
+
+        private sealed class CountingCache(DataCache inner) : ClonedCache(inner)
+        {
+            public int Reads { get; private set; }
+
+            protected override StorageItem TryGetInternal(StorageKey key)
+            {
+                Reads++;
+                return base.TryGetInternal(key);
+            }
+        }
+
+        [TestMethod]
+        public void ReusesMissingHardforkAcrossContexts()
+        {
+            using var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var cache = new CountingCache(snapshot);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, cache, settings: TestProtocolSettings.Default);
+            var reads = cache.Reads;
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(reads, cache.Reads);
+
+            var contract = TestUtils.GetContract([(byte)OpCode.RET]);
+            engine.LoadScript(contract.Script, configureState: state => state.Contract = contract);
+            Assert.IsFalse(engine.IsStateless);
+            reads = cache.Reads;
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.AreEqual(reads, cache.Reads);
+        }
 
         [TestMethod]
         public void HardforkChecksCanRecordHighestDefinedHardforkWithoutOverflow()
