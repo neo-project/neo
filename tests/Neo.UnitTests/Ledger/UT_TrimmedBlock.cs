@@ -52,7 +52,7 @@ namespace Neo.UnitTests.Ledger
         [DataRow(252, 1u, 252)]
         [DataRow(253, 0u, 253)]
         [DataRow(512, 1u, 0)]
-        public void SerializeForStorage_MatchesTrimmedBlock(int count, uint version, int verificationSize)
+        public void ToArray_MatchesTrimmedBlockAfterStreamDisposal(int count, uint version, int verificationSize)
         {
             var header = GetTrimmedBlockWithNoTransaction().Header;
             header.Version = version;
@@ -69,8 +69,9 @@ namespace Neo.UnitTests.Ledger
                 block.Transactions[i] = tx;
             }
 
-            var actual = TrimmedBlock.SerializeForStorage(block);
-            Assert.AreSequenceEqual(TrimmedBlock.Create(block).ToArray(), actual);
+            var item = new StorageItem { Value = TrimmedBlock.ToArray(block) };
+            byte[] expected = TrimmedBlock.Create(block).ToArray();
+            Assert.IsTrue(item.Value.Span.SequenceEqual(expected));
         }
 
         private sealed class VariableSizeWitness : Witness, ISerializable
@@ -85,13 +86,15 @@ namespace Neo.UnitTests.Ledger
         [TestMethod]
         [DataRow(0)]
         [DataRow(10)]
-        public void SerializeForStorage_UsesWrittenLengthWhenWitnessSizeDiffers(int estimatedLength)
+        public void ToArray_UsesWrittenLengthWhenWitnessSizeDiffers(int estimatedLength)
         {
             var header = GetTrimmedBlockWithNoTransaction().Header;
             header.Witness = new VariableSizeWitness { InvocationScript = new byte[estimatedLength] };
             var block = new Block { Header = header, Transactions = [] };
 
-            Assert.AreSequenceEqual(TrimmedBlock.Create(block).ToArray(), TrimmedBlock.SerializeForStorage(block));
+            ReadOnlyMemory<byte> actual = TrimmedBlock.ToArray(block);
+            byte[] expected = TrimmedBlock.Create(block).ToArray();
+            Assert.IsTrue(actual.Span.SequenceEqual(expected));
         }
 
         [TestMethod]
