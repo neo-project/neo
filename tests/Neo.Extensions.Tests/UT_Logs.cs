@@ -51,7 +51,7 @@ namespace Neo.Tests
                 logger.Information("test");
                 Assert.IsTrue(Directory.EnumerateFiles(Path.Combine(LogPath, "test"), "log-*.txt").Any());
 
-                using var system = ActorSystem.Create(nameof(UT_Logs));
+                using var system = ActorSystem.Create(nameof(Logs.LogActor));
                 using var inbox = Inbox.Create(system);
                 var actor = system.ActorOf(Props.Create<Logs.LogActor>());
                 inbox.Send(actor, new Akka.Event.Info("test", typeof(UT_Logs), "forwarded message"));
