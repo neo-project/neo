@@ -410,7 +410,8 @@ namespace Neo.SmartContract
             }
             else
             {
-                buffer = nonceData = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
+                buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
+                buffer.AsSpan().CopyTo(nonceData);
                 price = 1 << 4;
             }
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
