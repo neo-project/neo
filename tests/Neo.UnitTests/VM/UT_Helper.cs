@@ -369,8 +369,8 @@ namespace Neo.UnitTests.VMT
             ContractParameter parameter = new ContractParameter(ContractParameterType.Array);
             IList<ContractParameter> values = new List<ContractParameter>
             {
-                new ContractParameter(ContractParameterType.Integer),
-                new ContractParameter(ContractParameterType.Integer)
+                new(ContractParameterType.Integer),
+                new(ContractParameterType.Integer)
             };
             parameter.Value = values;
             sb.EmitPush(parameter);

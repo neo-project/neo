@@ -514,7 +514,7 @@ namespace Neo.UnitTests.Network.P2P
             var otherEp = new IPEndPoint(IPAddress.Parse("203.0.113.41"), 20333);
 
             var seedListField = typeof(LocalNode).GetField("SeedList", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            seedListField.SetValue(local, new IPEndPoint[] { new IPEndPoint(seedEp.Address.MapToIPv6(), seedEp.Port) });
+            seedListField.SetValue(local, new IPEndPoint[] { new(seedEp.Address.MapToIPv6(), seedEp.Port) });
 
             Assert.AreEqual(LocalNode.SeedCooldownDuration, local.GetCooldownDuration(seedEp));
             Assert.AreEqual(LocalNode.SeedCooldownDuration, local.GetCooldownDuration(new IPEndPoint(seedEp.Address.MapToIPv6(), seedEp.Port)));

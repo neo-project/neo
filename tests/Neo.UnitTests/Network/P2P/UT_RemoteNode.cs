@@ -71,6 +71,25 @@ namespace Neo.UnitTests.Network.P2P
             (T)typeof(RemoteNode).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(node)!;
 
         [TestMethod]
+        public void Timer_QueuesOnePingOnlyAfterInactivity()
+        {
+            var connection = CreateTestProbe();
+            var actor = ActorOfAsTestActorRef(() => new RemoteNode(_system, new LocalNode(_system), connection, null, null, new ChannelsConfig()));
+            var node = actor.UnderlyingActor;
+            var queue = Field<Queue<Message>>(node, "_messageQueueLow");
+            var timer = Activator.CreateInstance(typeof(RemoteNode).GetNestedType("Timer", BindingFlags.NonPublic)!)!;
+
+            actor.Tell(timer);
+            Assert.IsEmpty(queue);
+
+            // Simulate inactivity on this connection without advancing the process-wide clock.
+            typeof(RemoteNode).GetField("_lastSent", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(node, DateTime.MinValue);
+            actor.Tell(timer);
+            actor.Tell(timer);
+            Assert.AreEqual(MessageCommand.Ping, queue.Single().Command);
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void OutboundQueue_SingletonControlMessagesBypassFullQueue(bool byteLimit)

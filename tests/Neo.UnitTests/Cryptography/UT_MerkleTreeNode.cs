@@ -18,7 +18,7 @@ namespace Neo.UnitTests.Cryptography
     [TestClass]
     public class UT_MerkleTreeNode
     {
-        private readonly MerkleTreeNode node = new MerkleTreeNode();
+        private readonly MerkleTreeNode node = new();
 
         [TestInitialize]
         public void TestSetup()

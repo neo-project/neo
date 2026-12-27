@@ -13,7 +13,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.IO.Caching;
 using System.Security.Cryptography;
 using ECCurve = Neo.Cryptography.ECC.ECCurve;
-using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
 namespace Neo.UnitTests.IO.Caching
 {

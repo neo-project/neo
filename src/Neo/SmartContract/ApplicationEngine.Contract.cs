@@ -12,7 +12,6 @@
 using Neo.Cryptography.ECC;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
-using Neo.VM;
 using System;
 using System.Numerics;
 using Array = Neo.VM.Types.Array;

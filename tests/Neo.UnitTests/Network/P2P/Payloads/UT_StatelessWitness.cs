@@ -132,7 +132,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void SkipsCacheWhenHuyaoOpcodeAndSyscallPricingDisagree()
+        public void SkipsCacheWhileHuyaoSettingsAndPolicyDisagree()
         {
             using var script = new ScriptBuilder();
             script.EmitSysCall(ApplicationEngine.System_Runtime_GetNetwork);
@@ -146,16 +146,17 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(legacy, _snapshot, null, []));
             Assert.AreEqual(1, counter.Count);
 
-            // Policy still reports Huyao as disabled, but the VM now uses the new opcode table.
+            // Witness reuse still requires Policy to agree with the engine's settings.
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(2, counter.Count);
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(3, counter.Count);
 
+            // The previous execution already used Huyao for both opcodes and syscalls.
             _snapshot.Add(key, new StorageItem(0));
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
             Assert.AreEqual(VerifyResult.Succeed, tx.Verify(_settings, _snapshot, null, []));
-            Assert.AreEqual(4, counter.Count);
+            Assert.AreEqual(3, counter.Count);
         }
 
         [TestMethod]

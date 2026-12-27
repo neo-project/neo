@@ -70,8 +70,8 @@ namespace Neo.Ledger
             foreach (var conflictTx in conflictingTxs.Where(c =>
             {
                 // Filter out those conflicts that will affect payer's fee sum (either standard GAS or notary deposit).
-                var conflictPayer = MemoryPool.GetPayer(c, out var _);
-                return conflictPayer.Primary == payer.Primary && conflictPayer.Secondary == payer.Secondary;
+                var (primary, secondary) = MemoryPool.GetPayer(c, out var _);
+                return primary == payer.Primary && secondary == payer.Secondary;
             }))
                 expectedFee -= conflictTx.NetworkFee + conflictTx.SystemFee;
             if (balance < expectedFee) return false;

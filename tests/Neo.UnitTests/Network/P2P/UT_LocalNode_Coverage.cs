@@ -202,7 +202,7 @@ namespace Neo.UnitTests.Network.P2P
         public void Peers_Message_AddsUnconnectedPeers()
         {
             // Isolated actor so we do not reconfigure the shared NeoSystem.LocalNode.
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var localNode = ActorOf(LocalNode.Props(system));
             var sender = CreateTestProbe();
 
@@ -226,7 +226,7 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void Peers_Message_RejectsPrivateAndLoopbackAddresses()
         {
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var localNode = ActorOf(LocalNode.Props(system));
             var sender = CreateTestProbe();
             sender.Send(localNode, new ChannelsConfig
@@ -269,7 +269,7 @@ namespace Neo.UnitTests.Network.P2P
             Assert.IsTrue(localAddresses.Add(ownAddress));
             try
             {
-                var system = TestBlockchain.GetSystem();
+                using var system = TestBlockchain.GetSystem();
                 var localNode = ActorOf(LocalNode.Props(system));
                 var sender = CreateTestProbe();
                 sender.Send(localNode, new ChannelsConfig
@@ -297,7 +297,7 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void Relay_Directly_Message_DoesNotFault()
         {
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var localNode = ActorOf(LocalNode.Props(system));
             var sender = CreateTestProbe();
             sender.Send(localNode, new ChannelsConfig());
@@ -311,7 +311,7 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void GetInstance_ReturnsLocalNode()
         {
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var localNode = ActorOf(LocalNode.Props(system));
             var sender = CreateTestProbe();
             sender.Send(localNode, new ChannelsConfig());
@@ -324,7 +324,7 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void TcpFailureAndTermination_AreProcessedAfterConfiguration()
         {
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var actor = ActorOf(Props.Create(() => new TestLocalNode(system)));
             var sender = CreateTestProbe();
             var connection = CreateTestProbe();
@@ -363,7 +363,7 @@ namespace Neo.UnitTests.Network.P2P
         [TestMethod]
         public void RelayBlock_OnlySendsToPeersBehindTheBlock()
         {
-            var system = TestBlockchain.GetSystem();
+            using var system = TestBlockchain.GetSystem();
             var actor = ActorOfAsTestActorRef(() => new LocalNode(system));
             var local = actor.UnderlyingActor;
             var behind = ActorOfAsTestActorRef(() => new RecordingActor());

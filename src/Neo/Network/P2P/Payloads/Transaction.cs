@@ -193,6 +193,8 @@ namespace Neo.Network.P2P.Payloads
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
+            if (count == 0) return [];
+            if (count == 1) return [TransactionAttribute.DeserializeFrom(ref reader)];
             TransactionAttribute[] attributes = new TransactionAttribute[count];
             HashSet<TransactionAttributeType> hashset = new();
             for (int i = 0; i < count; i++)
@@ -209,6 +211,7 @@ namespace Neo.Network.P2P.Payloads
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
             if (count == 0) throw new FormatException("Signers in Transaction is empty");
+            if (count == 1) return [reader.ReadSerializable<Signer>()];
             Signer[] signers = new Signer[count];
             HashSet<UInt160> hashset = new();
             for (int i = 0; i < count; i++)
