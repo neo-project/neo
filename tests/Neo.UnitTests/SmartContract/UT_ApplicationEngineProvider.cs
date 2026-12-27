@@ -59,9 +59,14 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestInitNonce()
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void TestInitNonce(bool withTransaction, bool withBlock)
         {
-            var block = new Block
+            var tx = withTransaction ? TestUtils.GetTransaction(UInt160.Zero) : null;
+            var block = withBlock ? new Block
             {
                 Header = new()
                 {
@@ -72,11 +77,17 @@ namespace Neo.UnitTests.SmartContract
                     Witness = null!
                 },
                 Transactions = []
-            };
+            } : null;
             using var app = new TestEngine(TriggerType.Application,
-                null, null, block, TestProtocolSettings.Default, 1_00000000, null, null);
+                tx, null, block, TestProtocolSettings.Default, 1_00000000, null, null);
 
-            var nonce = "08070605040302010000000000000000".HexToBytes();
+            var nonce = withBlock ? "08070605040302010000000000000000".HexToBytes() : new byte[16];
+            if (tx is not null)
+            {
+                var hash = tx.Hash.GetSpan();
+                for (int i = 0; i < nonce.Length; i++)
+                    nonce[i] ^= hash[i];
+            }
             var expected = nonce.Murmur128(TestProtocolSettings.Default.Network);
             Assert.AreEqual(new BigInteger(expected, isUnsigned: true), app.GetRandom());
         }

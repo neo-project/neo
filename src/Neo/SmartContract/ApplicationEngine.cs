@@ -90,6 +90,8 @@ namespace Neo.SmartContract
         internal readonly uint StoragePrice;
         private NonceBuffer nonceData;
 
+        // InlineArray repeats the single byte field 16 times inside the engine.
+        // This avoids a separate byte[] allocation even when GetRandom is never called.
         [InlineArray(16)]
         private struct NonceBuffer
         {
@@ -270,6 +272,7 @@ namespace Neo.SmartContract
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
+            // Without a transaction, all 16 bytes remain zero until the block nonce is mixed in.
             if (container is Transaction tx)
                 tx.Hash.GetSpan()[..16].CopyTo(nonceData);
 
