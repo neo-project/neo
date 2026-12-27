@@ -12,6 +12,7 @@
 using Akka.TestKit;
 using Akka.TestKit.MsTest;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
@@ -42,6 +43,54 @@ namespace Neo.UnitTests.Ledger
         {
             _sender.Send(_system.Blockchain, new Blockchain.Import([], Verify: false));
             _sender.ExpectMsg<Blockchain.ImportCompleted>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+        }
+
+        [TestMethod]
+        public void Import_FaultedTransactionDoesNotLeakWritesToNextTransaction()
+        {
+            var gas = NativeContract.GAS;
+            var sender = _system.GenesisBlock.NextConsensus;
+            var recipient = UInt160.Zero;
+            var block = TestUtils.MakeBlock(_system.StoreView, _system.GenesisBlock.Hash, 0);
+
+            using var first = new ScriptBuilder();
+            first.EmitDynamicCall(gas.Hash, "transfer", sender, recipient, 1, null).Emit(OpCode.ASSERT);
+            first.EmitDynamicCall(gas.Hash, "balanceOf", recipient);
+            first.Emit(OpCode.RET);
+            var fault = TestUtils.GetTransaction(sender);
+            fault.Script = first.ToArray();
+
+            // Huyao charges an explicit RET after the entry context commits to the transaction snapshot.
+            // Leave it one datoshi short so the transfer has already reached that snapshot on FAULT.
+            using (var engine = ApplicationEngine.Create(TriggerType.Application, fault, _system.StoreView.CloneCache(), block, _system.Settings))
+            {
+                engine.LoadScript(fault.Script);
+                Assert.AreEqual(VMState.HALT, engine.Execute());
+                fault.SystemFee = engine.FeeConsumed - 1;
+            }
+
+            using var second = new ScriptBuilder();
+            second.EmitDynamicCall(gas.Hash, "balanceOf", recipient);
+            second.EmitDynamicCall(gas.Hash, "transfer", sender, recipient, 2, null).Emit(OpCode.ASSERT);
+            var halt = TestUtils.GetTransaction(sender);
+            halt.Script = second.ToArray();
+            halt.SystemFee = ApplicationEngine.TestModeGas;
+            block.Transactions = [fault, halt];
+            block.Header.MerkleRoot = MerkleTree.ComputeRoot([fault.Hash, halt.Hash]);
+
+            var events = CreateTestProbe();
+            _system.ActorSystem.EventStream.Subscribe(events.TestActor, typeof(Blockchain.ApplicationExecuted));
+            _sender.Send(_system.Blockchain, new Blockchain.Import([block], Verify: false));
+            _sender.ExpectMsg<Blockchain.ImportCompleted>(TimeSpan.FromSeconds(5), cancellationToken: CancellationToken.None);
+
+            events.ExpectMsg<Blockchain.ApplicationExecuted>(e => e.Trigger == TriggerType.OnPersist, cancellationToken: CancellationToken.None);
+            var failed = events.ExpectMsg<Blockchain.ApplicationExecuted>(e => e.Transaction == fault, cancellationToken: CancellationToken.None);
+            var succeeded = events.ExpectMsg<Blockchain.ApplicationExecuted>(e => e.Transaction == halt, cancellationToken: CancellationToken.None);
+            Assert.AreEqual(VMState.FAULT, failed.VMState);
+            Assert.AreEqual(1, (int)failed.Stack[0].GetInteger());
+            Assert.AreEqual(VMState.HALT, succeeded.VMState);
+            Assert.AreEqual(0, (int)succeeded.Stack[0].GetInteger());
+            Assert.AreEqual(2, (int)gas.BalanceOf(_system.StoreView, recipient));
         }
 
         [TestMethod]
