@@ -87,7 +87,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             {
                 (0, 0), (1, 1), (1, 3), (2, 3), (7, 10), (1, 17), (15, 20), (1, 28)
             };
-            foreach (var (m, n) in Enumerable.Repeat(shapes, 50).SelectMany(batch => batch))
+            foreach (var (m, n) in Enumerable.Repeat(shapes, 120).SelectMany(batch => batch))
             {
                 var (tx, account, entry) = CreateStandardTransaction(settings, m, n);
                 // Faun activation is covered by ApplicationEngine tests.
@@ -233,6 +233,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Assert.AreEqual(64, signature.Length);
                 Assert.IsTrue(Crypto.VerifySignatureInternal(message, signature, key.PublicKey),
                     $"Independent verification of tx.Sign failed for m={m}, n={n}, key={key.PublicKey}");
+                Assert.IsTrue(Crypto.VerifySignature(message, signature, key.PublicKey),
+                    $"Native verification failed for m={m}, n={n}, key={key.PublicKey}");
                 invocation.EmitPush(signature);
             }
             var witness = new Witness
