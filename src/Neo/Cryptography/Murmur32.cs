@@ -106,10 +106,11 @@ namespace Neo.Cryptography
 
         internal uint GetCurrentHashUInt32()
         {
+            var state = _hash;
             if (_tailLength > 0)
-                _hash ^= BitOperations.RotateLeft(_tail * c1, r1) * c2;
+                state ^= BitOperations.RotateLeft(_tail * c1, r1) * c2;
 
-            var state = _hash ^ (uint)_length;
+            state ^= (uint)_length;
             state ^= state >> 16;
             state *= 0x85ebca6b;
             state ^= state >> 13;
