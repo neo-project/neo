@@ -21,20 +21,29 @@ namespace Neo.Cryptography.PostQuantum
         private const int ChallengeOrderBits = 8 * ChallengeBytes + 2;
         private const int BasisOrderBits = ResponseBits + 2;
 
+        private static bool IsPublicCurve(Fp2 a) => !a.IsZero && a != 2 && a != -2;
+
+        private static bool TryPublicBasis(Fp2 a, byte hint, out Fp2 a24, out Basis basis)
+        {
+            a24 = default;
+            basis = default;
+            if (a.IsSquare() != ((hint & 1) != 0))
+                return false;
+
+            a24 = A24(a);
+            return TryBasis(a, hint, ChallengeOrderBits, out basis) &&
+                HasChallengeOrder(basis.P, a24) && HasChallengeOrder(basis.Q, a24) &&
+                HasChallengeOrder(basis.PmQ, a24) && !basis.PmQ.X.IsZero;
+        }
+
         private static bool TryComputeBases(Fp2 publicA, byte publicHint, Fp2 auxA, byte auxHint,
             byte challengeHint, UInt128 challenge, BigInteger m00, BigInteger m01, BigInteger m10,
             BigInteger m11, out Fp2 challengeA, out Basis challengeBasis, out Basis auxBasis)
         {
             challengeA = default;
             challengeBasis = auxBasis = default;
-            if (publicA.IsZero || publicA == 2 || publicA == -2 || auxA == 2 || auxA == -2 ||
-                publicA.IsSquare() != ((publicHint & 1) != 0))
-                return false;
-
-            var a24 = A24(publicA);
-            if (!TryBasis(publicA, publicHint, ChallengeOrderBits, out var basis) ||
-                !HasChallengeOrder(basis.P, a24) || !HasChallengeOrder(basis.Q, a24) ||
-                !HasChallengeOrder(basis.PmQ, a24) || basis.PmQ.X.IsZero)
+            if (!IsPublicCurve(publicA) || auxA == 2 || auxA == -2 ||
+                !TryPublicBasis(publicA, publicHint, out var a24, out var basis))
                 return false;
 
             var kernel = Ladder(basis, challenge, a24);

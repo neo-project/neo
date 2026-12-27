@@ -11,7 +11,12 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.PostQuantum;
+using Neo.Network.P2P;
+using Neo.Network.P2P.Payloads;
 using Neo.SmartContract.Native;
+using Neo.VM;
+using Org.BouncyCastle.Asn1;
+using Org.BouncyCastle.Asn1.Pkcs;
 using Org.BouncyCastle.Pqc.Crypto.Falcon;
 using Org.BouncyCastle.Pqc.Crypto.Utilities;
 using Org.BouncyCastle.Security;
@@ -47,7 +52,7 @@ namespace Neo.UnitTests.Cryptography
             {
                 Assert.IsInstanceOfType<DllNotFoundException>(error.InnerException);
                 Assert.AreNotEqual("1", Environment.GetEnvironmentVariable("NEO_TEST_SQISIGN"), error.Message);
-                return;
+                Assert.Inconclusive("Install the p324_3 reference library to run the native signing round trip.");
             }
             CheckSigning(pair, 83, 200, SqiSignI.GetPublicKey, SqiSignI.Sign,
                 SqiSignI.Verify, CryptoLib.VerifyWithSQIsignI);
@@ -78,7 +83,23 @@ namespace Neo.UnitTests.Cryptography
             {
                 Assert.AreEqual(keySize, publicKey.Length);
                 Assert.AreSequenceEqual(publicKey, getPublicKey(privateKey));
-                foreach (int size in new[] { 0, 32, 36, 4096, 4097 })
+                var tx = new Transaction
+                {
+                    Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.CalledByEntry }],
+                    Attributes = [],
+                    Script = new byte[] { (byte)OpCode.PUSH1 },
+                    Witnesses = []
+                };
+                uint network = TestProtocolSettings.Default.Network;
+                byte[] data = tx.GetSignData(network);
+                var proof = sign(privateKey, data);
+                Assert.AreEqual(36, data.Length);
+                Assert.IsTrue(verifyWithCryptoLib(data, publicKey, proof));
+                Assert.IsFalse(verifyWithCryptoLib(tx.GetSignData(network ^ 1), publicKey, proof));
+                tx.Nonce++;
+                Assert.IsFalse(verifyWithCryptoLib(tx.GetSignData(network), publicKey, proof));
+
+                foreach (int size in new[] { 0, 32, 4096, 4097 })
                 {
                     byte[] buffer = RandomNumberGenerator.GetBytes(size + 2);
                     var message = buffer.AsSpan(1, size);
@@ -101,25 +122,76 @@ namespace Neo.UnitTests.Cryptography
         {
             Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(new byte[269]));
             Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(new byte[270], []));
+
+            // A public key alone does not supply the required private key fields.
+            var key = new byte[270];
+            Convert.FromBase64String(PostQuantumGeneralVectors.SqiSignPublicKey).CopyTo(key, 0);
+            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
+
+            // Exercise the managed public-key checks independently of the norm check.
+            key[83] = 1;
+            key[82] ^= 1;
+            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
+            key[82] = 1;
+            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(key));
         }
 
         [TestMethod]
         public void FalconRejectsOtherPrivateKeys()
         {
+            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            CheckInvalidFalconKey(ecdsa.ExportPkcs8PrivateKey());
             var generator = new FalconKeyPairGenerator();
             generator.Init(new FalconKeyGenerationParameters(new SecureRandom(), FalconParameters.falcon_512));
             var pair = generator.GenerateKeyPair();
-            var encoded = PqcPrivateKeyInfoFactory.CreatePrivateKeyInfo(pair.Private).GetDerEncoded();
+            CheckInvalidFalconKey(PqcPrivateKeyInfoFactory.CreatePrivateKeyInfo(pair.Private).GetDerEncoded());
+            CheckInvalidFalconKey([]);
+            CheckInvalidFalconKey([0x30]);
+        }
+
+        private static void CheckInvalidFalconKey(byte[] encoded)
+        {
             try
             {
                 Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.GetPublicKey(encoded));
                 Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.Sign(encoded, []));
-                Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.GetPublicKey([]));
-                Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.Sign([0x30], []));
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(encoded);
+            }
+        }
+
+        [TestMethod]
+        public void FalconChecksPrivateKeyStructureAndPublicEncoding()
+        {
+            var (publicKey, privateKey) = FalconPadded1024.GenerateKeyPair();
+            try
+            {
+                var info = PrivateKeyInfo.GetInstance(privateKey);
+                var fields = (Asn1Sequence)info.ParsePrivateKey();
+                var body = publicKey[1..];
+                byte[] message = "Neo"u8.ToArray();
+                var signature = FalconPadded1024.Sign(privateKey, message);
+                Assert.IsTrue(FalconPadded1024.Verify(message, publicKey, signature));
+                Assert.IsFalse(FalconPadded1024.Verify(message.AsSpan(1), publicKey, signature));
+
+                void Check(Asn1Sequence sequence) => CheckInvalidFalconKey(
+                    new PrivateKeyInfo(info.PrivateKeyAlgorithm, sequence, null, body).GetDerEncoded());
+
+                Check(new DerSequence(fields[0]));
+                for (int i = 1; i < fields.Count; i++)
+                {
+                    var components = fields.ToArray();
+                    components[i] = new DerOctetString(Array.Empty<byte>());
+                    Check(new DerSequence(components));
+                }
+                Array.Fill(body, (byte)0xff);
+                Check(fields);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
             }
         }
 

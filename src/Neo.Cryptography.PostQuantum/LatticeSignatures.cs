@@ -29,6 +29,16 @@ namespace Neo.Cryptography.PostQuantum
         /// </summary>
         public static bool VerifyFalconPadded1024(ReadOnlyMemory<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature)
         {
+            // Bouncy Castle takes whole arrays. A VM slice may share its backing array with other data.
+            var wholeMessage = MemoryMarshal.TryGetArray(message, out var segment) && segment.Count == segment.Array!.Length
+                ? segment.Array
+                : null;
+            return VerifyCore(message.Span, pubkey, signature, wholeMessage);
+        }
+
+        internal static bool VerifyCore(ReadOnlySpan<byte> message, ReadOnlySpan<byte> pubkey,
+            ReadOnlySpan<byte> signature, byte[]? wholeMessage = null)
+        {
             if (signature.Length != FalconPadded1024.SignatureSize || signature[0] != 0x3a || !IsValidPublicKey(pubkey))
                 return false;
 
@@ -40,11 +50,7 @@ namespace Neo.Cryptography.PostQuantum
 
             var verifier = new FalconSigner();
             verifier.Init(false, new FalconPublicKeyParameters(FalconParameters.falcon_1024, pubkey[1..].ToArray()));
-            // Bouncy Castle takes whole arrays. A VM slice may share its backing array with other data.
-            var input = MemoryMarshal.TryGetArray(message, out var segment) && segment.Count == segment.Array!.Length
-                ? segment.Array
-                : message.ToArray();
-            return verifier.VerifySignature(input, compressed.ToArray());
+            return verifier.VerifySignature(wholeMessage ?? message.ToArray(), compressed.ToArray());
         }
 
         // Reject out-of-range coefficients before allocating FalconSigner / NTT buffers.

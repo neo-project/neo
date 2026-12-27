@@ -31,12 +31,12 @@ finally
 }
 ```
 
-`GetPublicKey(privateKey)` recovers the public key. Use private keys produced by the corresponding generator. These bytes are unencrypted and must stay off chain.
+`GetPublicKey(privateKey)` recovers the public key. `Verify(message, publicKey, signature)` checks a detached signature against the same bytes supplied to `Sign`. Use private keys produced by the corresponding generator. These bytes are unencrypted and must stay off chain.
 
 | Algorithm | Private key representation |
 | --- | --- |
 | Falcon-padded-1024 | Bouncy Castle Falcon-1024 PKCS#8 including the public key |
-| UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. Expansion runs once during key generation. |
+| UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. `Sign` reuses the expanded key. `GetPublicKey` recomputes the public key from the embedded seed. |
 | SQIsign-I | 270-byte p324_3 secret key including the public key |
 
 ### Optional SQIsign signer
@@ -48,7 +48,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_S
 cmake --build build --target sqisign_p324_3 --config Release
 ```
 
-Place `sqisign_p324_3.dll`, `libsqisign_p324_3.so` or `libsqisign_p324_3.dylib` and its dependencies next to `Neo.Cryptography.PostQuantum.dll`. To require the native round trip in tests, set `NEO_TEST_SQISIGN=1` and run `dotnet test tests/Neo.UnitTests -c Release --filter FullyQualifiedName~UT_PostQuantumSigning`.
+Place `sqisign_p324_3.dll`, `libsqisign_p324_3.so` or `libsqisign_p324_3.dylib` next to `Neo.Cryptography.PostQuantum.dll`. On Windows, if MinGW produces `libsqisign_p324_3.dll`, rename it to `sqisign_p324_3.dll` when copying it.
+
+To require the native signing round trip, put the library in the test output directory, set `NEO_TEST_SQISIGN=1` and run `dotnet test tests/Neo.UnitTests -c Release --filter FullyQualifiedName~UT_PostQuantumSigning`. Ubuntu CI requires this round trip for changes to this library, its cryptography tests or the workflow. The Windows and macOS jobs exercise the behavior without a native signer.
 
 ## Integration limits
 

@@ -30,7 +30,7 @@ namespace Neo.Cryptography.PostQuantum
             try
             {
                 if (KeyPairNative(ref publicKey[0], ref privateKey[0]) != 0 ||
-                    !privateKey.AsSpan(0, PublicKeyBytes).SequenceEqual(publicKey) || !IsSigningPublicKey(publicKey))
+                    !privateKey.AsSpan(0, PublicKeyBytes).SequenceEqual(publicKey) || !HasSigningKeyFormat(privateKey))
                     throw new CryptographicException("SQIsign did not produce a Neo-compatible key pair.");
                 return (publicKey, privateKey);
             }
@@ -45,8 +45,8 @@ namespace Neo.Cryptography.PostQuantum
         /// <summary>Reads the 83-byte public key at the start of a p324_3 private key.</summary>
         public static byte[] GetPublicKey(ReadOnlySpan<byte> privateKey)
         {
-            if (privateKey.Length != PrivateKeyBytes || !IsSigningPublicKey(privateKey[..PublicKeyBytes]))
-                throw new ArgumentException("Expected a p324_3 private key with a direct basis hint.", nameof(privateKey));
+            if (!HasSigningKeyFormat(privateKey))
+                throw new ArgumentException("Expected a Neo-compatible p324_3 private key.", nameof(privateKey));
             return privateKey[..PublicKeyBytes].ToArray();
         }
 
@@ -73,8 +73,20 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
-        private static bool IsSigningPublicKey(ReadOnlySpan<byte> key)
-            => key[^1] >= 2 && TryReadCurve(key, out var curve) && !curve.IsZero;
+        private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey)
+        {
+            if (privateKey.Length != PrivateKeyBytes) return false;
+
+            // The p324_3 encoding places the nonzero ideal norm immediately after the public key.
+            Span<byte> zero = stackalloc byte[FieldBytes];
+            zero.Clear();
+            if (CryptographicOperations.FixedTimeEquals(privateKey.Slice(PublicKeyBytes, FieldBytes), zero))
+                return false;
+
+            var key = privateKey[..PublicKeyBytes];
+            return key[^1] >= 2 && TryReadCurve(key, out var curve) && IsPublicCurve(curve) &&
+                TryPublicBasis(curve, key[^1], out _, out _);
+        }
 
         private static bool IsUnavailable(Exception ex)
             => ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;

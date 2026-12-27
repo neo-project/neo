@@ -88,6 +88,9 @@ jobs:
             docs_only=true
             echo "Docs-only PR detected; skipping build and tests."
           fi
+          if ! grep -qE '^(src/Neo\.Cryptography\.PostQuantum/|tests/Neo\.UnitTests/Cryptography/|\.github/workflows/main\.yml$)' <<< "$changed_files"; then
+            echo "skip_sqisign=true" >> "$GITHUB_OUTPUT"
+          fi
         fi
         echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
     - name: Setup .NET
@@ -133,6 +136,23 @@ jobs:
       if: matrix.os != 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
       run: |
         dotnet test -c Release ${{ env.TEST_FILTER_ARGS }} --logger "junit;LogFilePath=TestResults/{assembly}.xml" --binaryLogger:${{ matrix.os }}.binlog -p:GITHUB_ACTIONS=true
+    - name: Build SQIsign reference signer for unit tests
+      if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true' && steps.changes.outputs.skip_sqisign != 'true'
+      shell: bash
+      env:
+        SQISIGN_REV: 6d017708db403bf83977fa70770fc4f7f9e9ff21
+        SQISIGN_SHA256: 95308dd39f618e19ff8c9334989426f958a56e3dd64b829906e35c089865d07f
+      run: |
+        set -euo pipefail
+        test_output=$(dotnet msbuild tests/Neo.UnitTests/Neo.UnitTests.csproj -getProperty:TargetDir)
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 "https://codeload.github.com/SQISign/the-sqisign/zip/$SQISIGN_REV" -o sqisign.zip
+        echo "$SQISIGN_SHA256  sqisign.zip" | sha256sum --check
+        unzip -q sqisign.zip
+        cmake -S "the-sqisign-$SQISIGN_REV" -B sqisign-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_SIGN=ON -DSQISIGN_BUILD_TYPE=ref
+        cmake --build sqisign-build --target sqisign_p324_3 --parallel 2
+        install -Dm755 sqisign-build/src/libsqisign_p324_3.so "$test_output/libsqisign_p324_3.so"
+        echo "NEO_TEST_SQISIGN=1" >> "$GITHUB_ENV"
     - name: Test (ubuntu)
       if: matrix.os == 'ubuntu-latest' && steps.changes.outputs.docs_only != 'true'
       shell: bash
