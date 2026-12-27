@@ -92,6 +92,23 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(new BigInteger(expected, isUnsigned: true), app.GetRandom());
         }
 
+        [TestMethod]
+        public void GetRandomBeforeAspidocheloneUsesPreviousResultAsNonce()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.Clear().Add(Hardfork.HF_Aspidochelone, 1)
+            };
+            using var app = new TestEngine(TriggerType.Application,
+                null, null, null, settings, 1_00000000, null, null);
+            Assert.IsFalse(app.IsHardforkEnabled(Hardfork.HF_Aspidochelone));
+
+            var first = new byte[16].Murmur128(settings.Network);
+            var second = first.Murmur128(settings.Network);
+            Assert.AreEqual(new BigInteger(first, isUnsigned: true), app.GetRandom());
+            Assert.AreEqual(new BigInteger(second, isUnsigned: true), app.GetRandom());
+        }
+
         class TestProvider : IApplicationEngineProvider
         {
             public ApplicationEngine Create(TriggerType trigger, IVerifiable container, DataCache snapshot,
