@@ -258,7 +258,7 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
-            if (IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: false))
+            if (IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
                 gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
@@ -333,7 +333,8 @@ namespace Neo.SmartContract
 
         private static void OnRet(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
         {
-            if (engine is not ApplicationEngine app || app.IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
+            var app = (ApplicationEngine)engine;
+            if (app.IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
             {
                 DefaultJumpTable.Ret(engine, instruction, ref runStats);
                 return;
