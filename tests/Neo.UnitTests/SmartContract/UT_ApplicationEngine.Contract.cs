@@ -13,8 +13,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Native;
+using Neo.UnitTests.Extensions;
 using Neo.VM;
+using System.Collections;
 using System.Linq;
+using System.Reflection;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -28,6 +32,59 @@ namespace Neo.UnitTests.SmartContract
         {
             _system = TestBlockchain.GetSystem();
             _snapshotCache = _system.GetSnapshotCache();
+        }
+
+        private static int? PendingContractTasks(ApplicationEngine engine)
+        {
+            var field = typeof(ApplicationEngine).GetField("contractTasks", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            return ((IDictionary)field.GetValue(engine))?.Count;
+        }
+
+        [TestMethod]
+        public void ScriptWithoutNativeCallsDoesNotAllocateContractTasks()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
+            engine.LoadScript(new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.RET });
+
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(1, (int)engine.ResultStack.Pop().GetInteger());
+            Assert.IsNull(PendingContractTasks(engine));
+        }
+
+        [TestMethod]
+        public void NativeCallCompletesVoidTaskAndRemovesAwaiter()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var contract = TestUtils.GetContract(new byte[] { (byte)OpCode.RET }, TestUtils.CreateManifest("callback", ContractParameterType.Void));
+            snapshot.AddContract(contract.Hash, contract);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(new byte[] { (byte)OpCode.RET });
+
+            var awaiter = engine.CallFromNativeContractAsync(NativeContract.GAS.Hash, contract.Hash, "callback").GetAwaiter();
+            Assert.IsFalse(awaiter.IsCompleted);
+            Assert.AreEqual(1, PendingContractTasks(engine));
+
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsTrue(awaiter.IsCompleted);
+            Assert.AreEqual(0, PendingContractTasks(engine));
+            Assert.AreEqual(0, engine.ResultStack.Count);
+        }
+
+        [TestMethod]
+        public void NativeCallReturnsValueAndRemovesAwaiter()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(), settings: TestProtocolSettings.Default);
+            engine.LoadScript(new byte[] { (byte)OpCode.RET });
+
+            var awaiter = engine.CallFromNativeContractAsync<int>(NativeContract.NEO.Hash, NativeContract.GAS.Hash, "decimals").GetAwaiter();
+            Assert.IsFalse(awaiter.IsCompleted);
+            Assert.AreEqual(1, PendingContractTasks(engine));
+
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.IsTrue(awaiter.IsCompleted);
+            Assert.AreEqual(8, awaiter.GetResult());
+            Assert.AreEqual(0, PendingContractTasks(engine));
+            Assert.AreEqual(0, engine.ResultStack.Count);
         }
 
         [TestMethod]
