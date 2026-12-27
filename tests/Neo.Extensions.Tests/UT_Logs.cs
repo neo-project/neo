@@ -9,17 +9,19 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Akka.Actor;
 using Serilog;
 using Serilog.Events;
 using System;
 using System.IO;
+using System.Linq;
 
 namespace Neo.Tests
 {
     [TestClass]
     public class UT_Logs
     {
-        private static readonly string LogPath = Path.Combine(Environment.CurrentDirectory, "Logs");
+        private static readonly string LogPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
 
         private static ILogger TestLoggerFactory(string source)
         {
@@ -40,18 +42,35 @@ namespace Neo.Tests
             Assert.IsNotNull(logger);
             logger.Information("test");
 
+            var previousFactory = Logs.LoggerFactory;
+            try
+            {
+                Logs.LoggerFactory = TestLoggerFactory;
+                logger = Logs.GetLogger("test");
+                Assert.IsNotNull(logger);
+                logger.Information("test");
+                Assert.IsTrue(Directory.EnumerateFiles(Path.Combine(LogPath, "test"), "log-*.txt").Any());
 
-            Logs.LoggerFactory = TestLoggerFactory;
-            logger = Logs.GetLogger("test");
-            Assert.IsNotNull(logger);
-            logger.Information("test");
+                using var system = ActorSystem.Create(nameof(UT_Logs));
+                using var inbox = Inbox.Create(system);
+                var actor = system.ActorOf(Props.Create<Logs.LogActor>());
+                inbox.Send(actor, new Akka.Event.Info("test", typeof(UT_Logs), "forwarded message"));
+                // The reply from the same mailbox confirms the preceding event has been processed.
+                inbox.Send(actor, new Akka.Event.InitializeLogger(system.EventStream));
+                Assert.IsInstanceOfType<Akka.Event.LoggerInitialized>(inbox.Receive(TimeSpan.FromSeconds(5)));
 
-            var fileName = $"log-{DateTime.Now:yyyyMMdd}.txt";
-            Assert.IsTrue(File.Exists(Path.Combine(LogPath, "test", fileName)));
-
-            (logger as IDisposable)?.Dispose();
-            Logs.LoggerFactory = null;
-            Directory.Delete(LogPath, true);
+                var logFile = Directory.EnumerateFiles(Path.Combine(LogPath, "Akka"), "log-*.txt").Single();
+                using var reader = new StreamReader(File.Open(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                Assert.Contains("forwarded message", reader.ReadToEnd());
+            }
+            finally
+            {
+                (logger as IDisposable)?.Dispose();
+                (Logs.AkkaLogger as IDisposable)?.Dispose();
+                (Logs.RuntimeLogger as IDisposable)?.Dispose();
+                Logs.LoggerFactory = previousFactory;
+                if (Directory.Exists(LogPath)) Directory.Delete(LogPath, true);
+            }
         }
 
         [TestMethod]

@@ -22,7 +22,7 @@ namespace Neo.UnitTests.Network.P2P
     [TestClass]
     public class UT_LocalNode : TestKit
     {
-        private static NeoSystem _system;
+        private NeoSystem _system;
 
         [TestInitialize]
         public void Init()
@@ -30,11 +30,15 @@ namespace Neo.UnitTests.Network.P2P
             _system = TestBlockchain.GetSystem();
         }
 
+        [TestCleanup]
+        public void CleanupSystem() => _system.Dispose();
+
         [TestMethod]
         public void TestDefaults()
         {
             var senderProbe = CreateTestProbe();
-            senderProbe.Send(_system.LocalNode, new ChannelsConfig()); // No Tcp
+            Assert.IsEmpty(_system.Settings.SeedList);
+            senderProbe.Send(_system.LocalNode, new ChannelsConfig());
             senderProbe.Send(_system.LocalNode, new LocalNode.GetInstance());
             var localnode = senderProbe.ExpectMsg<LocalNode>(cancellationToken: CancellationToken.None);
 
