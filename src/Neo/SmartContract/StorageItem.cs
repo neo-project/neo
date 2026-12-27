@@ -79,6 +79,14 @@ namespace Neo.SmartContract
         }
 
         /// <summary>
+        /// Retains the supplied memory without copying its contents.
+        /// </summary>
+        internal StorageItem(ReadOnlyMemory<byte> value)
+        {
+            _value = value;
+        }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="StorageItem"/> class.
         /// </summary>
         /// <param name="value">The integer value of the <see cref="StorageItem"/>.</param>

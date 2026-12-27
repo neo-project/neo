@@ -96,30 +96,33 @@ namespace Neo.Cryptography
 
         protected override void GetCurrentHashCore(Span<byte> destination)
         {
+            ulong h1 = H1;
+            ulong h2 = H2;
+
             if (_tailLength > 0)
             {
                 var tail = _tail.AsSpan();
                 ulong k1 = BinaryPrimitives.ReadUInt64LittleEndian(tail);
                 ulong k2 = BinaryPrimitives.ReadUInt64LittleEndian(tail[8..]);
-                H2 ^= BitOperations.RotateLeft(k2 * c2, r2) * c1;
-                H1 ^= BitOperations.RotateLeft(k1 * c1, r1) * c2;
+                h2 ^= BitOperations.RotateLeft(k2 * c2, r2) * c1;
+                h1 ^= BitOperations.RotateLeft(k1 * c1, r1) * c2;
             }
 
-            H1 ^= (ulong)_length;
-            H2 ^= (ulong)_length;
+            h1 ^= (ulong)_length;
+            h2 ^= (ulong)_length;
 
-            H1 += H2;
-            H2 += H1;
+            h1 += h2;
+            h2 += h1;
 
-            H1 = FMix(H1);
-            H2 = FMix(H2);
+            h1 = FMix(h1);
+            h2 = FMix(h2);
 
-            H1 += H2;
-            H2 += H1;
+            h1 += h2;
+            h2 += h1;
 
             // NOTE: in some implementations, H1, H2 are output in big-endian, and little-endian is used here.
-            if (BinaryPrimitives.TryWriteUInt64LittleEndian(destination, H1))
-                BinaryPrimitives.TryWriteUInt64LittleEndian(destination[sizeof(ulong)..], H2);
+            if (BinaryPrimitives.TryWriteUInt64LittleEndian(destination, h1))
+                BinaryPrimitives.TryWriteUInt64LittleEndian(destination[sizeof(ulong)..], h2);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

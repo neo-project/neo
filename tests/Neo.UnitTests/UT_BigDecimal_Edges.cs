@@ -52,6 +52,25 @@ namespace Neo.UnitTests
         }
 
         [TestMethod]
+        [DataRow(-15, (byte)1, (byte)0)]
+        [DataRow(-1, (byte)8, (byte)0)]
+        [DataRow(-12300, (byte)5, (byte)2)]
+        public void ChangeDecimals_NegativeWithPrecisionLoss_Throws(int rawValue, byte decimals, byte targetDecimals)
+        {
+            var value = new BigDecimal(new BigInteger(rawValue), decimals);
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _ = value.ChangeDecimals(targetDecimals));
+        }
+
+        [TestMethod]
+        public void ChangeDecimals_NegativeExact_Succeeds()
+        {
+            var result = new BigDecimal(new BigInteger(-12300), 5).ChangeDecimals(3);
+
+            Assert.AreEqual(new BigInteger(-123), result.Value);
+            Assert.AreEqual(3, result.Decimals);
+        }
+
+        [TestMethod]
         public void ToString_IncludesDecimals()
         {
             var value = new BigDecimal(new BigInteger(12345), 3);

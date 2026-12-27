@@ -47,6 +47,57 @@ namespace Neo.UnitTests.Ledger
         }
 
         [TestMethod]
+        [DataRow(0, 0u, 247)]
+        [DataRow(1, 1u, 0)]
+        [DataRow(252, 1u, 252)]
+        [DataRow(253, 0u, 253)]
+        [DataRow(512, 1u, 0)]
+        public void Serialize_MatchesTrimmedBlockAfterStreamDisposal(int count, uint version, int verificationSize)
+        {
+            var header = GetTrimmedBlockWithNoTransaction().Header;
+            header.Version = version;
+            header.Witness = new Witness
+            {
+                InvocationScript = new byte[330],
+                VerificationScript = new byte[verificationSize]
+            };
+            var block = new Block { Header = header, Transactions = new Transaction[count] };
+            for (int i = 0; i < count; i++)
+            {
+                var tx = TestUtils.GetTransaction(UInt160.Zero);
+                tx.Nonce = (uint)i;
+                block.Transactions[i] = tx;
+            }
+
+            var item = new StorageItem(TrimmedBlock.Serialize(block));
+            byte[] expected = TrimmedBlock.Create(block).ToArray();
+            Assert.IsTrue(item.Value.Span.SequenceEqual(expected));
+        }
+
+        private sealed class VariableSizeWitness : Witness, ISerializable
+        {
+            void ISerializable.Serialize(BinaryWriter writer)
+            {
+                writer.WriteVarBytes([1, 2, 3]);
+                writer.WriteVarBytes([]);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(10)]
+        public void Serialize_UsesWrittenLengthWhenWitnessSizeDiffers(int estimatedLength)
+        {
+            var header = GetTrimmedBlockWithNoTransaction().Header;
+            header.Witness = new VariableSizeWitness { InvocationScript = new byte[estimatedLength] };
+            var block = new Block { Header = header, Transactions = [] };
+
+            ReadOnlyMemory<byte> actual = TrimmedBlock.Serialize(block);
+            byte[] expected = TrimmedBlock.Create(block).ToArray();
+            Assert.IsTrue(actual.Span.SequenceEqual(expected));
+        }
+
+        [TestMethod]
         public void TestGetBlock()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

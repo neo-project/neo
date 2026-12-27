@@ -10,7 +10,6 @@
 // modifications are permitted.
 
 using Neo.SmartContract.Iterators;
-using Neo.VM.Types;
 
 namespace Neo.SmartContract
 {

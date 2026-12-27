@@ -25,6 +25,9 @@ namespace Neo.UnitTests
             _system = TestBlockchain.GetSystem();
         }
 
+        [TestCleanup]
+        public void Cleanup() => _system.Dispose();
+
         [TestMethod]
         public void TestGetBlockchain() => Assert.IsNotNull(_system.Blockchain);
 
@@ -84,8 +87,7 @@ namespace Neo.UnitTests
         [TestMethod]
         public void TestEnsureStoppedStopsActor()
         {
-            var sys = TestBlockchain.GetSystem();
-            sys.EnsureStopped(sys.LocalNode);
+            _system.EnsureStopped(_system.LocalNode);
         }
 
         [TestMethod]

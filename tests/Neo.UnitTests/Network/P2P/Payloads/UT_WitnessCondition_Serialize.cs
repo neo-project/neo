@@ -13,9 +13,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.IO;
-using Neo.Json;
 using Neo.Network.P2P.Payloads.Conditions;
-using Neo.VM.Types;
 using Array = Neo.VM.Types.Array;
 
 namespace Neo.UnitTests.Network.P2P.Payloads

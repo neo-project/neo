@@ -188,13 +188,13 @@ namespace Neo.Network.P2P
             int count = payload.Count < 0 || payload.Count > InvPayload.MaxHashesCount ? InvPayload.MaxHashesCount : payload.Count;
             var snapshot = _system.StoreView;
             UInt256? hash = payload.HashStart;
-            TrimmedBlock? state = NativeContract.Ledger.GetTrimmedBlock(snapshot, hash);
-            if (state == null) return;
+            Header? header = NativeContract.Ledger.GetHeader(snapshot, hash);
+            if (header == null) return;
             uint currentHeight = NativeContract.Ledger.CurrentIndex(snapshot);
             List<UInt256> hashes = new();
             for (uint i = 1; i <= count; i++)
             {
-                uint index = state.Index + i;
+                uint index = header.Index + i;
                 if (index > currentHeight)
                     break;
                 hash = NativeContract.Ledger.GetBlockHash(snapshot, index);

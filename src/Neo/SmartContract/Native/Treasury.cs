@@ -27,7 +27,7 @@ namespace Neo.SmartContract.Native
     {
         internal Treasury() : base() { }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_Faun];
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Faun];
 
         protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)
         {
