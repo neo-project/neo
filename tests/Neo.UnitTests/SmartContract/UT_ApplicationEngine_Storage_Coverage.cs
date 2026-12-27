@@ -15,6 +15,7 @@ using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
+using Neo.VM.Types;
 using System;
 using System.Linq;
 using System.Text;
@@ -146,6 +147,107 @@ namespace Neo.UnitTests.SmartContract
 
             Assert.ThrowsExactly<ArgumentException>(() =>
                 engine.Find(ctx, [], FindOptions.PickField0));
+        }
+
+        [TestMethod]
+        [DataRow(FindOptions.PickField0, false)]
+        [DataRow(FindOptions.PickField0, true)]
+        [DataRow(FindOptions.PickField1, false)]
+        [DataRow(FindOptions.PickField1, true)]
+        public void Find_PickFieldStopsBeforeInvalidTailFromIara(FindOptions field, bool iaraEnabled)
+        {
+            if (iaraEnabled)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            var context = new StorageContext { Id = 123 };
+            var value = BinarySerializer.Serialize(new Struct { 10, 20, StackItem.Null }, ExecutionEngineLimits.Default);
+            value[^1] = 0xff;
+            engine.Put(context, [1], value);
+            using var iterator = engine.Find(context, [1], FindOptions.DeserializeValues | FindOptions.ValuesOnly | field);
+            Assert.IsTrue(iterator.Next());
+            if (iaraEnabled)
+            {
+                Assert.AreEqual(field == FindOptions.PickField0 ? 10 : 20, (int)iterator.Value(out var bytes).GetInteger());
+                Assert.AreEqual(field == FindOptions.PickField0 ? 5 : 8, bytes);
+            }
+            else
+                Assert.ThrowsExactly<FormatException>(() => iterator.Value(out _));
+
+            using var full = engine.Find(context, [1], FindOptions.DeserializeValues);
+            Assert.IsTrue(full.Next());
+            Assert.ThrowsExactly<FormatException>(() => full.Value(out _));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Find_PickField1RejectsNullMapKeyInFirstField(bool iaraEnabled)
+        {
+            if (iaraEnabled)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            var context = new StorageContext { Id = 123 };
+            byte[] value =
+            [
+                (byte)StackItemType.Struct, 2,
+                (byte)StackItemType.Map, 1, (byte)StackItemType.Any, (byte)StackItemType.Any,
+                (byte)StackItemType.Integer, 1, 42
+            ];
+            engine.Put(context, [1], value);
+            using var iterator = engine.Find(context, [1], FindOptions.DeserializeValues | FindOptions.PickField1);
+            Assert.IsTrue(iterator.Next());
+            Assert.ThrowsExactly<InvalidCastException>(() => iterator.Value(out _));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void FindWithStart_PickFieldCountsSkippedAndSelectedBytesFromIara(bool iaraEnabled)
+        {
+            if (iaraEnabled)
+                _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            var context = new StorageContext { Id = 123 };
+            var first = new Map { [1] = new VM.Types.Array { new byte[7], true, StackItem.Null } };
+            var second = new Struct { new VM.Types.Buffer(new byte[3]), new byte[2] };
+            var value = new VM.Types.Array { first, second, new byte[11] };
+            engine.Put(context, [1, 2], BinarySerializer.Serialize(value, ExecutionEngineLimits.Default));
+            const FindOptions options = FindOptions.DeserializeValues | FindOptions.PickField1 | FindOptions.RemovePrefix;
+            using var iterator = engine.FindWithStart(context, [1], [2], options);
+            Assert.IsTrue(iterator.Next());
+            var pair = (Struct)iterator.Value(out var bytes);
+            Assert.AreSequenceEqual(new byte[] { 2 }, pair[0].GetSpan().ToArray());
+            Assert.AreSequenceEqual(BinarySerializer.Serialize(second, ExecutionEngineLimits.Default),
+                BinarySerializer.Serialize(pair[1], ExecutionEngineLimits.Default));
+            // Iara reads the header (2), map (19) and struct (11). Earlier versions count all payloads.
+            Assert.AreEqual(iaraEnabled ? 32 : 23, bytes);
+        }
+
+        [TestMethod]
+        [DataRow(0, 0, 7)]
+        [DataRow(1000, 0, 1009)]
+        [DataRow(0, 1000, 7)]
+        public void IteratorValue_PickField1ChargesForEncodedPrefixFromIara(int firstSize, int lastSize, int expectedBytes)
+        {
+            _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot, settings: TestProtocolSettings.Default);
+            engine.LoadScript(new byte[] { (byte)OpCode.RET });
+            var context = new StorageContext { Id = 123 };
+            const FindOptions options = FindOptions.DeserializeValues | FindOptions.ValuesOnly | FindOptions.PickField1;
+
+            var value = new Struct { new byte[firstSize], 42, new byte[lastSize] };
+            engine.Put(context, [1], BinarySerializer.Serialize(value, ExecutionEngineLimits.Default));
+            using var iterator = engine.Find(context, [1], options);
+            Assert.IsTrue(iterator.Next());
+            var before = engine.FeeConsumed;
+            engine.IteratorValue(iterator);
+            Assert.AreEqual(42, (int)engine.Pop().GetInteger());
+            // One stack reference plus every byte consumed through the integer.
+            var expectedFee = (long)Math.Ceiling((727 + 8 * expectedBytes) * engine.ExecFeeFactor / 1000m);
+            Assert.AreEqual(expectedFee, engine.FeeConsumed - before);
         }
 
         [TestMethod]

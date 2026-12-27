@@ -193,6 +193,8 @@ namespace Neo.Network.P2P.Payloads
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
+            if (count == 0) return [];
+            if (count == 1) return [TransactionAttribute.DeserializeFrom(ref reader)];
             TransactionAttribute[] attributes = new TransactionAttribute[count];
             HashSet<TransactionAttributeType> hashset = new();
             for (int i = 0; i < count; i++)
@@ -209,6 +211,7 @@ namespace Neo.Network.P2P.Payloads
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
             if (count == 0) throw new FormatException("Signers in Transaction is empty");
+            if (count == 1) return [reader.ReadSerializable<Signer>()];
             Signer[] signers = new Signer[count];
             HashSet<UInt160> hashset = new();
             for (int i = 0; i < count; i++)
@@ -390,12 +393,11 @@ namespace Neo.Network.P2P.Payloads
             // could not even have deserialized. From it the wider limits apply, but they are still a ceiling:
             // a transaction built in memory never went through deserialization, so the limits have to be
             // enforced here as well.
-            bool iaraEnabled = PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Iara, height + 1);
-            if (!iaraEnabled && Script.Length > ushort.MaxValue)
+            if (!isIaraEnabled && Script.Length > ushort.MaxValue)
                 return VerifyResult.OverSize;
             foreach (Witness witness in Witnesses)
             {
-                if (iaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
+                if (isIaraEnabled ? witness.ExceedsScriptLimits() : witness.ExceedsLegacyScriptLimits())
                     return VerifyResult.OverSize;
             }
             UInt160[] hashes = GetScriptHashesForVerifying(snapshot);
@@ -416,17 +418,32 @@ namespace Neo.Network.P2P.Payloads
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
+            var fees = new WitnessFeeContext(settings, snapshot, height);
+            fees.Hardforks.Record(Hardfork.HF_Iara, isIaraEnabled);
             var cached = _preverifiedWitnesses;
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
             for (var i = 0; i < hashes.Length; i++)
             {
                 long fee;
-                if (cached is not null && cached.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]))
+                if (cached?.Entries[i] is { } verified && verified.Matches(hashes[i], Witnesses[i]) &&
+                    verified.GetFee(ref fees) is long cachedFee)
                 {
-                    fee = verified.GetFee(settings, snapshot, height);
+                    // An out-of-gas VM execution would fault and fail witness verification.
+                    if (cachedFee > netFeeDatoshi && verified is PreverifiedWitness.Stateless)
+                        return VerifyResult.Invalid;
+                    fee = cachedFee;
                 }
-                else if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee))
-                    return VerifyResult.Invalid;
+                else
+                {
+                    if (!this.VerifyWitness(settings, snapshot, hashes[i], Witnesses[i], netFeeDatoshi, out fee, out var entry))
+                        return VerifyResult.Invalid;
+                    if (entry is not null)
+                    {
+                        cached ??= new PreverifiedWitnessCache(settings.Network, new PreverifiedWitness?[hashes.Length]);
+                        cached.Entries[i] = entry;
+                        _preverifiedWitnesses = cached;
+                    }
+                }
                 netFeeDatoshi -= fee;
                 if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
             }
@@ -457,11 +474,12 @@ namespace Neo.Network.P2P.Payloads
             }
             var hashes = GetScriptHashesForVerifying(null!);
             if (cached is not null && !cached.IsCompatible(settings.Network, hashes.Length)) cached = null;
-            var verified = new IPreverifiedWitness?[hashes.Length];
+            var verified = new PreverifiedWitness?[hashes.Length];
             for (var i = 0; i < hashes.Length; i++)
             {
                 var witness = Witnesses[i];
-                if (cached is not null && cached.Entries[i] is { } previous && previous.Matches(hashes[i], witness))
+                var previous = cached?.Entries[i];
+                if (previous is PreverifiedWitness.Standard && previous.Matches(hashes[i], witness))
                 {
                     verified[i] = previous;
                     continue;
@@ -502,6 +520,11 @@ namespace Neo.Network.P2P.Payloads
                     {
                         return VerifyResult.Invalid;
                     }
+                }
+                else if (previous is PreverifiedWitness.Stateless && previous.Matches(hashes[i], witness))
+                {
+                    // VM results are only reusable after checking their dependencies in VerifyStateDependent.
+                    verified[i] = previous;
                 }
             }
             _preverifiedWitnesses = new PreverifiedWitnessCache(settings.Network, verified);

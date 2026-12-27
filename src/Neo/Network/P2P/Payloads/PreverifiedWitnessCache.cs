@@ -11,10 +11,10 @@
 
 namespace Neo.Network.P2P.Payloads
 {
-    internal sealed class PreverifiedWitnessCache(uint network, IPreverifiedWitness?[] entries)
+    internal sealed class PreverifiedWitnessCache(uint network, PreverifiedWitness?[] entries)
     {
         private readonly uint _network = network;
-        public IPreverifiedWitness?[] Entries { get; } = entries;
+        public PreverifiedWitness?[] Entries { get; } = entries;
 
         public bool IsCompatible(uint network, int count) => _network == network && Entries.Length == count;
     }

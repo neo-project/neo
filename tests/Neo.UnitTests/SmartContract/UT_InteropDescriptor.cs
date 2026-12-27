@@ -11,7 +11,6 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography;
-using Neo.Extensions;
 using Neo.SmartContract;
 using System.Buffers.Binary;
 using System.Reflection;
@@ -23,6 +22,26 @@ namespace Neo.UnitTests.SmartContract
     public class UT_InteropDescriptor
     {
         public static void SampleHandler(int value) { }
+
+        [TestMethod]
+        public void StatelessServicesRequireExplicitOptIn()
+        {
+            Assert.IsFalse(ApplicationEngine.System_Runtime_GasLeft.IsStateless);
+            Assert.IsFalse(ApplicationEngine.System_Storage_Put.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Runtime_GetTrigger.IsStateless);
+            Assert.IsTrue(ApplicationEngine.System_Crypto_CheckSig.IsStateless);
+        }
+
+        [TestMethod]
+        public void StatelessMultisigKeepsDynamicPricing()
+        {
+            var descriptor = ApplicationEngine.System_Crypto_CheckMultisig;
+            Assert.IsTrue(descriptor.IsStateless);
+            Assert.IsFalse(descriptor.Handler.IsDefined(typeof(InteropPriceAttribute), inherit: false));
+            Assert.HasCount(1, descriptor.Prices);
+            Assert.IsNull(descriptor.Prices[0].Key);
+            Assert.AreEqual(0L, descriptor.Prices[0].Value);
+        }
 
         [TestMethod]
         public void Hash_IsSha256PrefixOfName()

@@ -34,24 +34,24 @@ namespace Neo.Json.UnitTests
         private static readonly JString ControlCharString = "\t\n\r";
         private static readonly JString SingleCharString = "a";
         private static readonly JString LongWordString = "Supercalifragilisticexpialidocious";
-        private static readonly JString ConcatenatedString = new JString("Hello" + "123" + "!@#");
-        private static readonly JString WhiteSpaceString = new JString("   leading and trailing spaces   ");
-        private static readonly JString FilePathString = new JString(@"C:\Users\Example\file.txt");
-        private static readonly JString LargeNumberString = new JString("12345678901234567890");
-        private static readonly JString HexadecimalString = new JString("0x1A3F");
-        private static readonly JString PalindromeString = new JString("racecar");
-        private static readonly JString SqlInjectionString = new JString("SELECT * FROM users WHERE name = 'a'; DROP TABLE users;");
-        private static readonly JString RegexString = new JString(@"^\d{3}-\d{2}-\d{4}$");
-        private static readonly JString DateTimeString = new JString("2023-01-01T00:00:00");
-        private static readonly JString SpecialCharString = new JString("!?@#$%^&*()");
-        private static readonly JString SubstringString = new JString("Hello world".Substring(0, 5));
-        private static readonly JString CaseSensitiveString1 = new JString("TestString");
-        private static readonly JString CaseSensitiveString2 = new JString("teststring");
-        private static readonly JString BooleanString = new JString("true");
-        private static readonly JString FormatSpecifierString = new JString("{0:C}");
-        private static readonly JString EmojiSequenceString = new JString("👨‍👩‍👦");
-        private static readonly JString NullCharString = new JString("Hello\0World");
-        private static readonly JString RepeatingPatternString = new JString("abcabcabc");
+        private static readonly JString ConcatenatedString = new("Hello" + "123" + "!@#");
+        private static readonly JString WhiteSpaceString = new("   leading and trailing spaces   ");
+        private static readonly JString FilePathString = new(@"C:\Users\Example\file.txt");
+        private static readonly JString LargeNumberString = new("12345678901234567890");
+        private static readonly JString HexadecimalString = new("0x1A3F");
+        private static readonly JString PalindromeString = new("racecar");
+        private static readonly JString SqlInjectionString = new("SELECT * FROM users WHERE name = 'a'; DROP TABLE users;");
+        private static readonly JString RegexString = new(@"^\d{3}-\d{2}-\d{4}$");
+        private static readonly JString DateTimeString = new("2023-01-01T00:00:00");
+        private static readonly JString SpecialCharString = new("!?@#$%^&*()");
+        private static readonly JString SubstringString = new("Hello world".Substring(0, 5));
+        private static readonly JString CaseSensitiveString1 = new("TestString");
+        private static readonly JString CaseSensitiveString2 = new("teststring");
+        private static readonly JString BooleanString = new("true");
+        private static readonly JString FormatSpecifierString = new("{0:C}");
+        private static readonly JString EmojiSequenceString = new("👨‍👩‍👦");
+        private static readonly JString NullCharString = new("Hello\0World");
+        private static readonly JString RepeatingPatternString = new("abcabcabc");
 
         [TestMethod]
         public void TestConstructor()

@@ -202,7 +202,7 @@ namespace Neo.Wallets
                         _ = engine.ResultStack.Pop().GetBoolean(); // Ensure that the result is boolean
                     }
                     var feeConsumed = engine.FeeConsumed;
-                    if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    if (feeConsumed > maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
                     maxExecutionCost -= feeConsumed;
                     networkFee += feeConsumed;
                 }
@@ -235,7 +235,7 @@ namespace Neo.Wallets
                     engine.LoadScript(witnessInvocationScript, configureState: p => p.CallFlags = CallFlags.None);
                     engine.Execute();
                     var feeConsumed = engine.FeeConsumed;
-                    if (feeConsumed >= maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
+                    if (feeConsumed > maxExecutionCost) throw new InvalidOperationException("Insufficient GAS.");
                     maxExecutionCost -= feeConsumed;
                     networkFee += feeConsumed;
                 }

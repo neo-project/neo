@@ -99,7 +99,7 @@ namespace Neo.Cryptography.PostQuantum
             if (a.IsZero)
             {
                 // The p324_3 base curve has fixed generators (e0_basis.c, ordinary field encoding).
-                static BigInteger Field(string hex) => new BigInteger(Convert.FromHexString(hex), isUnsigned: true);
+                static BigInteger Field(string hex) => new(Convert.FromHexString(hex), isUnsigned: true);
                 p = new Point(new Fp2(
                     Field("d3c47bf17a9dd732f5747cb7ad4b14d1d912fe3bd8b1ef44e645c859efe1cceea90afd128cac94572f"),
                     Field("2e60ba538789697239958fd1ca9c11004738ded20fca8fa673378a2fa5e7d12db6681e962aad13521f")), 1);
@@ -156,7 +156,7 @@ namespace Neo.Cryptography.PostQuantum
             result = default;
             // Split 65 degree-four steps in halves. At most eight live kernels are needed.
             const int length = ChallengeOrderBits / 2;
-            var pending = new Point[8];
+            Span<Point> pending = stackalloc Point[8];
             Span<int> remaining = stackalloc int[8];
             pending[0] = kernel;
             remaining[0] = length;

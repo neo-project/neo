@@ -153,6 +153,16 @@ namespace Neo.SmartContract.Native
             ActiveIn = activeIn;
         }
 
+        public ContractEventAttribute(Hardfork activeIn, int order, string name,
+            string arg1Name, ContractParameterType arg1Value,
+            string arg2Name, ContractParameterType arg2Value,
+            string arg3Name, ContractParameterType arg3Value,
+            string arg4Name, ContractParameterType arg4Value, Hardfork deprecatedIn)
+            : this(activeIn, order, name, arg1Name, arg1Value, arg2Name, arg2Value, arg3Name, arg3Value, arg4Name, arg4Value)
+        {
+            DeprecatedIn = deprecatedIn;
+        }
+
         public ContractEventAttribute(int order, string name,
             string arg1Name, ContractParameterType arg1Value,
             string arg2Name, ContractParameterType arg2Value,

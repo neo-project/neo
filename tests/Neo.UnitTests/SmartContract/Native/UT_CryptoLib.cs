@@ -18,21 +18,17 @@ using Neo.Json;
 using Neo.Ledger;
 using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
 using Org.BouncyCastle.Utilities.Encoders;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
-using static Neo.SmartContract.Native.NativeContract;
 
 namespace Neo.UnitTests.SmartContract.Native
 {
@@ -800,10 +796,10 @@ namespace Neo.UnitTests.SmartContract.Native
             // Public keys must be sorted, exactly like for standard CreateMultiSigRedeemScript.
             var keys = new List<KeyPair>
             {
-                new KeyPair(privkey1, ECCurve.Secp256k1),
-                new KeyPair(privkey2, ECCurve.Secp256k1),
-                new KeyPair(privkey3, ECCurve.Secp256k1),
-                new KeyPair(privkey4, ECCurve.Secp256k1),
+                new(privkey1, ECCurve.Secp256k1),
+                new(privkey2, ECCurve.Secp256k1),
+                new(privkey3, ECCurve.Secp256k1),
+                new(privkey4, ECCurve.Secp256k1),
             }.OrderBy(k => k.PublicKey).ToList();
 
             // Consider 4 users willing to sign 3/4 multisignature transaction with their Secp256k1 private keys.

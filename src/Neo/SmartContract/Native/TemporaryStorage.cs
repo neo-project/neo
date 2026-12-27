@@ -241,9 +241,7 @@ namespace Neo.SmartContract.Native
                 .Select(kvp => (new StorageKey() { Id = kvp.Key.Id, Key = kvp.Key.Key[(1 + 4)..] }, new StorageItem(kvp.Value.Value[8..].ToArray())))
                 .GetEnumerator();
 
-            var iter = new StorageIterator(enumerator, prefix.Length, options);
-
-            return iter;
+            return new StorageIterator(enumerator, prefix.Length, options, engine);
         }
 
         /// <summary>

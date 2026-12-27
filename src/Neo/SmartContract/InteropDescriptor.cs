@@ -71,6 +71,8 @@ namespace Neo.SmartContract
         /// </summary>
         public CallFlags RequiredCallFlags { get; init; }
 
+        internal bool IsStateless { get; init; }
+
         /// <summary>
         /// Gets the fixed price of the interoperable service. It's taken from the latest enabled <see cref="Prices"/> entry.
         /// </summary>

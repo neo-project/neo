@@ -266,25 +266,9 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(CpuFee = 1 << 8)]
-        private static int StrLen(ApplicationEngine engine, [MaxLength(MaxInputLength)] string str)
+        private static int StrLen([MaxLength(MaxInputLength)] string str)
         {
-            // Starting from Huyao return the number of codepoints in the string -- it doesn't depend
-            // from the Unicode or the platform version.
-            if (engine.IsHardforkEnabled(Hardfork.HF_Huyao))
-            {
-                return str.EnumerateRunes().Count();
-            }
-
-            // Prior to Huyao return the number of grapheme clusters in the string.
-            TextElementEnumerator enumerator = StringInfo.GetTextElementEnumerator(str);
-            int count = 0;
-
-            while (enumerator.MoveNext())
-            {
-                count++;
-            }
-
-            return count;
+            return str.EnumerateRunes().Count();
         }
     }
 }

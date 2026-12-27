@@ -11,13 +11,11 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
-using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Iterators;
-using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
@@ -1458,6 +1456,8 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.IsNotNull(beforeIara.Manifest.Abi.GetMethod(name, -1), name);
                 Assert.IsNull(atIara.Manifest.Abi.GetMethod(name, -1), name);
             }
+            Assert.IsTrue(beforeIara.Manifest.Abi.Events.Any(e => e.Name == "WhitelistFeeChanged"));
+            Assert.IsFalse(atIara.Manifest.Abi.Events.Any(e => e.Name == "WhitelistFeeChanged"));
         }
 
         [TestMethod]
