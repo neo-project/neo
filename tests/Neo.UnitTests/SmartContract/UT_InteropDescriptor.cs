@@ -83,6 +83,28 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(0u, 0u, 3L)]
+        [DataRow(0u, 1u, 2L)]
+        [DataRow(1u, 1u, 1L)]
+        public void GetPrice_EngineAndCallbackSelectSamePrice(uint faun, uint huyao, long expected)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Faun, faun)
+                    .SetItem(Hardfork.HF_Huyao, huyao)
+            };
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null, settings: settings);
+            var descriptor = ApplicationEngine.System_Runtime_GetTrigger with
+            {
+                Prices = [new(Hardfork.HF_Huyao, 3), new(Hardfork.HF_Faun, 2), new(null, 1)]
+            };
+
+            Assert.AreEqual(expected, descriptor.GetPrice(engine));
+            Assert.AreEqual(expected, descriptor.GetPrice(engine.IsHardforkEnabled));
+        }
+
+        [TestMethod]
         public void GetPrice_SelectsLatestEnabledHardfork()
         {
             var method = typeof(UT_InteropDescriptor).GetMethod(nameof(SampleHandler), BindingFlags.Public | BindingFlags.Static)!;

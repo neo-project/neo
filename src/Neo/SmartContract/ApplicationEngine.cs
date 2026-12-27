@@ -883,7 +883,7 @@ namespace Neo.SmartContract
         /// <returns>The price in the unit of femtoGAS.</returns>
         private BigInteger GetSysCallPrice(InteropDescriptor descriptor)
         {
-            return descriptor.GetPrice(IsHardforkEnabled) * _execFeeFactor;
+            return descriptor.GetPrice(this) * _execFeeFactor;
         }
 
         protected override void PreExecuteInstruction(Instruction instruction)
