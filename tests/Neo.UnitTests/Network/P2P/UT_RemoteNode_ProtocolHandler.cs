@@ -495,6 +495,51 @@ namespace Neo.UnitTests.Network.P2P
         }
 
         [TestMethod]
+        public void AfterHandshake_Relay_AdvertisesAndServesCachedPayload()
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var payload = new ExtensiblePayload
+            {
+                Category = "test",
+                ValidBlockEnd = 1,
+                Sender = Witness.Empty.ScriptHash,
+                Witness = Witness.Empty
+            };
+            system.RelayCache.Add(payload);
+
+            sender.Send(remote, new RemoteNode.Relay(payload));
+            var inv = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.Inv).Payload;
+            Assert.AreEqual(InventoryType.Extensible, inv.Type);
+            Assert.AreSequenceEqual(new[] { payload.Hash }, inv.Hashes);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.GetData, inv)));
+            var reply = ExpectOutboundCommand(remote, connection, sender, MessageCommand.Extensible);
+            Assert.AreEqual(payload.Hash, ((ExtensiblePayload)reply.Payload).Hash);
+        }
+
+        [TestMethod]
+        [DataRow(InventoryType.Block)]
+        [DataRow(InventoryType.Extensible)]
+        public void AfterHandshake_Inv_RequestsOnlyUnknownInventory(InventoryType type)
+        {
+            using var system = TestBlockchain.GetSystem();
+            var (remote, connection) = SpawnRemoteNode(system);
+            var sender = CreateTestProbe();
+            CompleteHandshake(remote, connection, sender: sender);
+            var inv = type == InventoryType.Block
+                ? InvPayload.Create(type, system.GenesisBlock.Hash, UInt256.Zero)
+                : InvPayload.Create(type, UInt256.Zero);
+
+            sender.Send(remote, AsReceived(Message.Create(MessageCommand.Inv, inv)));
+            var request = (InvPayload)ExpectOutboundCommand(remote, connection, sender, MessageCommand.GetData).Payload;
+            Assert.AreEqual(type, request.Type);
+            Assert.AreSequenceEqual(new[] { UInt256.Zero }, request.Hashes);
+        }
+
+        [TestMethod]
         public void AfterHandshake_GetData_MissingTx_SendsNotFound()
         {
             var (remote, connection) = SpawnRemoteNode();
