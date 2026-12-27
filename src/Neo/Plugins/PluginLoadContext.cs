@@ -70,8 +70,7 @@ namespace Neo.Plugins
                 "Microsoft.Extensions.Configuration",
                 "Microsoft.Extensions.Configuration.Binder",
                 "Microsoft.Extensions.Configuration.Json",
-                "Microsoft.Extensions.Primitives",
-                "Neo.ConsoleService"
+                "Microsoft.Extensions.Primitives"
             };
 
             if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string tpa)
@@ -102,7 +101,23 @@ namespace Neo.Plugins
 
         internal static bool IsSharedHostAssembly(string? assemblyName)
         {
-            return !string.IsNullOrEmpty(assemblyName) && s_sharedAssemblies.Contains(assemblyName);
+            if (string.IsNullOrEmpty(assemblyName))
+                return false;
+
+            if (s_sharedAssemblies.Contains(assemblyName))
+                return true;
+
+            return IsHostPlatformAssemblyName(assemblyName)
+                && Default.Assemblies.Any(a =>
+                    string.Equals(a.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static bool IsSafeAssemblyFileName(string? assemblyName)
+        {
+            return !string.IsNullOrEmpty(assemblyName)
+                && assemblyName is not ("." or "..")
+                && assemblyName.IndexOfAny([DirectorySeparatorChar, AltDirectorySeparatorChar]) < 0
+                && GetFileName(assemblyName) == assemblyName;
         }
 
         internal static string? ResolveMainAssembly(string directory, string[]? sortedPaths = null)
@@ -179,9 +194,6 @@ namespace Neo.Plugins
                 }
             }
 
-            if (match is not null)
-                return match;
-
             foreach (var assembly in s_loadedPluginAssemblies.Keys)
             {
                 if (!string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
@@ -216,10 +228,10 @@ namespace Neo.Plugins
             if (IsSharedHostAssembly(assemblyName.Name))
                 return Default.LoadFromAssemblyName(assemblyName);
 
-            if (string.IsNullOrEmpty(assemblyName.Name))
+            if (!IsSafeAssemblyFileName(assemblyName.Name))
                 return null;
 
-            if (TryGetSiblingPluginAssemblyPath(assemblyName.Name, out var siblingPath))
+            if (TryGetSiblingPluginAssemblyPath(assemblyName.Name!, out var siblingPath))
             {
                 var siblingDir = GetDirectoryName(siblingPath)!;
                 var siblingMain = ResolveMainAssembly(siblingDir) ?? siblingPath;
@@ -246,6 +258,9 @@ namespace Neo.Plugins
 
         protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
         {
+            if (string.IsNullOrEmpty(unmanagedDllName) || IsPathRooted(unmanagedDllName))
+                return IntPtr.Zero;
+
             var resolvedPath = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
             if (resolvedPath is not null)
                 return LoadUnmanagedDllFromPath(resolvedPath);
@@ -276,24 +291,40 @@ namespace Neo.Plugins
             }
         }
 
-        private static string? GetPortableRid()
+        private static string? GetPortableRid() =>
+            GetPortableRid(
+                RuntimeInformation.ProcessArchitecture,
+                OperatingSystem.IsWindows(),
+                OperatingSystem.IsLinux(),
+                OperatingSystem.IsMacOS());
+
+        internal static string? GetPortableRid(Architecture architecture, bool isWindows, bool isLinux, bool isMacOs)
         {
-            var arch = RuntimeInformation.ProcessArchitecture switch
+            var arch = architecture switch
             {
                 Architecture.X64 => "x64",
                 Architecture.Arm64 => "arm64",
+                Architecture.X86 => "x86",
+                Architecture.Arm => "arm",
                 _ => null
             };
             if (arch is null)
                 return null;
 
-            if (OperatingSystem.IsWindows()) return $"win-{arch}";
-            if (OperatingSystem.IsLinux()) return $"linux-{arch}";
-            if (OperatingSystem.IsMacOS()) return $"osx-{arch}";
+            if (isWindows) return $"win-{arch}";
+            if (isLinux) return $"linux-{arch}";
+            if (isMacOs) return $"osx-{arch}";
             return null;
         }
 
-        private static List<string> GetNativeLibraryCandidateNames(string unmanagedDllName)
+        private static List<string> GetNativeLibraryCandidateNames(string unmanagedDllName) =>
+            GetNativeLibraryCandidateNames(
+                unmanagedDllName,
+                OperatingSystem.IsWindows(),
+                OperatingSystem.IsLinux(),
+                OperatingSystem.IsMacOS());
+
+        internal static List<string> GetNativeLibraryCandidateNames(string unmanagedDllName, bool isWindows, bool isLinux, bool isMacOs)
         {
             List<string> candidates = [unmanagedDllName];
             void Add(string name)
@@ -302,12 +333,12 @@ namespace Neo.Plugins
                     candidates.Add(name);
             }
 
-            if (OperatingSystem.IsWindows())
+            if (isWindows)
             {
                 if (!unmanagedDllName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                     Add($"{unmanagedDllName}.dll");
             }
-            else if (OperatingSystem.IsLinux())
+            else if (isLinux)
             {
                 if (!unmanagedDllName.EndsWith(".so", StringComparison.Ordinal))
                     Add($"{unmanagedDllName}.so");
@@ -319,7 +350,7 @@ namespace Neo.Plugins
                     Add($"lib{unmanagedDllName}");
                 }
             }
-            else if (OperatingSystem.IsMacOS())
+            else if (isMacOs)
             {
                 if (!unmanagedDllName.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase))
                     Add($"{unmanagedDllName}.dylib");
@@ -338,6 +369,9 @@ namespace Neo.Plugins
         private bool TryGetSiblingPluginAssemblyPath(string assemblyName, out string siblingPath)
         {
             siblingPath = string.Empty;
+            if (!IsSafeAssemblyFileName(assemblyName))
+                return false;
+
             var pluginsRoot = GetDirectoryName(_pluginDirectory);
             if (pluginsRoot is null)
                 return false;

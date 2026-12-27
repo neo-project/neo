@@ -98,15 +98,28 @@ namespace PluginFixture
             var uniqueDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "DefaultResolvePlugin")).FullName;
             var uniquePath = Path.Combine(uniqueDir, "DefaultResolvePlugin.dll");
             var privateDepPath = Path.Combine(uniqueDir, "PrivateUnsharedDep.dll");
+            var consoleServicePath = Path.Combine(uniqueDir, "Neo.ConsoleService.dll");
             var ambiguousDirA = Directory.CreateDirectory(Path.Combine(pluginsDir, "AmbiguousA")).FullName;
             var ambiguousDirB = Directory.CreateDirectory(Path.Combine(pluginsDir, "AmbiguousB")).FullName;
             var ambiguousPathA = Path.Combine(ambiguousDirA, "AmbiguousResolvePlugin.dll");
             var ambiguousPathB = Path.Combine(ambiguousDirB, "AmbiguousResolvePlugin.dll");
+            var crossMainDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "CrossConflict")).FullName;
+            var crossMainPath = Path.Combine(crossMainDir, "CrossConflict.dll");
+            var holderDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "SecondaryHolder")).FullName;
+            var holderMainPath = Path.Combine(holderDir, "SecondaryHolder.dll");
+            var uniqueSecondaryPath = Path.Combine(holderDir, "UniqueSecondary.dll");
+            var crossSecondaryDir = Directory.CreateDirectory(Path.Combine(fixtureRoot, "SecondaryCopies")).FullName;
+            var crossSecondaryPath = Path.Combine(crossSecondaryDir, "CrossConflict.dll");
 
             EmitEmptyAssembly(uniquePath, "DefaultResolvePlugin");
             EmitEmptyAssembly(privateDepPath, "PrivateUnsharedDep");
+            EmitEmptyAssembly(consoleServicePath, "Neo.ConsoleService");
             EmitEmptyAssembly(ambiguousPathA, "AmbiguousResolvePlugin");
             EmitEmptyAssembly(ambiguousPathB, "AmbiguousResolvePlugin");
+            EmitEmptyAssembly(crossMainPath, "CrossConflict");
+            EmitEmptyAssembly(holderMainPath, "SecondaryHolder");
+            EmitEmptyAssembly(uniqueSecondaryPath, "UniqueSecondary");
+            EmitEmptyAssembly(crossSecondaryPath, "CrossConflict");
 
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
             var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -116,8 +129,25 @@ namespace PluginFixture
                 .Where(c => c != AssemblyLoadContext.Default)
                 .SelectMany(c => c.Assemblies)
                 .Single(a => a.GetName().Name == "DefaultResolvePlugin");
+            var uniqueContext = AssemblyLoadContext.GetLoadContext(uniqueLoaded)!;
+
+            var consoleServiceLoaded = uniqueContext.Assemblies
+                .FirstOrDefault(a => a.GetName().Name == "Neo.ConsoleService");
+
+            var registerPlugin = typeof(Plugin).Assembly
+                .GetType("Neo.Plugins.PluginLoadContext")!
+                .GetMethod("RegisterPluginAssembly", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+            var holderContext = AssemblyLoadContext.All
+                .Where(c => c != AssemblyLoadContext.Default)
+                .First(c => c.Assemblies.Any(a => a.GetName().Name == "SecondaryHolder"));
+            var uniqueSecondary = holderContext.Assemblies.Single(a => a.GetName().Name == "UniqueSecondary");
+            registerPlugin.Invoke(null, [uniqueSecondary]);
+            var crossSecondary = holderContext.LoadFromAssemblyPath(crossSecondaryPath);
+            registerPlugin.Invoke(null, [crossSecondary]);
 
             var resolved = Assembly.Load(new AssemblyName("DefaultResolvePlugin"));
+            var resolvedSecondary = Assembly.Load(new AssemblyName("UniqueSecondary"));
 
             bool privateThrew = false;
             try
@@ -139,11 +169,24 @@ namespace PluginFixture
                 ambiguousThrew = true;
             }
 
+            bool crossConflictThrew = false;
+            try
+            {
+                _ = Assembly.Load(new AssemblyName("CrossConflict"));
+            }
+            catch (FileNotFoundException)
+            {
+                crossConflictThrew = true;
+            }
+
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 sameInstance = ReferenceEquals(uniqueLoaded, resolved),
+                consoleServiceLoadedInPluginContext = consoleServiceLoaded is not null && AssemblyLoadContext.GetLoadContext(consoleServiceLoaded) == uniqueContext,
+                uniqueSecondarySameInstance = ReferenceEquals(uniqueSecondary, resolvedSecondary),
                 privateThrew,
-                ambiguousThrew
+                ambiguousThrew,
+                crossConflictThrew
             }));
             return 0;
         }

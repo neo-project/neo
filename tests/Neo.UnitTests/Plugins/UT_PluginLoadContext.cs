@@ -267,8 +267,77 @@ namespace Neo.UnitTests.Plugins
                 using var result = await RunFixtureAsync(root.FullName, "--test-default-resolve");
                 var observations = result.RootElement;
                 Assert.IsTrue(observations.GetProperty("sameInstance").GetBoolean());
+                Assert.IsTrue(observations.GetProperty("consoleServiceLoadedInPluginContext").GetBoolean());
+                Assert.IsTrue(observations.GetProperty("uniqueSecondarySameInstance").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("privateThrew").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("ambiguousThrew").GetBoolean());
+                Assert.IsTrue(observations.GetProperty("crossConflictThrew").GetBoolean());
+            }
+            finally
+            {
+                root.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void TestGetNativeLibraryCandidateNamesAllPlatforms()
+        {
+            var win = PluginLoadContext.GetNativeLibraryCandidateNames("libleveldb", isWindows: true, isLinux: false, isMacOs: false);
+            Assert.AreSequenceEqual(new[] { "libleveldb", "libleveldb.dll" }, win);
+
+            var winExact = PluginLoadContext.GetNativeLibraryCandidateNames("native.DLL", isWindows: true, isLinux: false, isMacOs: false);
+            Assert.AreSequenceEqual(new[] { "native.DLL" }, winExact);
+
+            var linux = PluginLoadContext.GetNativeLibraryCandidateNames("foo", isWindows: false, isLinux: true, isMacOs: false);
+            Assert.AreSequenceEqual(new[] { "foo", "foo.so", "libfoo.so", "libfoo" }, linux);
+
+            var linuxPrefixed = PluginLoadContext.GetNativeLibraryCandidateNames("libfoo", isWindows: false, isLinux: true, isMacOs: false);
+            Assert.AreSequenceEqual(new[] { "libfoo", "libfoo.so" }, linuxPrefixed);
+
+            var mac = PluginLoadContext.GetNativeLibraryCandidateNames("foo", isWindows: false, isLinux: false, isMacOs: true);
+            Assert.AreSequenceEqual(new[] { "foo", "foo.dylib", "libfoo.dylib", "libfoo" }, mac);
+
+            var macExact = PluginLoadContext.GetNativeLibraryCandidateNames("libfoo.dylib", isWindows: false, isLinux: false, isMacOs: true);
+            Assert.AreSequenceEqual(new[] { "libfoo.dylib" }, macExact);
+        }
+
+        [TestMethod]
+        public void TestGetPortableRidAllPlatforms()
+        {
+            Assert.AreEqual("win-x64", PluginLoadContext.GetPortableRid(Architecture.X64, true, false, false));
+            Assert.AreEqual("win-arm64", PluginLoadContext.GetPortableRid(Architecture.Arm64, true, false, false));
+            Assert.AreEqual("win-x86", PluginLoadContext.GetPortableRid(Architecture.X86, true, false, false));
+            Assert.AreEqual("linux-x64", PluginLoadContext.GetPortableRid(Architecture.X64, false, true, false));
+            Assert.AreEqual("linux-arm", PluginLoadContext.GetPortableRid(Architecture.Arm, false, true, false));
+            Assert.AreEqual("osx-arm64", PluginLoadContext.GetPortableRid(Architecture.Arm64, false, false, true));
+            Assert.IsNull(PluginLoadContext.GetPortableRid(Architecture.Wasm, true, false, false));
+            Assert.IsNull(PluginLoadContext.GetPortableRid(Architecture.X64, false, false, false));
+        }
+
+        [TestMethod]
+        public void TestIsSafeAssemblyFileNameAndResolveMainAssemblyEdgeCases()
+        {
+            Assert.IsTrue(PluginLoadContext.IsSafeAssemblyFileName("RpcServer"));
+            Assert.IsTrue(PluginLoadContext.IsSafeAssemblyFileName("PluginFixture.Dependency"));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName(null));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName(string.Empty));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName("."));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName(".."));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName("../RpcServer"));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName("sub/RpcServer"));
+            Assert.IsFalse(PluginLoadContext.IsSafeAssemblyFileName("sub\\RpcServer"));
+
+            var root = Directory.CreateTempSubdirectory("neo-plugin-resolve-main-");
+            try
+            {
+                Assert.IsNull(PluginLoadContext.ResolveMainAssembly(root.FullName));
+
+                File.WriteAllText(Path.Combine(root.FullName, "Invalid.dll"), "not an assembly");
+                Assert.IsNull(PluginLoadContext.ResolveMainAssembly(root.FullName));
+
+                var depPath = Path.Combine(root.FullName, DependencyAssemblyName + ".dll");
+                File.Copy(Path.Combine(AppContext.BaseDirectory, DependencyAssemblyName + ".dll"), depPath);
+                Assert.AreEqual(depPath, PluginLoadContext.ResolveMainAssembly(root.FullName));
             }
             finally
             {
@@ -286,10 +355,13 @@ namespace Neo.UnitTests.Plugins
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo.VM"));
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo.Cryptography.BLS12_381"));
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo.Cryptography.PostQuantum"));
-            Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo.ConsoleService"));
+            Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo.UnitTests"));
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Akka"));
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Serilog"));
 
+            Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly(null));
+            Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly(string.Empty));
+            Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly("Neo.ConsoleService"));
             Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly(FixtureAssemblyName));
             Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly("RpcServer"));
             Assert.IsFalse(PluginLoadContext.IsSharedHostAssembly("Google.Protobuf"));
