@@ -867,9 +867,17 @@ namespace Neo.SmartContract
             AddFemtoGas(GetSysCallPrice(descriptor), false);
 
             int count = descriptor.Parameters.Count;
-            object?[] parameters = count == 0 ? [] : new object?[count];
-            for (int i = 0; i < parameters.Length; i++)
-                parameters[i] = Convert(Pop(), descriptor.Parameters[i]);
+            object?[] parameters;
+            if (count == 0)
+            {
+                parameters = [];
+            }
+            else
+            {
+                parameters = new object?[count];
+                for (int i = 0; i < parameters.Length; i++)
+                    parameters[i] = Convert(Pop(), descriptor.Parameters[i]);
+            }
 
             object? returnValue = descriptor.Handler.Invoke(this, parameters);
             if (descriptor.Handler.ReturnType != typeof(void))
