@@ -29,7 +29,7 @@ namespace Neo.Cryptography.PostQuantum
         /// </summary>
         public static bool VerifyFalconPadded1024(ReadOnlyMemory<byte> message, ReadOnlySpan<byte> pubkey, ReadOnlySpan<byte> signature)
         {
-            if (signature.Length != 1280 || signature[0] != 0x3a || !IsValidPublicKey(pubkey))
+            if (signature.Length != FalconPadded1024.SignatureSize || signature[0] != 0x3a || !IsValidPublicKey(pubkey))
                 return false;
 
             // Each of the 1024 coefficients ends in a one bit and uses at least nine bits.

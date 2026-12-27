@@ -31,8 +31,8 @@ using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
 
 namespace Neo.Cryptography.PostQuantum
 {
-    /// <summary>Verification for compressed UOV-Is-pkc, OV(16,160,64).</summary>
-    public static class UovIsPkc
+    /// <summary>Signing and verification for compressed UOV-Is-pkc, OV(16,160,64).</summary>
+    public static partial class UovIsPkc
     {
         private const int Vinegar = 96;
         private const int Oil = 64;

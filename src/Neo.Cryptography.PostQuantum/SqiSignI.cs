@@ -19,7 +19,7 @@ using System.Security.Cryptography;
 namespace Neo.Cryptography.PostQuantum
 {
     /// <summary>
-    /// Verification for SQIsign-I (p324_3) restricted to direct basis hints. Hints 0 and 1, which the
+    /// Signing and verification for SQIsign-I (p324_3) restricted to direct basis hints. Hints 0 and 1, which the
     /// official specification reconstructs through a fallback, are rejected. This restricted profile is
     /// a Neo consensus rule, so every Neo client has to reject them alike.
     /// </summary>
@@ -34,7 +34,7 @@ namespace Neo.Cryptography.PostQuantum
         /// <summary>Verifies a detached 200-byte signature over a message of any length.</summary>
         public static bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature)
         {
-            if (publicKey.Length != CurveBytes + 1 || signature.Length != 200)
+            if (publicKey.Length != PublicKeyBytes || signature.Length != SignatureBytes)
                 return false;
 
             // A direct hint supplies a nonzero index in its upper seven bits.

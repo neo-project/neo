@@ -1,6 +1,6 @@
 # Neo.Cryptography.PostQuantum
 
-This .NET 10 library verifies detached signatures over messages of any length. It has no chain state, signing keys, native build steps or platform-specific packages. Neo exposes these operations through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
+This .NET 10 library signs and verifies detached signatures. All verification is managed and requires no platform-specific packages. Neo exposes only verification through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
 
 | CryptoLib method | Public key (bytes) | Signature (bytes) | Encoding |
 | --- | ---: | ---: | --- |
@@ -14,6 +14,42 @@ SQIsign-I is restricted to direct basis hints: hints 0 and 1, which the official
 
 SQIsign-I signature bytes are not a unique encoding. Bit 196 of matrix entry 0 and bit 197 of entries 1 to 3 do not change the verified commitment, so a valid signature has 16 encodings that all verify. The reference implementation accepts the same variants, so this is not a Neo mismatch. Contracts must not use raw SQIsign signature bytes as replay protection or deduplication keys; use the signed message or the transaction hash instead.
 
+## Off-chain signing
+
+`FalconPadded1024`, `UovIsPkc` and `SqiSignI` expose the same four static methods. The caller supplies the exact bytes to sign, such as the 36 bytes returned by `GetSignData(network)` or a digest specified by the calling protocol. The 4,096-byte limit applies only to CryptoLib.
+
+```csharp
+var (publicKey, privateKey) = UovIsPkc.GenerateKeyPair();
+try
+{
+    byte[] signature = UovIsPkc.Sign(privateKey, message);
+    return UovIsPkc.Verify(message, publicKey, signature);
+}
+finally
+{
+    CryptographicOperations.ZeroMemory(privateKey);
+}
+```
+
+`GetPublicKey(privateKey)` recovers the public key. Use private keys produced by the corresponding generator. These bytes are unencrypted and must stay off chain.
+
+| Algorithm | Private key representation |
+| --- | --- |
+| Falcon-padded-1024 | Bouncy Castle Falcon-1024 PKCS#8 including the public key |
+| UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. Expansion runs once during key generation. |
+| SQIsign-I | 270-byte p324_3 secret key including the public key |
+
+### Optional SQIsign signer
+
+Only `SqiSignI.GenerateKeyPair` and `SqiSignI.Sign` require the [p324_3 reference library](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21). They throw `PlatformNotSupportedException` when the native signer is unavailable. A signature must also pass the managed verifier with Neo's direct-hint rules. Build the shared reference target from the linked revision in a separate directory.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_SIGN=ON -DSQISIGN_BUILD_TYPE=ref
+cmake --build build --target sqisign_p324_3 --config Release
+```
+
+Place `sqisign_p324_3.dll`, `libsqisign_p324_3.so` or `libsqisign_p324_3.dylib` and its dependencies next to `Neo.Cryptography.PostQuantum.dll`. To require the native round trip in tests, set `NEO_TEST_SQISIGN=1` and run `dotnet test tests/Neo.UnitTests -c Release --filter FullyQualifiedName~UT_PostQuantumSigning`.
+
 ## Integration limits
 
 A Falcon-1024 signature is 1,280 bytes and a UOV-Is-pkc public key is 66,576 bytes. From HF_Iara every witness, transaction, block header and extensible payload alike, may carry an invocation script and a verification script of up to `Witness.MaxInvocationScript` and `Witness.MaxVerificationScript` (2,048 bytes each). A Falcon-padded-1024 account can embed its public key directly in the verification script: the push of the key plus the logic to build the signed message and call `CryptoLib.verifyWithFalconPadded1024` takes about 1,879 bytes. A key too large for the verification script, such as the UOV-Is-pkc one, is registered on-chain instead and the account is a deployed contract used as the signer. With an empty `VerificationScript` Neo calls the contract's `verify` method, which reads the key from storage and calls CryptoLib. `System.Storage.Put` accepts a value of up to `ApplicationEngine.MaxStorageValueSizeFromIara` (98,304 bytes, 96 KiB), so a UOV-Is-pkc public key together with metadata fits into a single storage entry, and `Transaction.Script` may be as large as `Transaction.MaxTransactionSize` (102,400 bytes), so one transaction can push the 66,581-byte public key to register it. Before HF_Iara the legacy 1,024-byte witness limits (`Witness.MaxLegacyInvocationScript` and `Witness.MaxLegacyVerificationScript`), the 65,535-byte storage value limit and the 65,535-byte transaction script limit apply unchanged to every witness.
@@ -22,7 +58,7 @@ UOV regenerates the seeded coefficients for each verification. It processes eigh
 
 With GFNI, the x86 path scales each coefficient directly. Without GFNI it XORs the 10,800 generated and 2,080 stored coefficients by GF(16) weight, then uses AVX2 to scale the 15 nonzero groups. ARM64 and managed AES use the same grouping. The managed path shares a 337.5 KiB table of public AES counters initialized on first use. Each verification uses its own encryptor and an 8 KiB pooled buffer. Tests compare the results with a software reference evaluator.
 
-SQIsign checks the curve and public basis order before reconstructing the commitment. It represents field elements modulo `p = 3 * 2^324 - 1` with six 55-bit limbs in Montgomery form. Inversion, square testing and square root extraction share a fixed addition chain for `x^((p-3)/4)`. The verifier converts curve coefficients to their canonical values before comparing them. UOV and SQIsign operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
+SQIsign checks the curve and public basis order before reconstructing the commitment. It represents field elements modulo `p = 3 * 2^324 - 1` with six 55-bit limbs in Montgomery form. Inversion, square testing and square root extraction share a fixed addition chain for `x^((p-3)/4)`. The verifier converts curve coefficients to their canonical values before comparing them. The UOV and SQIsign verifiers operate only on public data. Falcon uses the same managed Bouncy Castle package as Neo.
 
 ## Fees
 
@@ -75,4 +111,4 @@ The [boundary fixture](../../tests/Neo.UnitTests/SmartContract/Native/TestFile/p
 
 ## Origins
 
-The UOV public map follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt the verification formulas and encoding from [the SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for both projects' copyright notices and license terms.
+The UOV implementation follows [uov-is-pkc](https://github.com/r3e-network/uov-is-pkc/tree/3e88bb71457f446fac66a65e1e5c78a89c51b4d0). The SQIsign files adapt the verification formulas and encoding from [the SQIsign reference implementation](https://github.com/SQISign/the-sqisign/tree/6d017708db403bf83977fa70770fc4f7f9e9ff21) to C# for the p324_3 parameters. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for both projects' copyright notices and license terms.
