@@ -77,8 +77,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         [TestMethod]
         public void CheckMacOSWitnessFixture()
         {
-            if (!OperatingSystem.IsMacOS()) return;
-            for (int i = 0; i < 1500; i++)
+            for (int i = 0; i < 500; i++)
                 CreateStandardTransaction(TestProtocolSettings.Default, 7, 10);
         }
 
