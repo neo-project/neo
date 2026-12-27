@@ -25,6 +25,16 @@ namespace Neo.UnitTests.SmartContract
     public partial class UT_ApplicationEngine
     {
         [TestMethod]
+        public void ReturnWithoutSnapshot()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null);
+            engine.LoadScript(new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.RET });
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(1, (int)engine.ResultStack.Peek().GetInteger());
+        }
+
+        [TestMethod]
         [DataRow(false, false)]
         [DataRow(false, true)]
         [DataRow(true, false)]
