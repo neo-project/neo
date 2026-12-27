@@ -29,6 +29,7 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Neo.UnitTests.Cryptography
 {
@@ -121,6 +122,7 @@ namespace Neo.UnitTests.Cryptography
             {
                 Assert.AreEqual(keySize, publicKey.Length);
                 Assert.AreSequenceEqual(publicKey, getPublicKey(privateKey));
+                CheckParallelSigning(publicKey, privateKey, sign, verify);
                 CheckTransactionWitness(method, publicKey, privateKey, sign, verifyWithCryptoLib);
 
                 foreach (int size in new[] { 0, 32, 4096, 4097 })
@@ -138,6 +140,23 @@ namespace Neo.UnitTests.Cryptography
             finally
             {
                 CryptographicOperations.ZeroMemory(privateKey);
+            }
+        }
+
+        private static void CheckParallelSigning(byte[] publicKey, byte[] privateKey,
+            Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, byte[]> sign,
+            Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, ReadOnlySpan<byte>, bool> verify)
+        {
+            byte[][] messages = [[0], [1], [2], [3]];
+            var signatures = new byte[messages.Length][];
+            var keyHash = SHA256.HashData(privateKey);
+            Parallel.For(0, messages.Length, i => signatures[i] = sign(privateKey, messages[i]));
+
+            Assert.AreSequenceEqual(keyHash, SHA256.HashData(privateKey));
+            for (int i = 0; i < messages.Length; i++)
+            {
+                Assert.IsTrue(verify(messages[i], publicKey, signatures[i]));
+                Assert.IsFalse(verify(messages[(i + 1) % messages.Length], publicKey, signatures[i]));
             }
         }
 
