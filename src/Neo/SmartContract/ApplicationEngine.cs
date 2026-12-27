@@ -333,8 +333,7 @@ namespace Neo.SmartContract
 
         private static void OnRet(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
         {
-            var app = (ApplicationEngine)engine;
-            if (app.IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
+            if (engine is not ApplicationEngine app || app.IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
             {
                 DefaultJumpTable.Ret(engine, instruction, ref runStats);
                 return;
