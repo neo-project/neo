@@ -174,6 +174,11 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(hfs!.Contains(Hardfork.HF_Huyao));
             Assert.IsFalse(NativeContract.Policy.IsInitializeBlock(settings, snapshot, 56, out _));
 
+            Assert.IsTrue(NativeContract.CryptoLib.IsInitializeBlock(settings, snapshot, 55, out var cryptoHfs));
+            Assert.HasCount(1, cryptoHfs!);
+            Assert.AreEqual(Hardfork.HF_Huyao, cryptoHfs![0]);
+            Assert.IsFalse(NativeContract.CryptoLib.IsInitializeBlock(settings, snapshot, 56, out _));
+
             snapshot.Add(
                 StorageKey.Create(NativeContract.Policy.Id, 25 /* Prefix_Hardfork */, System.Text.Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(77u));

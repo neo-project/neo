@@ -157,6 +157,11 @@ namespace Neo.SmartContract.Native
         public virtual ImmutableHashSet<Hardfork?> Activations { get; } = [];
 
         /// <summary>
+        /// Hardforks that update this native contract's stored state without changing method availability.
+        /// </summary>
+        protected virtual IEnumerable<Hardfork> UpdateHardforks => [];
+
+        /// <summary>
         /// The hash of the native contract.
         /// </summary>
         public UInt160 Hash { get; }
@@ -201,6 +206,7 @@ namespace Neo.SmartContract.Native
                     .Concat(_eventsDescriptors.Select(u => u.DeprecatedIn))
                     .Concat(_eventsDescriptors.Select(u => u.ActiveIn))
                     .Concat(Activations)
+                    .Concat(UpdateHardforks.Select(u => (Hardfork?)u))
                     .Where(u => u.HasValue)
                     .Select(u => u!.Value)
                     .OrderBy(u => (byte)u)

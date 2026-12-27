@@ -33,6 +33,9 @@ namespace Neo.SmartContract.Native
 
         internal CryptoLib() : base() { }
 
+        // Keep CryptoLib's historical native update and UpdateCounter at Huyao.
+        protected override IEnumerable<Hardfork> UpdateHardforks => [Hardfork.HF_Huyao];
+
         /// <summary>
         /// Recovers the public key from a secp256k1 signature in a single byte array format.
         /// </summary>
