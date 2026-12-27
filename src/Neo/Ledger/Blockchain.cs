@@ -584,13 +584,14 @@ namespace Neo.Ledger
                     transactionStates = engine.GetState<TransactionState[]>()!;
                 }
 
-                var clonedSnapshot = snapshot.CloneCache();
+                DataCache? clonedSnapshot = null;
                 var persistTransactionVMState = _system.Settings.IsHardforkEnabled(Hardfork.HF_Huyao, block.Index);
                 // Apply transaction execution changes through clonedSnapshot so they can be
                 // discarded on FAULT. Persist the final VM state directly in snapshot.
                 foreach (var transactionState in transactionStates)
                 {
                     var tx = transactionState.Transaction!;
+                    clonedSnapshot ??= snapshot.CloneCache();
                     using var engine = ApplicationEngine.Create(TriggerType.Application, tx, clonedSnapshot, block, _system.Settings, tx.SystemFee);
                     engine.LoadScript(tx.Script);
                     transactionState.State = engine.Execute();
@@ -605,7 +606,7 @@ namespace Neo.Ledger
                         // A committee-signed unknown hardfork must halt the node, not just FAULT the tx.
                         if (UnknownHardforkException.IsInstance(engine.FaultException))
                             throw engine.FaultException!;
-                        clonedSnapshot = snapshot.CloneCache();
+                        clonedSnapshot = null;
                     }
 
                     var applicationExecuted = new ApplicationExecuted(engine);
