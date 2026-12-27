@@ -103,23 +103,23 @@ namespace PluginFixture
             var ambiguousDirB = Directory.CreateDirectory(Path.Combine(pluginsDir, "AmbiguousB")).FullName;
             var ambiguousPathA = Path.Combine(ambiguousDirA, "AmbiguousResolvePlugin.dll");
             var ambiguousPathB = Path.Combine(ambiguousDirB, "AmbiguousResolvePlugin.dll");
-            var crossMainDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "CrossConflict")).FullName;
+            var crossMainDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "CrossMain")).FullName;
             var crossMainPath = Path.Combine(crossMainDir, "CrossConflict.dll");
             var holderDir = Directory.CreateDirectory(Path.Combine(pluginsDir, "SecondaryHolder")).FullName;
-            var holderMainPath = Path.Combine(holderDir, "SecondaryHolder.dll");
+            // No directory-named DLL or .deps.json. The resolver starts from a private dependency.
+            var firstDependencyPath = Path.Combine(holderDir, "FirstDependency.dll");
             var uniqueSecondaryPath = Path.Combine(holderDir, "UniqueSecondary.dll");
-            var crossSecondaryDir = Directory.CreateDirectory(Path.Combine(fixtureRoot, "SecondaryCopies")).FullName;
-            var crossSecondaryPath = Path.Combine(crossSecondaryDir, "CrossConflict.dll");
+            var crossSecondaryPath = Path.Combine(holderDir, "ZCrossConflict.dll");
 
-            EmitEmptyAssembly(uniquePath, "DefaultResolvePlugin");
-            EmitEmptyAssembly(privateDepPath, "PrivateUnsharedDep");
-            EmitEmptyAssembly(consoleServicePath, "Neo.ConsoleService");
-            EmitEmptyAssembly(ambiguousPathA, "AmbiguousResolvePlugin");
-            EmitEmptyAssembly(ambiguousPathB, "AmbiguousResolvePlugin");
-            EmitEmptyAssembly(crossMainPath, "CrossConflict");
-            EmitEmptyAssembly(holderMainPath, "SecondaryHolder");
-            EmitEmptyAssembly(uniqueSecondaryPath, "UniqueSecondary");
-            EmitEmptyAssembly(crossSecondaryPath, "CrossConflict");
+            EmitAssembly(uniquePath, "DefaultResolvePlugin", isPlugin: true);
+            EmitAssembly(privateDepPath, "PrivateUnsharedDep");
+            EmitAssembly(consoleServicePath, "Neo.ConsoleService");
+            EmitAssembly(ambiguousPathA, "AmbiguousResolvePlugin", isPlugin: true);
+            EmitAssembly(ambiguousPathB, "AmbiguousResolvePlugin", isPlugin: true);
+            EmitAssembly(crossMainPath, "CrossConflict", isPlugin: true);
+            EmitAssembly(firstDependencyPath, "FirstDependency");
+            EmitAssembly(uniqueSecondaryPath, "UniqueSecondary", isPlugin: true);
+            EmitAssembly(crossSecondaryPath, "CrossConflict", isPlugin: true);
 
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
             var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -134,67 +134,51 @@ namespace PluginFixture
             var consoleServiceLoaded = uniqueContext.Assemblies
                 .FirstOrDefault(a => a.GetName().Name == "Neo.ConsoleService");
 
-            var registerPlugin = typeof(Plugin).Assembly
-                .GetType("Neo.Plugins.PluginLoadContext")!
-                .GetMethod("RegisterPluginAssembly", BindingFlags.NonPublic | BindingFlags.Static)!;
-
             var holderContext = AssemblyLoadContext.All
                 .Where(c => c != AssemblyLoadContext.Default)
-                .First(c => c.Assemblies.Any(a => a.GetName().Name == "SecondaryHolder"));
+                .Single(c => c.Assemblies.Any(a => a.GetName().Name == "FirstDependency"));
             var uniqueSecondary = holderContext.Assemblies.Single(a => a.GetName().Name == "UniqueSecondary");
-            registerPlugin.Invoke(null, [uniqueSecondary]);
-            var crossSecondary = holderContext.LoadFromAssemblyPath(crossSecondaryPath);
-            registerPlugin.Invoke(null, [crossSecondary]);
 
             var resolved = Assembly.Load(new AssemblyName("DefaultResolvePlugin"));
             var resolvedSecondary = Assembly.Load(new AssemblyName("UniqueSecondary"));
 
-            bool privateThrew = false;
-            try
-            {
-                _ = Assembly.Load(new AssemblyName("PrivateUnsharedDep"));
-            }
-            catch (FileNotFoundException)
-            {
-                privateThrew = true;
-            }
-
-            bool ambiguousThrew = false;
-            try
-            {
-                _ = Assembly.Load(new AssemblyName("AmbiguousResolvePlugin"));
-            }
-            catch (FileNotFoundException)
-            {
-                ambiguousThrew = true;
-            }
-
-            bool crossConflictThrew = false;
-            try
-            {
-                _ = Assembly.Load(new AssemblyName("CrossConflict"));
-            }
-            catch (FileNotFoundException)
-            {
-                crossConflictThrew = true;
-            }
-
             Console.WriteLine(JsonSerializer.Serialize(new
             {
+                pluginCount = Plugin.Plugins.Count,
                 sameInstance = ReferenceEquals(uniqueLoaded, resolved),
                 consoleServiceLoadedInPluginContext = consoleServiceLoaded is not null && AssemblyLoadContext.GetLoadContext(consoleServiceLoaded) == uniqueContext,
                 uniqueSecondarySameInstance = ReferenceEquals(uniqueSecondary, resolvedSecondary),
-                privateThrew,
-                ambiguousThrew,
-                crossConflictThrew
+                privateThrew = CannotResolve("PrivateUnsharedDep"),
+                firstDependencyThrew = CannotResolve("FirstDependency"),
+                ambiguousThrew = CannotResolve("AmbiguousResolvePlugin"),
+                crossConflictThrew = CannotResolve("CrossConflict")
             }));
             return 0;
         }
 
-        private static void EmitEmptyAssembly(string path, string assemblyName)
+        private static bool CannotResolve(string name)
+        {
+            try
+            {
+                _ = Assembly.Load(new AssemblyName(name));
+                return false;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+        }
+
+        private static void EmitAssembly(string path, string assemblyName, bool isPlugin = false)
         {
             var builder = new PersistedAssemblyBuilder(new AssemblyName(assemblyName), typeof(object).Assembly);
-            builder.DefineDynamicModule(assemblyName);
+            var module = builder.DefineDynamicModule(assemblyName);
+            if (isPlugin)
+            {
+                var type = module.DefineType(assemblyName, TypeAttributes.Public, typeof(Plugin));
+                type.DefineDefaultConstructor(MethodAttributes.Public);
+                type.CreateType();
+            }
             using var stream = File.Create(path);
             builder.Save(stream);
         }

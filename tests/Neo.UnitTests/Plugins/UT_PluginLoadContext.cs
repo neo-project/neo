@@ -266,10 +266,12 @@ namespace Neo.UnitTests.Plugins
             {
                 using var result = await RunFixtureAsync(root.FullName, "--test-default-resolve");
                 var observations = result.RootElement;
+                Assert.AreEqual(6, observations.GetProperty("pluginCount").GetInt32());
                 Assert.IsTrue(observations.GetProperty("sameInstance").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("consoleServiceLoadedInPluginContext").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("uniqueSecondarySameInstance").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("privateThrew").GetBoolean());
+                Assert.IsTrue(observations.GetProperty("firstDependencyThrew").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("ambiguousThrew").GetBoolean());
                 Assert.IsTrue(observations.GetProperty("crossConflictThrew").GetBoolean());
             }

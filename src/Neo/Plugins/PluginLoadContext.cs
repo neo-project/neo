@@ -44,13 +44,11 @@ namespace Neo.Plugins
 
         private readonly AssemblyDependencyResolver _resolver;
         private readonly string _pluginDirectory;
-        private readonly string? _mainAssemblyName;
 
         private PluginLoadContext(string mainAssemblyPath, string pluginDirectory)
         {
             _resolver = new AssemblyDependencyResolver(mainAssemblyPath);
             _pluginDirectory = pluginDirectory;
-            _mainAssemblyName = TryGetAssemblyName(mainAssemblyPath, out var mainName) ? mainName?.Name : null;
         }
 
         private static HashSet<string> BuildSharedAssemblies()
@@ -116,7 +114,7 @@ namespace Neo.Plugins
         {
             return !string.IsNullOrEmpty(assemblyName)
                 && assemblyName is not ("." or "..")
-                && assemblyName.IndexOfAny([DirectorySeparatorChar, AltDirectorySeparatorChar]) < 0
+                && assemblyName.AsSpan().IndexOfAny('/', '\\') < 0
                 && GetFileName(assemblyName) == assemblyName;
         }
 
@@ -174,26 +172,9 @@ namespace Neo.Plugins
                 return null;
             }
 
-            // Host libraries such as ASP.NET Core MVC resolve the plugin's entry assembly
-            // through AssemblyLoadContext.Default. Return only an unambiguous loaded plugin assembly
-            // so private dependencies are never leaked across isolated contexts.
+            // Host libraries such as ASP.NET Core MVC resolve plugin assemblies through Default.
+            // Only consider registered plugins. The resolver's starting DLL can be a private dependency.
             Assembly? match = null;
-            foreach (var context in s_contexts.Values)
-            {
-                if (!string.Equals(context._mainAssemblyName, name, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                foreach (var assembly in context.Assemblies)
-                {
-                    if (!string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (match is not null && !ReferenceEquals(match, assembly))
-                        return null;
-                    match = assembly;
-                }
-            }
-
             foreach (var assembly in s_loadedPluginAssemblies.Keys)
             {
                 if (!string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
