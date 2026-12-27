@@ -866,7 +866,8 @@ namespace Neo.SmartContract
             ValidateCallFlags(descriptor.RequiredCallFlags);
             AddFemtoGas(GetSysCallPrice(descriptor), false);
 
-            object?[] parameters = new object?[descriptor.Parameters.Count];
+            int count = descriptor.Parameters.Count;
+            object?[] parameters = count == 0 ? [] : new object?[count];
             for (int i = 0; i < parameters.Length; i++)
                 parameters[i] = Convert(Pop(), descriptor.Parameters[i]);
 
