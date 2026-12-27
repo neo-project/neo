@@ -43,7 +43,8 @@ namespace Neo.UnitTests.SmartContract.Iterators
             var options = FindOptions.DeserializeValues | field;
             using var before = new StorageIterator(entries.GetEnumerator(), 0, options, engine);
             snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
-            using var after = new StorageIterator(entries.GetEnumerator(), 0, options, engine);
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var after = new StorageIterator(entries.GetEnumerator(), 0, options, iaraEngine);
 
             Assert.IsTrue(before.Next());
             Assert.IsTrue(after.Next());
