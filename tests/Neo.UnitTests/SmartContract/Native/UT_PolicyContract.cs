@@ -1769,6 +1769,12 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
             snapshot.Commit();
 
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(snapshot, Hardfork.HF_Huyao, out var storedHeight));
+            Assert.AreEqual(settings.Hardforks[Hardfork.HF_Huyao], storedHeight);
+            for (uint index = huyaoHeight - 1; index <= huyaoHeight + 1; index++)
+                Assert.AreEqual(settings.IsHardforkEnabled(Hardfork.HF_Huyao, index),
+                    PolicyContract.IsHardforkEnabled(settings, snapshot, Hardfork.HF_Huyao, index));
+
             // Intentionally change the node's settings to distinguish from Policy's ones.
             var malformedSettings = TestProtocolSettings.Default with
             {
@@ -1962,8 +1968,14 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
 
             iaraActivation.Set(1);
-            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
-            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Huyao));
+            Assert.IsFalse(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+
+            using var next = ApplicationEngine.Create(TriggerType.Application, null, snapshot, null, settings);
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Iara));
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Huyao));
+
+            iaraActivation.Set(42);
+            Assert.IsTrue(next.IsHardforkEnabled(Hardfork.HF_Iara));
         }
 
         [TestMethod]

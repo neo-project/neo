@@ -22,12 +22,31 @@ namespace Neo.SmartContract
     {
         // Two bits per fork: 00 unchecked, 01 disabled, 10 enabled, 11 conflicting.
         // A conflict means the same execution observed a fork as both enabled and disabled.
-        // Only Huyao is currently checked through both settings and Policy. They should
-        // always agree on a correctly configured chain because Policy copies its activation
-        // height from settings during initialization.
         private HardforkMask _checks;
 
         public readonly bool IsValid => _checks != HardforkMask.MaxValue;
+
+        /// <summary>
+        /// Reuses a recorded hardfork decision or queries Policy and records the result.
+        /// </summary>
+        /// <param name="engine">The engine whose execution owns these checks.</param>
+        /// <param name="hardfork">The hardfork to check.</param>
+        /// <returns><see langword="true"/> if the hardfork is active at the engine's persisting
+        /// height, otherwise <see langword="false"/>, including when activation is unscheduled.</returns>
+        public bool GetOrAdd(ApplicationEngine engine, Hardfork hardfork)
+        {
+            var shift = (int)hardfork * 2;
+            if (shift < sizeof(HardforkMask) * 8)
+            {
+                var value = (_checks >> shift) & 3;
+                if (value is 1 or 2) return value == 2;
+            }
+
+            // Policy schedules activation for a future block, so both results are stable during execution.
+            var enabled = PolicyContract.IsHardforkEnabled(engine.ProtocolSettings, engine.SnapshotCache, hardfork, engine.GetPersistingIndex());
+            Record(hardfork, enabled);
+            return enabled;
+        }
 
         public void Record(Hardfork hardfork, bool enabled)
         {

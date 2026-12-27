@@ -280,6 +280,7 @@ namespace Neo.SmartContract
                 StoragePrice = NativeContract.Policy.GetStoragePrice(snapshotCache);
             }
 
+            // Use the same Huyao decision for the jump table, opcode prices and syscalls.
             var huyao = settings.IsHardforkEnabled(Hardfork.HF_Huyao, persistingIndex);
             _hardforkChecks.Record(Hardfork.HF_Huyao, huyao);
             if (!huyao)
@@ -1030,10 +1031,7 @@ namespace Neo.SmartContract
             if (ProtocolSettings == null)
                 return false;
 
-            var persistingIndex = GetPersistingIndex();
-            var enabled = PolicyContract.IsHardforkEnabled(ProtocolSettings, SnapshotCache, hardfork, persistingIndex);
-            if (IsStateless) _hardforkChecks.Record(hardfork, enabled);
-            return enabled;
+            return _hardforkChecks.GetOrAdd(this, hardfork);
         }
 
         /// <summary>

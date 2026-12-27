@@ -88,6 +88,7 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             _engine.SnapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(0u));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, _engine.SnapshotCache, settings: TestProtocolSettings.Default);
             byte[] identity = new byte[96];
             identity[0] = 0xc0;
 
@@ -95,7 +96,7 @@ namespace Neo.UnitTests.SmartContract.Native
             byte[] encoded = CryptoLib.Bls12381Serialize(original);
             Assert.AreSequenceEqual(identity, encoded);
 
-            var restored = CryptoLib.Bls12381Deserialize(_engine, encoded);
+            var restored = CryptoLib.Bls12381Deserialize(iaraEngine, encoded);
             Assert.IsTrue(CryptoLib.Bls12381Equal(original, restored));
         }
 
