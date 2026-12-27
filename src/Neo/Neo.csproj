@@ -2,7 +2,6 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <VersionSuffix Condition="'$(VersionSuffix)' == ''">preview</VersionSuffix>
     <Nullable>enable</Nullable>
     <PackageTags>NEO;AntShares;Blockchain;Smart Contract</PackageTags>
   </PropertyGroup>
