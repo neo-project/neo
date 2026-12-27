@@ -58,9 +58,9 @@ namespace Neo.Benchmarks
             }
 
             // Resolve the internal writer once and warm the transaction hashes for both paths.
-            _serialize = typeof(TrimmedBlock).GetMethod("ToArray", BindingFlags.Static | BindingFlags.NonPublic)
+            _serialize = typeof(TrimmedBlock).GetMethod(nameof(TrimmedBlock.Serialize), BindingFlags.Static | BindingFlags.NonPublic)
                 .CreateDelegate<Func<Block, ReadOnlyMemory<byte>>>();
-            if (!CreateThenSerialize().AsSpan().SequenceEqual(DirectToArray().Span))
+            if (!CreateThenSerialize().AsSpan().SequenceEqual(SerializeDirectly().Span))
                 throw new InvalidOperationException("The trimmed block encodings differ.");
         }
 
@@ -68,6 +68,6 @@ namespace Neo.Benchmarks
         public byte[] CreateThenSerialize() => TrimmedBlock.Create(_block).ToArray();
 
         [Benchmark]
-        public ReadOnlyMemory<byte> DirectToArray() => _serialize(_block);
+        public ReadOnlyMemory<byte> SerializeDirectly() => _serialize(_block);
     }
 }

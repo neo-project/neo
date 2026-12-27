@@ -87,7 +87,7 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Serializes a block in trimmed form without materializing the transaction hash array.
         /// </summary>
-        internal static ReadOnlyMemory<byte> ToArray(Block block)
+        internal static ReadOnlyMemory<byte> Serialize(Block block)
         {
             var transactions = block.Transactions;
             int size = checked(block.Header.Size + transactions.Length.GetVarSize() + transactions.Length * UInt256.Length);
