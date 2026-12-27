@@ -582,12 +582,11 @@ namespace Neo.SmartContract
             return task;
         }
 
-        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, ReadOnlyMemory<byte> script, params StackItem[] args)
+        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, Script script, params StackItem[] args)
         {
-            Script parsedScript = new(script, true);
             ExecutionContext currentContext = CurrentContext!;
             CallFlags callingFlags = currentContext.GetState<ExecutionContextState>().CallFlags;
-            ExecutionContext contextNew = LoadScript(parsedScript, rvcount: 1, configureState: p =>
+            ExecutionContext contextNew = LoadScript(script, rvcount: 1, configureState: p =>
             {
                 p.CallingContext = currentContext;
                 p.NativeCallingScriptHash = callingScriptHash;

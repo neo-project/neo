@@ -515,7 +515,7 @@ namespace Neo.UnitTests.SmartContract
             var caller = engine.LoadScript(new byte[] { (byte)OpCode.RET });
             caller.EvaluationStack.Push(42);
             _ = engine.LoadScriptFromNativeContractAsync<int[]>(NativeContract.SmartAccount.Hash,
-                new byte[] { (byte)OpCode.PUSH1 });
+                new Script(new byte[] { (byte)OpCode.PUSH1 }, true));
 
             Assert.AreEqual(VMState.FAULT, engine.Execute());
             Assert.IsInstanceOfType<InvalidCastException>(engine.FaultException);
@@ -534,7 +534,7 @@ namespace Neo.UnitTests.SmartContract
                     TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
                 engine.LoadScript(new byte[] { (byte)OpCode.RET }, configureState: p => p.CallFlags = callerFlags);
                 var task = engine.LoadScriptFromNativeContractAsync<T>(NativeContract.SmartAccount.Hash,
-                    new byte[] { (byte)OpCode.RET }, result);
+                    new Script(new byte[] { (byte)OpCode.RET }, true), result);
                 Assert.AreEqual(0L, engine.FeeConsumed);
                 Assert.AreEqual(expectedFlags, engine.CurrentContext!.GetState<ExecutionContextState>().CallFlags);
                 Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());

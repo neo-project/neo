@@ -29,7 +29,7 @@ namespace Neo.SmartContract.Native
     /// <summary>
     /// Native SmartAccount contract implementing the two-script verification model:
     /// a fixed 60-byte proxy verification script bound to <c>accountId = Hash160(initialVerificationScript)</c>,
-    /// backed by a replaceable on-chain controller verification script and monotonic <c>accountVersion</c>.
+    /// backed by a replaceable on-chain controller verification script.
     /// </summary>
     public sealed class SmartAccount : NativeContract
     {
@@ -45,7 +45,6 @@ namespace Neo.SmartContract.Native
 
         // Native storage prefixes.
         private const byte PrefixProxyIndex = 0x11;
-        private const byte PrefixAccountVersion = 0x51;
         private const byte PrefixVerificationScript = 0x52;
 
         // Core ABI method and event names.
@@ -77,16 +76,14 @@ namespace Neo.SmartContract.Native
         internal static readonly byte[] CreateAccountTail = BuildCallTail(1, CallFlags.All, MethodCreateAccount);
         internal static readonly byte[] GetSigningDigestCall = BuildCallTail(0, CallFlags.ReadOnly, MethodGetSigningDigest);
 
-        private readonly record struct ControllerVerifyFrame(UInt160 AccountId, ulong AccountVersion);
-        private sealed class ControllerVerifyStack : Stack<ControllerVerifyFrame>;
+        private sealed class ControllerVerifyStack : Stack<UInt160>;
 
         [ContractEvent(0, EventAccountCreated,
             "accountId", ContractParameterType.Hash160,
             "receivingAddress", ContractParameterType.Hash160)]
         [ContractEvent(1, EventVerificationScriptUpdated,
             "accountId", ContractParameterType.Hash160,
-            "scriptHash", ContractParameterType.Hash160,
-            "version", ContractParameterType.Integer)]
+            "scriptHash", ContractParameterType.Hash160)]
         internal SmartAccount() : base()
         {
             if (Hash != CoreHash)
@@ -96,25 +93,8 @@ namespace Neo.SmartContract.Native
 
         public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Iara];
 
-        private StorageKey VersionKey(UInt160 accountId) => CreateStorageKey(PrefixAccountVersion, accountId);
         private StorageKey ScriptKey(UInt160 accountId) => CreateStorageKey(PrefixVerificationScript, accountId);
         private StorageKey ProxyIndexKey(UInt160 proxyAddress) => CreateStorageKey(PrefixProxyIndex, proxyAddress);
-
-        private static byte[] EncodeVersion(ulong version)
-        {
-            byte[] buf = new byte[sizeof(ulong)];
-            BinaryPrimitives.WriteUInt64BigEndian(buf, version);
-            return buf;
-        }
-
-        private static bool TryReadVersion(IReadOnlyStore snapshot, StorageKey key, out ulong version)
-        {
-            version = 0;
-            if (!snapshot.TryGet(key, out StorageItem? item) || item.Value.Length != sizeof(ulong))
-                return false;
-            version = BinaryPrimitives.ReadUInt64BigEndian(item.Value.Span);
-            return version >= 1;
-        }
 
         private static void WriteStorageWithFee(ApplicationEngine engine, StorageKey key, byte[] value)
         {
@@ -127,14 +107,12 @@ namespace Neo.SmartContract.Native
         }
 
         internal bool IsAccountInitialized(IReadOnlyStore snapshot, UInt160 accountId) =>
-            snapshot.Contains(VersionKey(accountId))
+            snapshot.Contains(ScriptKey(accountId))
             || snapshot.Contains(ProxyIndexKey(GetAccountAddress(accountId)));
 
-        internal bool TryGetStoredAccount(IReadOnlyStore snapshot, UInt160 accountId, out ulong version, out ReadOnlyMemory<byte> script)
+        internal bool TryGetStoredAccount(IReadOnlyStore snapshot, UInt160 accountId, out ReadOnlyMemory<byte> script)
         {
             script = default;
-            if (!TryReadVersion(snapshot, VersionKey(accountId), out version))
-                return false;
             if (!snapshot.TryGet(ScriptKey(accountId), out StorageItem? scriptItem) || scriptItem.Value.IsEmpty)
                 return false;
             script = scriptItem.Value;
@@ -208,7 +186,6 @@ namespace Neo.SmartContract.Native
             if (!engine.CheckWitnessInternal(proxyAddress))
                 throw new InvalidOperationException(ErrorUnauthorized);
 
-            WriteStorageWithFee(engine, VersionKey(accountId), EncodeVersion(1UL));
             WriteStorageWithFee(engine, ScriptKey(accountId), verificationScript);
             WriteStorageWithFee(engine, ProxyIndexKey(proxyAddress), accountId.ToArray());
             engine.SendNotification(Hash, EventAccountCreated,
@@ -216,7 +193,7 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Replaces the stored controller verification script for <paramref name="accountId"/> and increments its version.
+        /// Replaces the stored controller verification script for <paramref name="accountId"/>.
         /// Requires witness authorization from the account's proxy address.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
@@ -226,7 +203,7 @@ namespace Neo.SmartContract.Native
             RequireNonZeroAccountId(accountId);
             if (newVerificationScript is null || !IsValidControllerScript(newVerificationScript))
                 throw new ArgumentException(ErrorScriptInvalid, nameof(newVerificationScript));
-            if (!TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong currentVersion, out ReadOnlyMemory<byte> currentScript))
+            if (!TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> currentScript))
                 throw new InvalidOperationException(ErrorAccountNotFound);
             if (currentScript.Span.SequenceEqual(newVerificationScript))
                 throw new ArgumentException(ErrorScriptUnchanged, nameof(newVerificationScript));
@@ -235,12 +212,10 @@ namespace Neo.SmartContract.Native
             if (!engine.CheckWitnessInternal(proxyAddress))
                 throw new InvalidOperationException(ErrorUnauthorized);
 
-            ulong nextVersion = checked(currentVersion + 1UL);
-            WriteStorageWithFee(engine, VersionKey(accountId), EncodeVersion(nextVersion));
             WriteStorageWithFee(engine, ScriptKey(accountId), newVerificationScript);
             UInt160 newScriptHash = newVerificationScript.AsSpan().ToScriptHash();
             engine.SendNotification(Hash, EventVerificationScriptUpdated,
-                [accountId.ToArray(), newScriptHash.ToArray(), (BigInteger)nextVersion]);
+                [accountId.ToArray(), newScriptHash.ToArray()]);
         }
 
         /// <summary>
@@ -250,19 +225,9 @@ namespace Neo.SmartContract.Native
         private byte[]? GetVerificationScript(IReadOnlyStore snapshot, UInt160 accountId)
         {
             RequireNonZeroAccountId(accountId);
-            return TryGetStoredAccount(snapshot, accountId, out _, out ReadOnlyMemory<byte> script)
+            return TryGetStoredAccount(snapshot, accountId, out ReadOnlyMemory<byte> script)
                 ? script.ToArray()
                 : null;
-        }
-
-        /// <summary>
-        /// Returns the monotonic account version (<c>&gt;= 1</c>) for an initialized account, or <c>0</c> if absent.
-        /// </summary>
-        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private BigInteger GetAccountVersion(IReadOnlyStore snapshot, UInt160 accountId)
-        {
-            RequireNonZeroAccountId(accountId);
-            return TryReadVersion(snapshot, VersionKey(accountId), out ulong version) ? version : BigInteger.Zero;
         }
 
         /// <summary>
@@ -276,17 +241,17 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Returns the canonical 32-byte version-bound transaction digest for the active controller verification execution:
-        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || BE64(version) || txHash32)</c>.
+        /// Returns the canonical 32-byte transaction digest for the active controller verification execution:
+        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)</c>.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
         private byte[] GetSigningDigest(ApplicationEngine engine)
         {
             if (engine.GetState<ControllerVerifyStack>() is not { Count: > 0 } stack || engine.ScriptContainer is not Transaction tx)
                 throw new InvalidOperationException(ErrorSigningContextInvalid);
-            ControllerVerifyFrame context = stack.Peek();
+            UInt160 accountId = stack.Peek();
             return ComputeSigningDigest(
-                engine.ProtocolSettings.Network, Hash, context.AccountId, context.AccountVersion, tx.Hash.GetSpan());
+                engine.ProtocolSettings.Network, Hash, accountId, tx.Hash.GetSpan());
         }
 
         /// <summary>
@@ -297,9 +262,9 @@ namespace Neo.SmartContract.Native
         internal async ContractTask<bool> VerifyControllerScriptAsync(
             ApplicationEngine engine,
             UInt160 accountId,
-            ulong accountVersion,
             ReadOnlyMemory<byte> scriptBytes,
-            ReadOnlyMemory<byte> proof)
+            ReadOnlyMemory<byte> proof,
+            bool strictMode = true)
         {
             ControllerVerifyStack stack = engine.GetState(() => new ControllerVerifyStack());
             if (stack.Count >= MaxControllerVerifyDepth)
@@ -309,17 +274,20 @@ namespace Neo.SmartContract.Native
             if (engine.ScriptContainer is null)
                 return false;
 
+            engine.AddFemtoGas((BigInteger)ApplicationEngine.LoadScriptPricePerByte * scriptBytes.Length * engine.ExecFeePicoFactor, false);
+
             ContractTask<StackItem> task;
             try
             {
-                task = engine.LoadScriptFromNativeContractAsync<StackItem>(Hash, scriptBytes, proof);
+                Script parsedScript = new(scriptBytes, strictMode);
+                task = engine.LoadScriptFromNativeContractAsync<StackItem>(Hash, parsedScript, proof);
             }
             catch (Exception)
             {
                 return false;
             }
 
-            stack.Push(new ControllerVerifyFrame(accountId, accountVersion));
+            stack.Push(accountId);
             try
             {
                 StackItem? result = await task;
@@ -353,8 +321,8 @@ namespace Neo.SmartContract.Native
                 || !witnessProof.Span.SequenceEqual(proof.Span))
                 return false;
 
-            if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ulong version, out ReadOnlyMemory<byte> storedScript))
-                return await VerifyControllerScriptAsync(engine, accountId, version, storedScript, proof);
+            if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> storedScript))
+                return await VerifyControllerScriptAsync(engine, accountId, storedScript, proof, strictMode: false);
 
             // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -365,7 +333,7 @@ namespace Neo.SmartContract.Native
                 || initialScript.Span.ToScriptHash() != accountId)
                 return false;
 
-            return await VerifyControllerScriptAsync(engine, accountId, 0UL, initialScript, proof);
+            return await VerifyControllerScriptAsync(engine, accountId, initialScript, proof, strictMode: true);
         }
 
         private static byte[] BuildCallTail(int argCount, CallFlags flags, string method)
@@ -558,21 +526,20 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Computes the canonical 32-byte version-bound transaction signing digest:
-        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || BE64(version) || txHash32)</c>.
+        /// Computes the canonical 32-byte transaction signing digest:
+        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)</c>.
         /// </summary>
-        public static byte[] ComputeSigningDigest(uint networkMagic, UInt160 coreHash, UInt160 accountId, ulong version, ReadOnlySpan<byte> txHash32)
+        public static byte[] ComputeSigningDigest(uint networkMagic, UInt160 coreHash, UInt160 accountId, ReadOnlySpan<byte> txHash32)
         {
             if (txHash32.Length != SigningDigestSize)
                 throw new ArgumentException("Transaction hash must be 32 bytes.", nameof(txHash32));
-            Span<byte> preimage = stackalloc byte[8 + 1 + 4 + 20 + 20 + 8 + 32];
+            Span<byte> preimage = stackalloc byte[8 + 1 + 4 + 20 + 20 + 32];
             TxDomainPrefix.CopyTo(preimage[..8]);
             preimage[8] = TxDomainVersion;
             BinaryPrimitives.WriteUInt32LittleEndian(preimage.Slice(9, 4), networkMagic);
             coreHash.GetSpan().CopyTo(preimage.Slice(13, 20));
             accountId.GetSpan().CopyTo(preimage.Slice(33, 20));
-            BinaryPrimitives.WriteUInt64BigEndian(preimage.Slice(53, 8), version);
-            txHash32.CopyTo(preimage.Slice(61, 32));
+            txHash32.CopyTo(preimage.Slice(53, 32));
             return SHA256.HashData(preimage);
         }
     }
