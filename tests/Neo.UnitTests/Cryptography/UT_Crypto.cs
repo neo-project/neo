@@ -369,6 +369,11 @@ namespace Neo.UnitTests.Cryptography
             Assert.AreEqual(64, r1Signature.Length);
             Assert.IsTrue(Crypto.VerifySignature(r1Message, r1Signature, Secp256r1Key.PublicKey, HashAlgorithm.Keccak256));
 
+            var publicKey = Secp256r1Key.PublicKey.EncodePoint(true);
+            Assert.IsTrue(CryptoLib.VerifyWithECDsaV2(r1Message, publicKey, r1Signature, NamedCurveHash.secp256r1Keccak256));
+            r1Message[0] ^= 1;
+            Assert.IsFalse(CryptoLib.VerifyWithECDsaV2(r1Message, publicKey, r1Signature, NamedCurveHash.secp256r1Keccak256));
+
             var k1Message = Encoding.UTF8.GetBytes("round-trip-keccak-k1");
             var k1Signature = Crypto.Sign(k1Message, Secp256k1Key, HashAlgorithm.Keccak256);
             Assert.AreEqual(64, k1Signature.Length);
