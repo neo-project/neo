@@ -228,9 +228,8 @@ namespace Neo.SmartContract
             var calculator = DynamicPriceTable[opcode];
             long price = calculator is not null ? calculator(param) : StaticCoefficients[(byte)opcode];
 
-            long total = baseFee * price;
-            if (total < 0) ThrowNegativeFee();
-            return (ulong)total;
+            if (baseFee < 0 || price < 0) ThrowNegativeFee();
+            return checked((ulong)baseFee * (ulong)price);
         }
 
         private static long AppendGas(RunStats args) => AppendW.Evaluate(args);

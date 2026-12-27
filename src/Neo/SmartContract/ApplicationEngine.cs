@@ -67,10 +67,11 @@ namespace Neo.SmartContract
         public static OnInstanceHandlerEvent? InstanceHandler;
 
         private static Dictionary<uint, InteropDescriptor>? services;
-        // Initial budget in datoshi, capped to MaxGas. All charges and running totals are in femtoGAS.
+        // Initial budget in datoshi. All charges and running totals are in femtoGAS.
         private readonly long _gas;
         private readonly ulong _feeLimit;
         private ulong _feeConsumed;
+        private BigInteger _legacyFeeConsumed;
         private readonly uint _legacyFeeFactor;
         // Decimals for fee calculation
         private const int PicoGasPerDatoshi = 10000;
@@ -167,6 +168,12 @@ namespace Neo.SmartContract
         {
             get
             {
+                if (!_legacyFeeConsumed.IsZero)
+                {
+                    var consumed = _legacyFeeConsumed.DivideCeiling(FemtoGasPerDatoshi);
+                    return consumed > long.MaxValue ? _gas : (long)consumed;
+                }
+
                 var (whole, remainder) = ulong.DivRem(_feeConsumed, FemtoGasPerDatoshi);
                 return (long)whole + (remainder == 0 ? 0 : 1);
             }
@@ -258,10 +265,14 @@ namespace Neo.SmartContract
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
             if (snapshotCache is not null)
-                _hardforkChecks.Record(Hardfork.HF_Iara, ReferenceEquals(Limits, ExecutionEngineLimits.Default));
-            gas = Math.Min(gas, MaxGas);
+            {
+                bool iara = ReferenceEquals(Limits, ExecutionEngineLimits.Default);
+                _hardforkChecks.Record(Hardfork.HF_Iara, iara);
+                if (iara) gas = Math.Min(gas, MaxGas);
+            }
             _gas = gas;
-            _feeLimit = gas > 0 ? (ulong)gas * FemtoGasPerDatoshi : 0;
+            if (gas > 0)
+                _feeLimit = gas > MaxGas ? ulong.MaxValue : (ulong)gas * FemtoGasPerDatoshi;
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
             nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
@@ -514,18 +525,35 @@ namespace Neo.SmartContract
                 gas *= FeeFactor;
 
             if (gas.GetBitLength() > 64)
-            {
-                _feeConsumed = ulong.MaxValue;
-                ThrowInsufficientGas();
-            }
-
-            AddFemtoGas((ulong)gas);
+                AddLargeFee(gas);
+            else
+                AddFemtoGas((ulong)gas);
         }
 
         private void AddFemtoGas(ulong gas)
         {
-            _feeConsumed = gas > ulong.MaxValue - _feeConsumed ? ulong.MaxValue : _feeConsumed + gas;
+            if (gas >= ulong.MaxValue - _feeConsumed)
+            {
+                AddLargeFee(gas);
+                return;
+            }
+
+            _feeConsumed += gas;
             if (_feeConsumed > _feeLimit || _gas < 0) ThrowInsufficientGas();
+        }
+
+        private void AddLargeFee(BigInteger gas)
+        {
+            // Saturate ordinary budgets. Only oversized pre-Iara and snapshotless budgets
+            // need exact accounting once the running total reaches ulong.MaxValue.
+            var previous = _feeConsumed;
+            _feeConsumed = ulong.MaxValue;
+            if (_gas <= MaxGas) ThrowInsufficientGas();
+
+            if (_legacyFeeConsumed.IsZero)
+                _legacyFeeConsumed = previous;
+            _legacyFeeConsumed += gas;
+            if (_legacyFeeConsumed > (BigInteger)_gas * FemtoGasPerDatoshi) ThrowInsufficientGas();
         }
 
         private static void ThrowNegativeFee() =>
