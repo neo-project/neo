@@ -84,6 +84,23 @@ namespace Neo.SmartContract.Native
             writer.Write(Hashes);
         }
 
+        /// <summary>
+        /// Serializes a block in trimmed form without materializing the transaction hash array.
+        /// </summary>
+        internal static ReadOnlyMemory<byte> Serialize(Block block)
+        {
+            var transactions = block.Transactions;
+            int size = checked(block.Header.Size + transactions.Length.GetVarSize() + transactions.Length * UInt256.Length);
+            using MemoryStream stream = new(size);
+            using BinaryWriter writer = new(stream, Utility.StrictUTF8, true);
+            writer.Write(block.Header);
+            writer.WriteVarInt(transactions.Length);
+            foreach (var tx in transactions)
+                writer.Write(tx.Hash);
+            writer.Flush();
+            return stream.GetBuffer().AsMemory(0, (int)stream.Length);
+        }
+
         IInteroperable IInteroperable.Clone()
         {
             // FromStackItem is not supported so we need to do the copy
