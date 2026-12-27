@@ -1853,5 +1853,77 @@ namespace Neo.UnitTests.SmartContract.Native
             var noPrefixUninitTx = BuildProxyTx(proxyGuard, idGuard, [(byte)OpCode.PUSH1], _ => new byte[64], version: 0);
             Assert.IsFalse(noPrefixUninitTx.VerifyWitnesses(settings, guardSnap, Gas));
         }
+
+        [TestMethod]
+        public void ControllerScriptObservesExpectedScriptHashesInSameEngine()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            byte[] BuildHashCheckController(bool prependNop)
+            {
+                using var sb = new ScriptBuilder();
+                if (prependNop)
+                    sb.Emit(OpCode.NOP);
+                // Entry stack: [proof] where proof == EntryScriptHash(20) || CallingScriptHash(20) || ExecutingScriptHash(20).
+                sb.EmitSysCall(ApplicationEngine.System_Runtime_GetEntryScriptHash);
+                sb.EmitSysCall(ApplicationEngine.System_Runtime_GetCallingScriptHash);
+                sb.Emit(OpCode.CAT);
+                sb.EmitSysCall(ApplicationEngine.System_Runtime_GetExecutingScriptHash);
+                sb.Emit(OpCode.CAT);
+                sb.Emit(OpCode.CONVERT, [(byte)VM.Types.StackItemType.ByteString]);
+                sb.Emit(OpCode.EQUAL);
+                return sb.ToArray();
+            }
+
+            byte[] controller1 = BuildHashCheckController(prependNop: false);
+            UInt160 controller1Hash = controller1.ToScriptHash();
+            UInt160 accountId = SmartAccountProtocol.GetAccountId(controller1);
+            UInt160 proxyAddress = SmartAccountProtocol.GetAccountAddress(accountId);
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            byte[] expectedProofV1 = [.. proxyAddress.ToArray(), .. NativeContract.SmartAccount.Hash.ToArray(), .. controller1Hash.ToArray()];
+
+            // 1. Opening verification (version 0): Entry == proxyAddress, Calling == SmartAccount.Hash, Executing == controller1Hash.
+            var openTx = BuildProxyTx(proxyAddress, accountId,
+                SmartAccountTemplates.BuildCreateAccountPrefixScript(controller1),
+                _ => expectedProofV1, version: 0);
+            Assert.IsTrue(openTx.VerifyWitnesses(settings, snapshot, openTx.NetworkFee));
+
+            // Flipping any byte in Entry, Calling, or Executing hash must fail verification.
+            foreach (int offset in new[] { 0, 20, 40 })
+            {
+                byte[] badProof = (byte[])expectedProofV1.Clone();
+                badProof[offset] ^= 0x01;
+                var badTx = BuildProxyTx(proxyAddress, accountId,
+                    SmartAccountTemplates.BuildCreateAccountPrefixScript(controller1),
+                    _ => badProof, version: 0);
+                Assert.IsFalse(badTx.VerifyWitnesses(settings, snapshot, badTx.NetworkFee));
+            }
+
+            // Persist account creation and rotate to controller2 (controller2Hash != accountId).
+            using (var openEngine = ExecuteTx(snapshot, openTx, 2))
+                Assert.AreEqual(VMState.HALT, openEngine.State, openEngine.FaultException?.ToString());
+
+            byte[] controller2 = BuildHashCheckController(prependNop: true);
+            UInt160 controller2Hash = controller2.ToScriptHash();
+            Assert.AreNotEqual(accountId, controller2Hash);
+
+            using var rotateSb = new ScriptBuilder();
+            rotateSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", accountId, controller2);
+            var rotateTx = BuildProxyTx(proxyAddress, accountId, rotateSb.ToArray(), _ => expectedProofV1, version: 1);
+            Assert.IsTrue(rotateTx.VerifyWitnesses(settings, snapshot, rotateTx.NetworkFee));
+            using (var rotateEngine = ExecuteTx(snapshot, rotateTx, 3))
+                Assert.AreEqual(VMState.HALT, rotateEngine.State, rotateEngine.FaultException?.ToString());
+
+            // 2. Post-rotation verification (version 2): Entry == proxyAddress, Calling == SmartAccount.Hash, Executing == controller2Hash.
+            byte[] expectedProofV2 = [.. proxyAddress.ToArray(), .. NativeContract.SmartAccount.Hash.ToArray(), .. controller2Hash.ToArray()];
+            var spendTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], _ => expectedProofV2, version: 2);
+            Assert.IsTrue(spendTx.VerifyWitnesses(settings, snapshot, spendTx.NetworkFee));
+
+            // Old executing hash (accountId / controller1Hash) must no longer match ExecutingScriptHash.
+            var staleExecTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], _ => expectedProofV1, version: 2);
+            Assert.IsFalse(staleExecTx.VerifyWitnesses(settings, snapshot, staleExecTx.NetworkFee));
+        }
     }
 }

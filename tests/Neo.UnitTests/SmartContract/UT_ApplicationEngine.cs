@@ -506,5 +506,38 @@ namespace Neo.UnitTests.SmartContract
             // The synthetic RET the VM inserts at script end must not be charged, unlike an explicit RET.
             Assert.IsLessThan(engineWithRet.FeeConsumed, engineWithoutRet.FeeConsumed);
         }
+
+        [TestMethod]
+        public void TestGetStateFactoryPreservesExistingDifferentTypeAndStoresByGenericType()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+
+            var existing = new StringBuilder("existing");
+            engine.SetState(existing);
+
+            int factoryCalls = 0;
+            var created = new System.Collections.Generic.List<int> { 1, 2, 3 };
+            var first = engine.GetState(() =>
+            {
+                factoryCalls++;
+                return created;
+            });
+
+            Assert.AreEqual(1, factoryCalls);
+            Assert.AreSame(created, first);
+            Assert.AreSame(created, engine.GetState<System.Collections.Generic.List<int>>());
+            Assert.AreSame(existing, engine.GetState<StringBuilder>());
+            Assert.IsNull(engine.GetState<object>());
+
+            var second = engine.GetState(() =>
+            {
+                factoryCalls++;
+                return new System.Collections.Generic.List<int>();
+            });
+
+            Assert.AreEqual(1, factoryCalls);
+            Assert.AreSame(created, second);
+        }
     }
 }
