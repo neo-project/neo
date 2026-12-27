@@ -36,12 +36,14 @@ finally
 | Algorithm | Private key representation |
 | --- | --- |
 | Falcon-padded-1024 | Bouncy Castle Falcon-1024 PKCS#8 including the public key |
-| UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. `Sign` reuses the expanded key. `GetPublicKey` recomputes the public key from the embedded seed. |
+| UOV-Is-pkc | 348,704-byte expanded OV(16,160,64)-pkc secret key. `Sign` uses the expanded key and verifies the result against the public key that `GetPublicKey` derives from the embedded seed. |
 | SQIsign-I | 270-byte p324_3 secret key including the public key |
 
 ### SQIsign-I signing
 
-`SqiSignI` implements SQIsign Level I (`p324_3`) in C# on little-endian platforms. Key generation and signing use the same NuGet package as verification. Each public call to `GenerateKeyPair` or `Sign` draws 48 fresh bytes from .NET's `RandomNumberGenerator`. `Sign` checks the result against Neo's direct-hint rules before returning it. The signer offers no guarantee of side-channel resistance.
+`SqiSignI.GenerateKeyPair` and `SqiSignI.Sign` are experimental (`NEOEXP001`). Constant-time execution and resistance to side-channel attacks have not been established. This diagnostic does not apply to verification.
+
+`SqiSignI` implements SQIsign Level I (`p324_3`) in C# on little-endian platforms. Key generation and signing use the same NuGet package as verification. Each public call to `GenerateKeyPair` or `Sign` draws 48 fresh bytes from .NET's `RandomNumberGenerator`. `Sign` checks the result against Neo's direct-hint rules before returning it.
 
 `UT_PostQuantumSigning` checks the public key, private key hash and detached signature for the first and last of the 100 official `p324_3` known-answer vectors.
 

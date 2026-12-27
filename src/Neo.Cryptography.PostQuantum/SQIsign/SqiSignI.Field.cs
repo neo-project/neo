@@ -11,7 +11,6 @@
 
 // Adapted from the SQIsign reference implementation (Apache-2.0). See THIRD-PARTY-NOTICES.txt.
 
-using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -20,18 +19,8 @@ namespace Neo.Cryptography.PostQuantum
     public static partial class SqiSignI
     {
         private static readonly BigInteger s_prime = (new BigInteger(3) << 324) - 1;
-        private static readonly Fp s_rSquared = Fp.FromInteger(BigInteger.One << 330);
         // Since p = -1 mod 4, (p + 1) / 4 is the inverse of 4 modulo p.
         private static readonly Fp s_quarter = Fp.FromInteger((s_prime + 1) >> 2);
-
-        // The p324_3 base curve has fixed generators (e0_basis.c, ordinary field encoding).
-        private static readonly Point s_e0P = new(new Fp2(
-            new BigInteger(Convert.FromHexString("d3c47bf17a9dd732f5747cb7ad4b14d1d912fe3bd8b1ef44e645c859efe1cceea90afd128cac94572f"), isUnsigned: true),
-            new BigInteger(Convert.FromHexString("2e60ba538789697239958fd1ca9c11004738ded20fca8fa673378a2fa5e7d12db6681e962aad13521f"), isUnsigned: true)), 1);
-
-        private static readonly Point s_e0Q = new(new Fp2(
-            new BigInteger(Convert.FromHexString("5b38a6b15722517912f14b9f0108a084348a48ca72069e84b0288cefb5ed6a9648aaa7aa70f726ff17"), isUnsigned: true),
-            new BigInteger(Convert.FromHexString("bb365b94956deecb6f922822a616d290ac5f0c03d54e02ef2ba4c8a4a49fe217bfd27f56dec60da21d"), isUnsigned: true)), 1);
 
         private readonly record struct Point(Fp2 X, Fp2 Z);
         private readonly record struct Basis(Point P, Point Q, Point PmQ);
@@ -45,13 +34,12 @@ namespace Neo.Cryptography.PostQuantum
             public readonly Fp Imaginary = Imaginary;
 
             public Fp2(BigInteger re, BigInteger im) : this(Fp.FromInteger(re), Fp.FromInteger(im)) { }
-            public Fp2(int re, int im) : this(Fp.FromSmall(re), Fp.FromSmall(im)) { }
 
             public BigInteger Re => Real.Value;
             public BigInteger Im => Imaginary.Value;
-            public static Fp2 One { get; } = new(Fp.FromInteger(1), default);
-            private static Fp2 Two { get; } = new(Fp.FromInteger(2), default);
-            public static Fp2 I { get; } = new(default, Fp.FromInteger(1));
+            public static Fp2 One { get; } = new(1, 0);
+            private static Fp2 Two { get; } = new(2, 0);
+            public static Fp2 I { get; } = new(0, 1);
             public bool IsZero => this == default;
 
             public static implicit operator Fp2(int n) => n switch
@@ -60,7 +48,7 @@ namespace Neo.Cryptography.PostQuantum
                 1 => One,
                 2 => Two,
                 -2 => -Two,
-                _ => new(Fp.FromSmall(n), default)
+                _ => new(n, 0)
             };
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]

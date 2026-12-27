@@ -290,6 +290,8 @@ namespace Neo.Cryptography.PostQuantum
                     Madd(signature.AsSpan(0, VinegarBytes), oilSpace.Slice(j * VinegarBytes, VinegarBytes), solution[j]);
 
                 salt.CopyTo(signature.AsSpan(Variables / 2));
+                if (!Verify(message, GetPublicKey(privateKey), signature))
+                    throw new CryptographicException("UOV-Is-pkc signature does not match the public key derived from the private seed.");
                 return signature;
             }
             finally

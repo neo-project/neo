@@ -11,6 +11,7 @@
 
 using System;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -26,6 +27,8 @@ namespace Neo.Cryptography.PostQuantum
         private const int EntropyBytes = 48;
 
         /// <summary>Generates a p324_3 key pair.</summary>
+        /// <remarks>Experimental. Constant-time execution and resistance to side-channel attacks have not been established.</remarks>
+        [Experimental("NEOEXP001")]
         public static (byte[] PublicKey, byte[] PrivateKey) GenerateKeyPair()
         {
             Span<byte> entropy = stackalloc byte[EntropyBytes];
@@ -68,6 +71,8 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         /// <summary>Signs the supplied bytes and returns a detached p324_3 signature.</summary>
+        /// <remarks>Experimental. Constant-time execution and resistance to side-channel attacks have not been established.</remarks>
+        [Experimental("NEOEXP001")]
         public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
         {
             Span<byte> entropy = stackalloc byte[EntropyBytes];
@@ -92,12 +97,12 @@ namespace Neo.Cryptography.PostQuantum
             try
             {
                 privateKey.CopyTo(encoded);
-                if (!TryReadSigningKey(encoded, out var publicA, out var publicA24, out var publicBasis))
+                if (!HasSigningKeyFormat(encoded))
                     throw new ArgumentException("Expected a Neo-compatible p324_3 private key.", nameof(privateKey));
                 using var signer = new Signer(entropy);
                 byte[] signature = new byte[SignatureBytes];
                 if (!signer.SignMessage(encoded, message, signature) ||
-                    !VerifyWithPublicBasis(message, encoded[..PublicKeyBytes], publicA, publicA24, in publicBasis, signature))
+                    !Verify(message, encoded[..PublicKeyBytes], signature))
                     throw new CryptographicException("SQIsign did not produce a Neo-compatible signature.");
                 return signature;
             }
@@ -168,22 +173,24 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
-        private static bool TryReadSigningKey(ReadOnlySpan<byte> privateKey, out Fp2 curve, out Fp2 a24, out Basis basis)
+        private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey)
         {
-            curve = default;
-            a24 = default;
-            basis = default;
             if (privateKey.Length != PrivateKeyBytes) return false;
 
             var key = privateKey[..PublicKeyBytes];
-            return key[^1] >= 2 && TryReadCurve(key, out curve) && IsPublicCurve(curve) &&
-                TryPublicBasis(curve, key[^1], out a24, out basis) &&
+            byte hint = key[^1];
+            if (hint < 2 || !TryReadCurve(key, out var curve) ||
+                curve.IsZero || curve == 2 || curve == -2 ||
+                curve.IsSquare() != ((hint & 1) != 0) ||
+                !TryBasis(curve, hint, ChallengeOrderBits, out var basis))
+                return false;
+
+            var a24 = A24(curve);
+            return HasChallengeOrder(basis.P, a24) && HasChallengeOrder(basis.Q, a24) &&
+                HasChallengeOrder(basis.PmQ, a24) && !basis.PmQ.X.IsZero &&
                 IsSigningIdeal(privateKey.Slice(PublicKeyBytes, IdealBytes)) &&
                 IsSigningBasis(privateKey[(PublicKeyBytes + IdealBytes)..]);
         }
-
-        private static bool HasSigningKeyFormat(ReadOnlySpan<byte> privateKey) =>
-            TryReadSigningKey(privateKey, out _, out _, out _);
 
         private static bool IsSigningIdeal(ReadOnlySpan<byte> ideal)
         {

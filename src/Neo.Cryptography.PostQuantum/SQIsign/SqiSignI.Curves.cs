@@ -12,6 +12,7 @@
 // Adapted from the SQIsign reference implementation (Apache-2.0). See THIRD-PARTY-NOTICES.txt.
 
 using System;
+using System.Numerics;
 
 namespace Neo.Cryptography.PostQuantum
 {
@@ -20,28 +21,20 @@ namespace Neo.Cryptography.PostQuantum
         private const int ChallengeOrderBits = 8 * ChallengeBytes + 2;
         private const int BasisOrderBits = ResponseBits + 2;
 
-        private static bool IsPublicCurve(Fp2 a) => !a.IsZero && a != 2 && a != -2;
-
-        private static bool TryPublicBasis(Fp2 a, byte hint, out Fp2 a24, out Basis basis)
-        {
-            a24 = default;
-            basis = default;
-            if (a.IsSquare() != ((hint & 1) != 0))
-                return false;
-
-            a24 = A24(a);
-            return TryBasis(a, hint, ChallengeOrderBits, out basis) &&
-                HasChallengeOrder(basis.P, a24) && HasChallengeOrder(basis.Q, a24) &&
-                HasChallengeOrder(basis.PmQ, a24) && !basis.PmQ.X.IsZero;
-        }
-
-        private static bool TryComputeBases(Fp2 publicA, Fp2 a24, in Basis basis, Fp2 auxA, byte auxHint,
-            byte challengeHint, UInt128 challenge, Scalar m00, Scalar m01, Scalar m10,
-            Scalar m11, out Fp2 challengeA, out Basis challengeBasis, out Basis auxBasis)
+        private static bool TryComputeBases(Fp2 publicA, byte publicHint, Fp2 auxA, byte auxHint,
+            byte challengeHint, UInt128 challenge, BigInteger m00, BigInteger m01, BigInteger m10,
+            BigInteger m11, out Fp2 challengeA, out Basis challengeBasis, out Basis auxBasis)
         {
             challengeA = default;
             challengeBasis = auxBasis = default;
-            if (auxA == 2 || auxA == -2)
+            if (publicA.IsZero || publicA == 2 || publicA == -2 || auxA == 2 || auxA == -2 ||
+                publicA.IsSquare() != ((publicHint & 1) != 0))
+                return false;
+
+            var a24 = A24(publicA);
+            if (!TryBasis(publicA, publicHint, ChallengeOrderBits, out var basis) ||
+                !HasChallengeOrder(basis.P, a24) || !HasChallengeOrder(basis.Q, a24) ||
+                !HasChallengeOrder(basis.PmQ, a24) || basis.PmQ.X.IsZero)
                 return false;
 
             var kernel = Ladder(basis, challenge, a24);
@@ -105,8 +98,14 @@ namespace Neo.Cryptography.PostQuantum
             Point p, q;
             if (a.IsZero)
             {
-                p = s_e0P;
-                q = s_e0Q;
+                // The p324_3 base curve has fixed generators (e0_basis.c, ordinary field encoding).
+                static BigInteger Field(string hex) => new(Convert.FromHexString(hex), isUnsigned: true);
+                p = new Point(new Fp2(
+                    Field("d3c47bf17a9dd732f5747cb7ad4b14d1d912fe3bd8b1ef44e645c859efe1cceea90afd128cac94572f"),
+                    Field("2e60ba538789697239958fd1ca9c11004738ded20fca8fa673378a2fa5e7d12db6681e962aad13521f")), 1);
+                q = new Point(new Fp2(
+                    Field("5b38a6b15722517912f14b9f0108a084348a48ca72069e84b0288cefb5ed6a9648aaa7aa70f726ff17"),
+                    Field("bb365b94956deecb6f922822a616d290ac5f0c03d54e02ef2ba4c8a4a49fe217bfd27f56dec60da21d")), 1);
             }
             else
             {
@@ -247,7 +246,7 @@ namespace Neo.Cryptography.PostQuantum
 
         // Euclidean differential addition chain for [m]P + [n]Q, with the same
         // exceptional-coordinate checks as ec_biscalar_mul_verif.
-        private static bool TryLinearCombination(Basis b, Scalar m, Scalar n, Fp2 a24, out Point result)
+        private static bool TryLinearCombination(Basis b, BigInteger m, BigInteger n, Fp2 a24, out Point result)
         {
             static bool Invalid(Point p) => p.X.IsZero || p.Z.IsZero;
             result = default;
@@ -261,26 +260,26 @@ namespace Neo.Cryptography.PostQuantum
                     (m, n) = (n, m);
                     (p, q) = (q, p);
                 }
-                if (n < m.ShiftLeft2())
+                if (n < (m << 2))
                 {
                     n -= m;
                     (p, d) = (Add(q, p, d), p);
                 }
                 else if (n.IsEven == m.IsEven)
                 {
-                    n = (n - m).ShiftRight1();
+                    n = (n - m) >> 1;
                     p = Add(q, p, d);
                     q = Double(q, a24);
                 }
                 else if (n.IsEven)
                 {
-                    n = n.ShiftRight1();
+                    n >>= 1;
                     d = Add(q, d, p);
                     q = Double(q, a24);
                 }
                 else
                 {
-                    m = m.ShiftRight1();
+                    m >>= 1;
                     d = Add(p, d, q);
                     p = Double(p, a24);
                 }
@@ -288,16 +287,16 @@ namespace Neo.Cryptography.PostQuantum
                     return false;
             }
 
-            for (; n.IsEven; n = n.ShiftRight1())
+            for (; n.IsEven; n >>= 1)
                 q = Double(q, a24);
             if (!n.IsOne)
             {
                 var next = Double(q, a24);
                 var difference = q;
-                for (int bit = n.BitLength - 2; bit >= 0; bit--)
+                for (int bit = (int)n.GetBitLength() - 2; bit >= 0; bit--)
                 {
                     var sum = Add(q, next, difference);
-                    (q, next) = n.IsBitEven(bit) ? (Double(q, a24), sum) : (sum, Double(next, a24));
+                    (q, next) = (n >> bit).IsEven ? (Double(q, a24), sum) : (sum, Double(next, a24));
                 }
             }
             result = q;

@@ -53,6 +53,7 @@ namespace Neo.UnitTests.Cryptography
                 UovIsPkc.Verify, CryptoLib.VerifyWithUovIsPkc, "verifyWithUovIsPkc");
         }
 
+#pragma warning disable NEOEXP001 // Exercise the experimental SQIsign signing API.
         [TestMethod]
         public void SqiSignISigning()
         {
@@ -110,6 +111,7 @@ namespace Neo.UnitTests.Cryptography
                 CryptographicOperations.ZeroMemory(privateKey);
             }
         }
+#pragma warning restore NEOEXP001
 
         private static void CheckSigning((byte[] PublicKey, byte[] PrivateKey) pair, int keySize, int signatureSize,
             Func<ReadOnlySpan<byte>, byte[]> getPublicKey,
@@ -255,6 +257,7 @@ namespace Neo.UnitTests.Cryptography
             return new DeployedContract(contract);
         }
 
+#pragma warning disable NEOEXP001 // Exercise the experimental SQIsign signing API.
         [TestMethod]
         public void SqiSignIRejectsInvalidPrivateKeys()
         {
@@ -297,6 +300,7 @@ namespace Neo.UnitTests.Cryptography
                 }
             }
         }
+#pragma warning restore NEOEXP001
 
         [TestMethod]
         public void FalconRejectsOtherPrivateKeys()
@@ -415,6 +419,21 @@ namespace Neo.UnitTests.Cryptography
             var (publicKey, privateKey) = UovIsPkc.GenerateKeyPair(seed);
             Assert.AreEqual("b003777c2f94e72400a6e92d3d05cbd46142f2e73935b888353124e716a6fc9d", Convert.ToHexStringLower(SHA256.HashData(publicKey)));
             Assert.AreEqual("58b9e14df549342318899fff1ab518c2fb9e8ba4aeeeaff7681d26e270569fc0", Convert.ToHexStringLower(SHA256.HashData(privateKey)));
+        }
+
+        [TestMethod]
+        public void UovSigningRejectsExpandedKeyWithMismatchedSeed()
+        {
+            var (_, privateKey) = UovIsPkc.GenerateKeyPair(new byte[32]);
+            try
+            {
+                privateKey[0] ^= 1;
+                Assert.ThrowsExactly<CryptographicException>(() => UovIsPkc.Sign(privateKey, "Neo"u8, new byte[16]));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
+            }
         }
 
         [TestMethod]
