@@ -1115,8 +1115,8 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        [DataRow(Hardfork.HF_Echidna, "RecoverSecp256K1V0")]
-        [DataRow(Hardfork.HF_Huyao, "RecoverSecp256K1V1")]
+        [DataRow(Hardfork.HF_Echidna, "RecoverSecp256K1")]
+        [DataRow(Hardfork.HF_Huyao, "RecoverSecp256K1")]
         public void RecoverSecp256K1ThroughScript(Hardfork fork, string handler)
         {
             var hash = "5ae8317d34d1e595e3fa7247db80c0af4320cce1116de187f8f7e2e099c0d8d0".HexToBytes();
