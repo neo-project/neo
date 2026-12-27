@@ -12,11 +12,15 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Extensions;
 using Neo.Ledger;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.Wallets;
+using Org.BouncyCastle.Crypto.Digests;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -80,7 +84,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Hardforks = TestProtocolSettings.Default.Hardforks
                     .SetItem(Hardfork.HF_Faun, 5).SetItem(Hardfork.HF_Huyao, 10)
             };
-            var baseline = TestBlockchain.GetTestSnapshotCache();
+            using var baseline = TestBlockchain.GetTestSnapshotCache();
             var shapes = new (int M, int N)[]
             {
                 (0, 0), (1, 1), (1, 3), (2, 3), (7, 10), (1, 17), (15, 20), (1, 28)
@@ -102,7 +106,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                         snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedFactor);
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
-                            ApplicationEngine.TestModeGas, out var executionFee));
+                            ApplicationEngine.TestModeGas, out var executionFee),
+                            $"Witness verification failed for m={m}, n={n}, height={height}, factor={storedFactor}");
                         var fees = new WitnessFeeContext(settings, snapshot, height);
                         Assert.AreEqual(executionFee, entry.GetFee(ref fees),
                             $"m={m}, n={n}, height={height}, factor={storedFactor}");
@@ -222,8 +227,9 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Witnesses = []
             };
             using var invocation = new ScriptBuilder();
+            var message = tx.GetSignData(settings.Network);
             foreach (var key in keys.Take(n == 0 ? 1 : m))
-                invocation.EmitPush(tx.Sign(key, settings.Network));
+                invocation.EmitPush(SignFixture(message, key));
             var witness = new Witness
             {
                 InvocationScript = invocation.ToArray(),
@@ -234,6 +240,17 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 ? new PreverifiedWitness.Signature(account, witness)
                 : new PreverifiedWitness.MultiSignature(account, witness, m, n);
             return (tx, account, entry);
+        }
+
+        private static byte[] SignFixture(byte[] message, KeyPair key)
+        {
+            // Use RFC 6979 so the fee matrix executes identical witness bytes on every platform.
+            var signer = new DsaDigestSigner(new ECDsaSigner(new HMacDsaKCalculator(new Sha256Digest())),
+                new Sha256Digest(), PlainDsaEncoding.Instance);
+            signer.Init(true, new ECPrivateKeyParameters(
+                new Org.BouncyCastle.Math.BigInteger(1, key.PrivateKey), key.PublicKey.Curve.BouncyCastleDomainParams));
+            signer.BlockUpdate(message, 0, message.Length);
+            return signer.GenerateSignature();
         }
 
         private static KeyPair CreateKey(int index)
