@@ -206,7 +206,10 @@ public abstract class Plugin : IDisposable
         if (paths.Length == 0) return;
 
         var namedAssembly = Combine(directory, new DirectoryInfo(directory).Name + ".dll");
-        var mainAssembly = File.Exists(namedAssembly) ? namedAssembly : paths[0];
+        Array.Sort(paths, PluginLoadContext.DirectoryPathComparer);
+        var mainAssembly = File.Exists(namedAssembly)
+            ? namedAssembly
+            : paths.FirstOrDefault(static p => File.Exists(ChangeExtension(p, ".deps.json"))) ?? paths[0];
         var context = PluginLoadContext.GetOrCreate(mainAssembly);
         foreach (var path in paths)
         {

@@ -34,12 +34,17 @@ internal static class Program
         var assembly = plugin.GetType().Assembly;
         var context = AssemblyLoadContext.GetLoadContext(assembly)!;
         var hostAssembly = typeof(Plugin).Assembly.GetName().Name;
+        var ioAssembly = typeof(Neo.IO.ISerializable).Assembly.GetName().Name;
+        var extensionsAssembly = typeof(ByteArrayComparer).Assembly.GetName().Name;
         var method = plugin.GetType().GetMethod(nameof(FixturePlugin.GetDependencyAssemblyLocation))!;
         var dependencyLocation = (string)method.Invoke(plugin, null)!;
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             loadedInDefaultContext = context == AssemblyLoadContext.Default,
-            ownsHostAssembly = context.Assemblies.Any(a => a.GetName().Name == hostAssembly),
+            ownsHostAssembly = context.Assemblies.Any(a =>
+                a.GetName().Name == hostAssembly ||
+                a.GetName().Name == ioAssembly ||
+                a.GetName().Name == extensionsAssembly),
             usesLocalDependency = ResolveRealPath(dependencyLocation) == ResolveRealPath(dependencyPath),
             nativeAssetLoaded = CanLoadNativeImage("NeoPluginFixtureNative", context),
             nativeAssetLoadedByExactName = CanLoadNativeImage("NeoPluginFixtureNativeExact.bin", context),

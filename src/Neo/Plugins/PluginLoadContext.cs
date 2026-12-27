@@ -11,6 +11,8 @@
 
 using Akka.Actor;
 using Microsoft.Extensions.Configuration;
+using Neo.Cryptography.BLS12_381;
+using Neo.IO;
 using Neo.Json;
 using Neo.VM;
 using System.Collections.Concurrent;
@@ -32,10 +34,14 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
     private static readonly HashSet<string> s_sharedAssemblies = new(StringComparer.OrdinalIgnoreCase)
     {
         typeof(Plugin).Assembly.GetName().Name!,
+        typeof(ISerializable).Assembly.GetName().Name!,
+        typeof(ByteArrayComparer).Assembly.GetName().Name!,
         typeof(JObject).Assembly.GetName().Name!,
+        typeof(G1Affine).Assembly.GetName().Name!,
         typeof(ExecutionEngine).Assembly.GetName().Name!,
         typeof(IActorRef).Assembly.GetName().Name!,
-        typeof(IConfigurationSection).Assembly.GetName().Name!
+        typeof(IConfigurationSection).Assembly.GetName().Name!,
+        "Microsoft.Extensions.Configuration"
     };
 
     private readonly AssemblyDependencyResolver _resolver;

@@ -42,6 +42,12 @@ public class UT_PluginLoadContext
                     Path.Combine(directory.FullName, assemblyName + ".deps.json"));
                 File.WriteAllText(Path.Combine(directory.FullName, "Invalid.dll"), "This file is not an assembly.");
             }
+            else
+            {
+                File.Copy(Path.Combine(testOutput, FixtureAssemblyName + ".deps.json"),
+                    Path.Combine(directory.FullName, FixtureAssemblyName + ".deps.json"));
+                File.WriteAllText(Path.Combine(directory.FullName, "000_NotMain.dll"), "This file is not an assembly.");
+            }
             var assemblyPath = Path.Combine(directory.FullName, assemblyName + ".dll");
             File.Copy(fixture, assemblyPath);
             var dependencyFile = DependencyAssemblyName + ".dll";
@@ -57,6 +63,10 @@ public class UT_PluginLoadContext
             File.Copy(nativePath, Path.Combine(directory.FullName, "NeoPluginFixtureNativeExact.bin"));
             var hostAssemblyPath = typeof(Plugin).Assembly.Location;
             File.Copy(hostAssemblyPath, Path.Combine(directory.FullName, Path.GetFileName(hostAssemblyPath)));
+            var ioAssemblyPath = typeof(Neo.IO.ISerializable).Assembly.Location;
+            File.Copy(ioAssemblyPath, Path.Combine(directory.FullName, Path.GetFileName(ioAssemblyPath)));
+            var extensionsAssemblyPath = typeof(ByteArrayComparer).Assembly.Location;
+            File.Copy(extensionsAssemblyPath, Path.Combine(directory.FullName, Path.GetFileName(extensionsAssemblyPath)));
 
             // Windows keeps loaded assembly files open until the child process exits.
             var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
