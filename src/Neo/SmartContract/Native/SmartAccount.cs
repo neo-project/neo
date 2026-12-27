@@ -39,7 +39,6 @@ namespace Neo.SmartContract.Native
         internal const int ControllerScriptMaxBytes = ApplicationEngine.MaxStorageValueSizeFromIara;
         private const int MaxControllerVerifyDepth = 1;
 
-        private const int AccountIdSize = UInt160.Length;
         internal const int ProxyScriptLength = 60;
         private const int SigningDigestSize = 32;
 
@@ -96,14 +95,15 @@ namespace Neo.SmartContract.Native
         private StorageKey ScriptKey(UInt160 accountId) => CreateStorageKey(PrefixVerificationScript, accountId);
         private StorageKey ProxyIndexKey(UInt160 proxyAddress) => CreateStorageKey(PrefixProxyIndex, proxyAddress);
 
-        private static void WriteStorageWithFee(ApplicationEngine engine, StorageKey key, byte[] value)
+        private static void WriteStorageWithFee(ApplicationEngine engine, StorageKey key, ReadOnlyMemory<byte> value)
         {
             int chargeableSize = engine.CalculateChargableSize(key, value, null, out StorageItem? item);
             engine.AddFee((BigInteger)chargeableSize * engine.StoragePrice, true);
+            byte[] copy = value.ToArray();
             if (item is null)
-                engine.SnapshotCache.Add(key, new StorageItem(value));
+                engine.SnapshotCache.Add(key, new StorageItem(copy));
             else
-                engine.SnapshotCache.GetAndChange(key)!.Value = value;
+                engine.SnapshotCache.GetAndChange(key)!.Value = copy;
         }
 
         internal bool IsAccountInitialized(IReadOnlyStore snapshot, UInt160 accountId) =>
@@ -162,20 +162,20 @@ namespace Neo.SmartContract.Native
         /// before persisting state and emitting <c>AccountCreated</c>.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void CreateAccount(ApplicationEngine engine, byte[] verificationScript)
+        private void CreateAccount(ApplicationEngine engine, ReadOnlyMemory<byte> verificationScript)
         {
             RequireApplicationTransaction(engine);
             if (engine.ScriptContainer is not Transaction tx || tx.GetAttribute<OracleResponse>() is not null)
                 throw new InvalidOperationException(ErrorUnauthorized);
             if (engine.CallingScriptHash != engine.EntryScriptHash)
                 throw new InvalidOperationException(ErrorUnauthorized);
-            if (verificationScript is null || !IsValidControllerScript(verificationScript))
+            if (!IsValidControllerScript(verificationScript.Span))
                 throw new ArgumentException(ErrorScriptInvalid, nameof(verificationScript));
             if (!TryReadCreateAccountPrefix(tx.Script, out ReadOnlyMemory<byte> prefixScript)
-                || !prefixScript.Span.SequenceEqual(verificationScript))
+                || !prefixScript.Span.SequenceEqual(verificationScript.Span))
                 throw new InvalidOperationException(ErrorUnauthorized);
 
-            UInt160 accountId = GetAccountIdFromValidatedScript(verificationScript);
+            UInt160 accountId = GetAccountIdFromValidatedScript(verificationScript.Span);
             UInt160 proxyAddress = GetAccountAddress(accountId);
 
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -197,15 +197,15 @@ namespace Neo.SmartContract.Native
         /// Requires witness authorization from the account's proxy address.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.All)]
-        private void UpdateVerificationScript(ApplicationEngine engine, UInt160 accountId, byte[] newVerificationScript)
+        private void UpdateVerificationScript(ApplicationEngine engine, UInt160 accountId, ReadOnlyMemory<byte> newVerificationScript)
         {
             RequireApplicationTransaction(engine);
             RequireNonZeroAccountId(accountId);
-            if (newVerificationScript is null || !IsValidControllerScript(newVerificationScript))
+            if (!IsValidControllerScript(newVerificationScript.Span))
                 throw new ArgumentException(ErrorScriptInvalid, nameof(newVerificationScript));
             if (!TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> currentScript))
                 throw new InvalidOperationException(ErrorAccountNotFound);
-            if (currentScript.Span.SequenceEqual(newVerificationScript))
+            if (currentScript.Span.SequenceEqual(newVerificationScript.Span))
                 throw new ArgumentException(ErrorScriptUnchanged, nameof(newVerificationScript));
 
             UInt160 proxyAddress = GetAccountAddress(accountId);
@@ -213,7 +213,7 @@ namespace Neo.SmartContract.Native
                 throw new InvalidOperationException(ErrorUnauthorized);
 
             WriteStorageWithFee(engine, ScriptKey(accountId), newVerificationScript);
-            UInt160 newScriptHash = newVerificationScript.AsSpan().ToScriptHash();
+            UInt160 newScriptHash = newVerificationScript.Span.ToScriptHash();
             engine.SendNotification(Hash, EventVerificationScriptUpdated,
                 [accountId.ToArray(), newScriptHash.ToArray()]);
         }
@@ -397,8 +397,8 @@ namespace Neo.SmartContract.Native
                 throw new ArgumentException(ErrorAccountIdInvalid, nameof(accountId));
             byte[] script = new byte[ProxyScriptLength];
             script[0] = PushData1;
-            script[1] = AccountIdSize;
-            accountId.GetSpan().CopyTo(script.AsSpan(2, AccountIdSize));
+            script[1] = UInt160.Length;
+            accountId.GetSpan().CopyTo(script.AsSpan(2, UInt160.Length));
             s_proxyTail.CopyTo(script.AsSpan(22));
             return script;
         }
@@ -411,10 +411,10 @@ namespace Neo.SmartContract.Native
             accountId = UInt160.Zero;
             if (script.Length != ProxyScriptLength
                 || script[0] != PushData1
-                || script[1] != AccountIdSize
+                || script[1] != UInt160.Length
                 || !script[22..].SequenceEqual(s_proxyTail))
                 return false;
-            var candidate = new UInt160(script.Slice(2, AccountIdSize));
+            var candidate = new UInt160(script.Slice(2, UInt160.Length));
             if (candidate == UInt160.Zero) return false;
             accountId = candidate;
             return true;
