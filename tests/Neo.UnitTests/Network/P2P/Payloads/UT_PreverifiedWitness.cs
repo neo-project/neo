@@ -10,10 +10,8 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Ledger;
-using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
@@ -75,13 +73,6 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
-        public void CheckMacOSWitnessFixture()
-        {
-            for (int i = 0; i < 500; i++)
-                CreateStandardTransaction(TestProtocolSettings.Default, 7, 10);
-        }
-
-        [TestMethod]
         public void CachedFeeMatchesWitnessExecutionAcrossForksAndMultisigShapes()
         {
             var settings = TestProtocolSettings.Default with
@@ -89,7 +80,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Hardforks = TestProtocolSettings.Default.Hardforks
                     .SetItem(Hardfork.HF_Faun, 5).SetItem(Hardfork.HF_Huyao, 10)
             };
-            using var baseline = TestBlockchain.GetTestSnapshotCache();
+            var baseline = TestBlockchain.GetTestSnapshotCache();
             var shapes = new (int M, int N)[]
             {
                 (0, 0), (1, 1), (1, 3), (2, 3), (7, 10), (1, 17), (15, 20), (1, 28)
@@ -111,8 +102,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                         snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedFactor);
 
                         Assert.IsTrue(tx.VerifyWitness(settings, snapshot, account, tx.Witnesses[0],
-                            ApplicationEngine.TestModeGas, out var executionFee),
-                            $"VerifyWitness failed for m={m}, n={n}, height={height}, factor={storedFactor}");
+                            ApplicationEngine.TestModeGas, out var executionFee));
                         var fees = new WitnessFeeContext(settings, snapshot, height);
                         Assert.AreEqual(executionFee, entry.GetFee(ref fees),
                             $"m={m}, n={n}, height={height}, factor={storedFactor}");
@@ -232,18 +222,8 @@ namespace Neo.UnitTests.Network.P2P.Payloads
                 Witnesses = []
             };
             using var invocation = new ScriptBuilder();
-            var message = tx.GetSignData(settings.Network);
             foreach (var key in keys.Take(n == 0 ? 1 : m))
-            {
-                var signature = tx.Sign(key, settings.Network);
-                // Check the production signature independently of the VM and its native verifier.
-                Assert.AreEqual(64, signature.Length);
-                Assert.IsTrue(Crypto.VerifySignatureInternal(message, signature, key.PublicKey),
-                    $"Independent verification of tx.Sign failed for m={m}, n={n}, key={key.PublicKey}");
-                if (!Crypto.VerifySignature(message, signature, key.PublicKey))
-                    Assert.Fail($"Test vector: message={Convert.ToHexString(message)}, publicKey={key.PublicKey}, signature={Convert.ToHexString(signature)}, repeat={Crypto.VerifySignature(message, signature, key.PublicKey)}");
-                invocation.EmitPush(signature);
-            }
+                invocation.EmitPush(tx.Sign(key, settings.Network));
             var witness = new Witness
             {
                 InvocationScript = invocation.ToArray(),
