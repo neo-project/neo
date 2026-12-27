@@ -10,12 +10,13 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.VM;
-using System.Reflection;
+using System.Numerics;
 
 namespace Neo.UnitTests.SmartContract
 {
@@ -73,13 +74,11 @@ namespace Neo.UnitTests.SmartContract
                 Transactions = []
             };
             using var app = new TestEngine(TriggerType.Application,
-                null, null, block, TestProtocolSettings.Default, 0, null, null);
+                null, null, block, TestProtocolSettings.Default, 1_00000000, null, null);
 
-            var nonceData = typeof(ApplicationEngine)
-                .GetField("nonceData", BindingFlags.NonPublic | BindingFlags.Instance)
-                .GetValue(app) as byte[];
-            Assert.IsNotNull(nonceData);
-            Assert.AreEqual("08070605040302010000000000000000", nonceData.ToHexString());
+            var nonce = "08070605040302010000000000000000".HexToBytes();
+            var expected = nonce.Murmur128(TestProtocolSettings.Default.Network);
+            Assert.AreEqual(new BigInteger(expected, isUnsigned: true), app.GetRandom());
         }
 
         class TestProvider : IApplicationEngineProvider

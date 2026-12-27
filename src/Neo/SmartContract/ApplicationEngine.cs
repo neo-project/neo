@@ -88,7 +88,14 @@ namespace Neo.SmartContract
         private readonly BigInteger _execFeeFactor;
         // In the unit of datoshi, 1 datoshi = 1e-8 GAS
         internal readonly uint StoragePrice;
-        private byte[] nonceData;
+        private NonceBuffer nonceData;
+
+        [InlineArray(16)]
+        private struct NonceBuffer
+        {
+            private byte _element0;
+        }
+
         /// <summary>
         /// Charges VM instruction price prior to opcode execution. Applied before Huyao hardfork.
         /// </summary>
@@ -263,7 +270,8 @@ namespace Neo.SmartContract
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
-            nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
+            if (container is Transaction tx)
+                tx.Hash.GetSpan()[..16].CopyTo(nonceData);
 
             if (snapshotCache is null || persistingIndex == 0)
             {
