@@ -211,7 +211,8 @@ jobs:
         restore-keys: ${{ runner.os }}-nuget-
     - name: Pack without publishing
       run: |
-        dotnet pack -o out -c Release
+        # VersionPrefix builds can depend on MyGet prereleases. An explicit release Version takes precedence.
+        dotnet pack -o out -c Release --version-suffix ci
         ls out/*.nupkg
         echo "Packed packages are ready; skip nuget.org push."
 
