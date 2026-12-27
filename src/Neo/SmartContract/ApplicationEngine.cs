@@ -83,7 +83,7 @@ namespace Neo.SmartContract
         private List<NotifyEventArgs>? notifications;
         private List<IDisposable>? disposables;
         private readonly Dictionary<UInt160, int> invocationCounter = new();
-        private readonly Dictionary<ExecutionContext, ContractTaskAwaiter> contractTasks = new();
+        private Dictionary<ExecutionContext, ContractTaskAwaiter>? contractTasks;
         // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
         private readonly BigInteger _execFeeFactor;
         // In the unit of datoshi, 1 datoshi = 1e-8 GAS
@@ -581,7 +581,7 @@ namespace Neo.SmartContract
             var state = contextNew.GetState<ExecutionContextState>();
             state.NativeCallingScriptHash = callingScriptHash;
             ContractTask task = new();
-            contractTasks.Add(contextNew, task.GetAwaiter());
+            (contractTasks ??= []).Add(contextNew, task.GetAwaiter());
             return task;
         }
 
@@ -592,7 +592,7 @@ namespace Neo.SmartContract
             var state = contextNew.GetState<ExecutionContextState>();
             state.NativeCallingScriptHash = callingScriptHash;
             ContractTask<T> task = new();
-            contractTasks.Add(contextNew, task.GetAwaiter());
+            (contractTasks ??= []).Add(contextNew, task.GetAwaiter());
             return task;
         }
 
@@ -625,7 +625,7 @@ namespace Neo.SmartContract
                 }
             }
             Diagnostic?.ContextUnloaded(context);
-            if (contractTasks.Remove(context, out var awaiter))
+            if (contractTasks is not null && contractTasks.Remove(context, out var awaiter))
             {
                 if (UncaughtException is not null)
                     throw new VMUnhandledException(UncaughtException);
