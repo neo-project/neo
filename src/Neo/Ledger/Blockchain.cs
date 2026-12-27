@@ -565,7 +565,7 @@ namespace Neo.Ledger
         {
             using (var snapshot = _system.GetSnapshotCache())
             {
-                var allApplicationExecuted = new List<ApplicationExecuted>();
+                var allApplicationExecuted = new List<ApplicationExecuted>(block.Transactions.Length + 2);
                 TransactionState[] transactionStates;
                 using (var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, _system.Settings, 0))
                 {
