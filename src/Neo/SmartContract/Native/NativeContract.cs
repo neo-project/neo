@@ -148,18 +148,13 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Since Hardfork has to start having access to the native contract.
         /// </summary>
-        public Hardfork? ActiveIn => Activations.FirstOrDefault();
+        public Hardfork? ActiveIn => Activations.Count == 0 || Activations.Contains(null) ? null : Activations.Min();
 
         /// <summary>
-        /// The set of hardforks that contract should be updated at, except the ActiveIn
-        /// the first entry is the hardfork when the contract will be activated.
+        /// The set of hardforks that update this native contract. An empty set or null entry
+        /// means it is active from genesis; otherwise, the earliest hardfork activates it.
         /// </summary>
         public virtual ImmutableHashSet<Hardfork?> Activations { get; } = [];
-
-        /// <summary>
-        /// Hardforks that update this native contract's stored state without changing method availability.
-        /// </summary>
-        protected virtual IEnumerable<Hardfork> UpdateHardforks => [];
 
         /// <summary>
         /// The hash of the native contract.
@@ -206,7 +201,6 @@ namespace Neo.SmartContract.Native
                     .Concat(_eventsDescriptors.Select(u => u.DeprecatedIn))
                     .Concat(_eventsDescriptors.Select(u => u.ActiveIn))
                     .Concat(Activations)
-                    .Concat(UpdateHardforks.Select(u => (Hardfork?)u))
                     .Where(u => u.HasValue)
                     .Select(u => u!.Value)
                     .OrderBy(u => (byte)u)

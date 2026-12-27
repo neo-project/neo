@@ -14,6 +14,7 @@ using Neo.Cryptography.ECC;
 using Org.BouncyCastle.Crypto.Parameters;
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using Ed25519Algorithm = Org.BouncyCastle.Math.EC.Rfc8032.Ed25519.Algorithm;
 
 namespace Neo.SmartContract.Native
@@ -33,8 +34,8 @@ namespace Neo.SmartContract.Native
 
         internal CryptoLib() : base() { }
 
-        // Keep CryptoLib's historical native update and UpdateCounter at Huyao.
-        protected override IEnumerable<Hardfork> UpdateHardforks => [Hardfork.HF_Huyao];
+        // Keep CryptoLib active from genesis and preserve its historical update at Huyao.
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [null, Hardfork.HF_Huyao];
 
         /// <summary>
         /// Recovers the public key from a secp256k1 signature in a single byte array format.
