@@ -440,11 +440,16 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void ProxyScriptMatchesProposal259ReferenceVectors()
         {
-            // TC-1: Single-key genesis (neo-project/proposals#259).
-            var tc1AccountId = new UInt160(Convert.FromHexString("304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c"));
+            byte[] key1 = Convert.FromHexString("03b209fd4f53a7170ea4444e0cb0a6bb6a53c2bd016926989cf85f9b0fba17a70c");
+            byte[] key2 = Convert.FromHexString("02df48f60e8f3e01c48ff40b9b7f1310d7a8b2a193188befe1c2e3df740e895093");
+            byte[] key3 = Convert.FromHexString("03b8d9d5771d8f513aa0869b9cc8d50986403b78c6da36890638c3d46a5adce04a");
+
+            // TC-1: Single-key controller (neo-project/proposals#259).
+            var tc1AccountId = SmartAccountProtocol.GetAccountId(SmartAccountTemplates.CreateEcdsaControllerScript(key1));
+            Assert.AreEqual(new UInt160(Convert.FromHexString("cf28274d86cfdd0b9557132623b58edebbc7f396")), tc1AccountId);
             byte[] tc1ExpectedScript = Convert.FromHexString(
-                "0c14304ff3eefb36ed085b8f785dca5dc3afd7fcfe2c12c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
-            var tc1ExpectedAddress = new UInt160(Convert.FromHexString("b4c0e578b1799e583bc1e9c7a3f97aba131f99a6"));
+                "0c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc1ExpectedAddress = new UInt160(Convert.FromHexString("aa2c708c2187a847073103ab827120208a12e378"));
 
             byte[] tc1ProxyScript = SmartAccountProtocol.CreateProxyScript(tc1AccountId);
             Assert.HasCount(SmartAccountProtocol.ProxyScriptLength, tc1ProxyScript);
@@ -453,13 +458,19 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(tc1AccountId, tc1ParsedId);
             UInt160 tc1Address = SmartAccountProtocol.GetAccountAddress(tc1AccountId);
             Assert.AreEqual(tc1ExpectedAddress, tc1Address);
-            Assert.AreEqual("NcPhtxey1bKhrn31BFPXd8xnpFFQhuavov", tc1Address.ToAddress(0x35));
+            Assert.AreEqual("NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK", tc1Address.ToAddress(0x35));
 
-            // TC-2: Direct 2-of-3 genesis (neo-project/proposals#259).
-            var tc2AccountId = new UInt160(Convert.FromHexString("9f53a3e38146f6bef5d88df3041a671f6d2d5d19"));
+            // TC-2: Direct 2-of-3 controller (neo-project/proposals#259).
+            var tc2AccountId = SmartAccountProtocol.GetAccountId(SmartAccountTemplates.CreateThresholdControllerScript(2,
+            [
+                new("verifyWithECDsa", key1, 64, NamedCurveHash.secp256r1SHA256),
+                new("verifyWithECDsa", key2, 64, NamedCurveHash.secp256r1SHA256),
+                new("verifyWithECDsa", key3, 64, NamedCurveHash.secp256r1SHA256)
+            ]));
+            Assert.AreEqual(new UInt160(Convert.FromHexString("4e5e240cacc59693013f241c0b570a547d6a69d2")), tc2AccountId);
             byte[] tc2ExpectedScript = Convert.FromHexString(
-                "0c149f53a3e38146f6bef5d88df3041a671f6d2d5d1912c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
-            var tc2ExpectedAddress = new UInt160(Convert.FromHexString("fa5b55e446fab1311b674080d8739f926ddafbc5"));
+                "0c144e5e240cacc59693013f241c0b570a547d6a69d212c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc2ExpectedAddress = new UInt160(Convert.FromHexString("e4e2f9f6c4a5c873bff11412730e62338be31168"));
 
             byte[] tc2ProxyScript = SmartAccountProtocol.CreateProxyScript(tc2AccountId);
             Assert.HasCount(SmartAccountProtocol.ProxyScriptLength, tc2ProxyScript);
@@ -468,7 +479,7 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(tc2AccountId, tc2ParsedId);
             UInt160 tc2Address = SmartAccountProtocol.GetAccountAddress(tc2AccountId);
             Assert.AreEqual(tc2ExpectedAddress, tc2Address);
-            Assert.AreEqual("NijjXpJUZJbW46WncrivPzsgBnZrounRR3", tc2Address.ToAddress(0x35));
+            Assert.AreEqual("NgnDA6GBrq8EeJ7K4EqV5vPZMtomANA7fN", tc2Address.ToAddress(0x35));
 
             // TC-3: Proof push encoding and witness serialized lengths (neo-project/proposals#259).
             Assert.AreEqual(67, SmartAccountProtocol.DataPushSize(65));

@@ -508,6 +508,43 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestNativeScriptArrayResultDoesNotConsumeCallerStack()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null,
+                TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+            var caller = engine.LoadScript(new byte[] { (byte)OpCode.RET });
+            caller.EvaluationStack.Push(42);
+            _ = engine.LoadScriptFromNativeContractAsync<int[]>(NativeContract.SmartAccount.Hash,
+                new byte[] { (byte)OpCode.PUSH1 });
+
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<InvalidCastException>(engine.FaultException);
+            Assert.AreEqual(1, caller.EvaluationStack.Count);
+            Assert.AreEqual(42, (int)caller.EvaluationStack.Peek(0).GetInteger());
+        }
+
+        [TestMethod]
+        [DataRow(CallFlags.All, CallFlags.ReadOnly)]
+        [DataRow(CallFlags.ReadStates, CallFlags.ReadStates)]
+        public void TestNativeScriptArrayAndByteStringResults(CallFlags callerFlags, CallFlags expectedFlags)
+        {
+            T Run<T>(VM.Types.StackItem result)
+            {
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null,
+                    TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+                engine.LoadScript(new byte[] { (byte)OpCode.RET }, configureState: p => p.CallFlags = callerFlags);
+                var task = engine.LoadScriptFromNativeContractAsync<T>(NativeContract.SmartAccount.Hash,
+                    new byte[] { (byte)OpCode.RET }, result);
+                Assert.AreEqual(expectedFlags, engine.CurrentContext!.GetState<ExecutionContextState>().CallFlags);
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                return task.GetAwaiter().GetResult()!;
+            }
+
+            Assert.AreSequenceEqual(new[] { 1, 2 }, Run<int[]>(new Array { 1, 2 }));
+            Assert.AreSequenceEqual(new byte[] { 3, 4 }, Run<byte[]>(new byte[] { 3, 4 }));
+        }
+
+        [TestMethod]
         public void TestGetStateFactoryPreservesExistingDifferentTypeAndStoresByGenericType()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

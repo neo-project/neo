@@ -582,11 +582,8 @@ namespace Neo.SmartContract
             return task;
         }
 
-        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, ReadOnlyMemory<byte> script, CallFlags callFlags, params StackItem[] args)
+        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, ReadOnlyMemory<byte> script, params StackItem[] args)
         {
-            if ((callFlags & ~CallFlags.All) != 0)
-                throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
-
             BigInteger loadFee = GetSysCallPrice(System_Runtime_LoadScript);
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 loadFee += LoadScriptPricePerByte * script.Length * _execFeeFactor;
@@ -599,7 +596,7 @@ namespace Neo.SmartContract
             {
                 p.CallingContext = currentContext;
                 p.NativeCallingScriptHash = callingScriptHash;
-                p.CallFlags = callFlags & callingFlags & CallFlags.ReadOnly;
+                p.CallFlags = callingFlags & CallFlags.ReadOnly;
                 p.CallType = ExecutionContextCallType.LoadedScript;
             });
             for (int i = args.Length - 1; i >= 0; i--)

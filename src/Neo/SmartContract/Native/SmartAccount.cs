@@ -269,7 +269,7 @@ namespace Neo.SmartContract.Native
             ContractTask<StackItem> task;
             try
             {
-                task = engine.LoadScriptFromNativeContractAsync<StackItem>(Hash, scriptBytes, CallFlags.ReadOnly, proof);
+                task = engine.LoadScriptFromNativeContractAsync<StackItem>(Hash, scriptBytes, proof);
             }
             catch (BadScriptException)
             {
