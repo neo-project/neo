@@ -93,7 +93,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void GetRandomBeforeAspidocheloneUsesModernCounter()
+        public void GetRandomBeforeAspidocheloneUsesPreviousResultAsNonce()
         {
             var settings = TestProtocolSettings.Default with
             {
@@ -103,9 +103,8 @@ namespace Neo.UnitTests.SmartContract
                 null, null, null, settings, 1_00000000, null, null);
             Assert.IsFalse(app.IsHardforkEnabled(Hardfork.HF_Aspidochelone));
 
-            var nonce = new byte[16];
-            var first = nonce.Murmur128(settings.Network);
-            var second = nonce.Murmur128(settings.Network + 1);
+            var first = new byte[16].Murmur128(settings.Network);
+            var second = first.Murmur128(settings.Network);
             Assert.AreEqual(new BigInteger(first, isUnsigned: true), app.GetRandom());
             Assert.AreEqual(new BigInteger(second, isUnsigned: true), app.GetRandom());
         }
