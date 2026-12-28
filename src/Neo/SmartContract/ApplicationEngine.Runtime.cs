@@ -400,22 +400,9 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 15833)]
         protected internal BigInteger GetRandom()
         {
-            byte[] buffer;
-            // In the unit of datoshi, 1 datoshi = 1e-8 GAS
-            long price;
-            if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
-            {
-                buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
-                price = 1 << 13;
-            }
-            else
-            {
-                buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
-                buffer.AsSpan().CopyTo(nonceData);
-                price = 1 << 4;
-            }
+            byte[] buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFee(price * _execFeeFactor, false);
+                AddFee((1 << 13) * _execFeeFactor, false);
             return new BigInteger(buffer, isUnsigned: true);
         }
 
