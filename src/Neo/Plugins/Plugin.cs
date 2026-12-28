@@ -95,7 +95,6 @@ namespace Neo.Plugins
             s_configWatcher.Created += ConfigWatcher_Changed;
             s_configWatcher.Renamed += ConfigWatcher_Changed;
             s_configWatcher.Deleted += ConfigWatcher_Changed;
-            AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
         }
 
         /// <summary>
@@ -124,36 +123,6 @@ namespace Neo.Plugins
             }
         }
 
-        private static Assembly? CurrentDomain_AssemblyResolve(object? sender, ResolveEventArgs args)
-        {
-            if (args.Name.Contains(".resources"))
-                return null;
-
-            AssemblyName an = new(args.Name);
-
-            var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.FullName == args.Name) ??
-                           AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == an.Name);
-            if (assembly != null) return assembly;
-
-            var filename = an.Name + ".dll";
-            var path = filename;
-            if (!File.Exists(path)) path = Combine(GetDirectoryName(AppContext.BaseDirectory)!, filename);
-            if (!File.Exists(path)) path = Combine(PluginsDirectory, filename);
-            if (!File.Exists(path) && !string.IsNullOrEmpty(args.RequestingAssembly?.GetName().Name))
-                path = Combine(PluginsDirectory, args.RequestingAssembly!.GetName().Name!, filename);
-            if (!File.Exists(path)) return null;
-
-            try
-            {
-                return Assembly.Load(File.ReadAllBytes(path));
-            }
-            catch (Exception ex)
-            {
-                Logs.RuntimeLogger.Error(ex, "Failed to load plugin assembly {Assembly}", args.Name);
-                return null;
-            }
-        }
-
         public virtual void Dispose() { }
 
         /// <summary>
@@ -174,7 +143,7 @@ namespace Neo.Plugins
 
             try
             {
-                exportedTypes = (Type[])assembly.ExportedTypes;
+                exportedTypes = assembly.GetExportedTypes();
             }
             catch (Exception ex)
             {
@@ -192,6 +161,7 @@ namespace Neo.Plugins
 
                 try
                 {
+                    PluginLoadContext.RegisterPluginAssembly(assembly);
                     constructor.Invoke(null);
                 }
                 catch (Exception ex)
@@ -204,27 +174,53 @@ namespace Neo.Plugins
         internal static void LoadPlugins()
         {
             if (!Directory.Exists(PluginsDirectory)) return;
-            List<Assembly> assemblies = AssemblyLoadContext.Default.Assemblies
-                        .Where(p => p.FullName?.StartsWith("Neo", StringComparison.InvariantCultureIgnoreCase) == true)
-                        .ToList();
-            foreach (var rootPath in Directory.GetDirectories(PluginsDirectory))
+
+            HashSet<Assembly> loadedAssemblies = [];
+            var preloadedAssemblies = AssemblyLoadContext.Default.Assemblies
+                .Where(p => p.FullName?.StartsWith("Neo", StringComparison.InvariantCultureIgnoreCase) == true)
+                .ToArray();
+            foreach (var assembly in preloadedAssemblies)
             {
-                foreach (var filename in Directory.EnumerateFiles(rootPath, "*.dll", SearchOption.TopDirectoryOnly))
-                {
-                    try
-                    {
-                        assemblies.Add(Assembly.Load(File.ReadAllBytes(filename)));
-                    }
-                    catch (Exception ex)
-                    {
-                        Logs.RuntimeLogger.Error(ex, "Failed to load plugin assembly file {File}", filename);
-                    }
-                }
+                if (loadedAssemblies.Add(assembly))
+                    LoadPlugin(assembly);
             }
 
-            foreach (var assembly in assemblies)
+            var directories = Directory.GetDirectories(PluginsDirectory);
+            Array.Sort(directories, PluginLoadContext.DirectoryPathComparer);
+            foreach (var directory in directories)
             {
-                LoadPlugin(assembly);
+                try
+                {
+                    LoadPluginDirectory(directory, loadedAssemblies);
+                }
+                catch (Exception ex)
+                {
+                    Logs.RuntimeLogger.Error(ex, "Failed to load plugins from {Directory}", directory);
+                }
+            }
+        }
+
+        private static void LoadPluginDirectory(string directory, HashSet<Assembly> loadedAssemblies)
+        {
+            var paths = Directory.GetFiles(directory, "*.dll", SearchOption.TopDirectoryOnly);
+            if (paths.Length == 0) return;
+
+            Array.Sort(paths, PluginLoadContext.DirectoryPathComparer);
+            var mainAssembly = PluginLoadContext.ResolveMainAssembly(directory, paths);
+            if (mainAssembly is null) return;
+
+            var context = PluginLoadContext.GetOrCreate(mainAssembly);
+            foreach (var path in paths)
+            {
+                try
+                {
+                    if (context.LoadPluginAssembly(path) is { } assembly && loadedAssemblies.Add(assembly))
+                        LoadPlugin(assembly);
+                }
+                catch (Exception ex)
+                {
+                    Logs.RuntimeLogger.Error(ex, "Failed to load plugin assembly file {File}", path);
+                }
             }
         }
 
