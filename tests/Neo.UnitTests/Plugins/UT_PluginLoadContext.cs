@@ -348,6 +348,25 @@ namespace Neo.UnitTests.Plugins
         }
 
         [TestMethod]
+        public void TestLoadPluginWithLockedPdb()
+        {
+            var directory = Directory.CreateTempSubdirectory("neo-plugin-locked-pdb-");
+            try
+            {
+                var path = Path.Combine(directory.FullName, FixtureAssemblyName + ".dll");
+                File.Copy(Path.Combine(AppContext.BaseDirectory, FixtureAssemblyName + ".dll"), path);
+                using var symbols = File.Open(Path.ChangeExtension(path, ".pdb"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+
+                var assembly = PluginLoadContext.GetOrCreate(path).LoadPluginAssembly(path);
+                Assert.AreEqual(FixtureAssemblyName, assembly?.GetName().Name);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
         public async Task TestReinstallUninstall()
         {
             var root = Directory.CreateTempSubdirectory("neo-plugin-reinstall-");

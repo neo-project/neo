@@ -73,29 +73,34 @@ namespace Neo.Plugins
                 // during neo-cli reinstall or uninstall.
                 var assemblyBytes = File.ReadAllBytes(fullPath);
                 using var assemblyStream = new MemoryStream(assemblyBytes, writable: false);
+                using var symbolStream = TryReadSymbols(ChangeExtension(fullPath, ".pdb"));
                 Assembly assembly;
-                var pdbPath = ChangeExtension(fullPath, ".pdb");
-                if (File.Exists(pdbPath))
+                try
                 {
-                    var pdbBytes = File.ReadAllBytes(pdbPath);
-                    using var symbolStream = new MemoryStream(pdbBytes, writable: false);
-                    try
-                    {
-                        assembly = LoadFromStream(assemblyStream, symbolStream);
-                    }
-                    catch (BadImageFormatException)
-                    {
-                        assemblyStream.Position = 0;
-                        assembly = LoadFromStream(assemblyStream);
-                    }
+                    assembly = LoadFromStream(assemblyStream, symbolStream);
                 }
-                else
+                catch (BadImageFormatException) when (symbolStream is not null)
                 {
+                    assemblyStream.Position = 0;
                     assembly = LoadFromStream(assemblyStream);
                 }
 
                 _assemblyPaths.TryAdd(assembly, fullPath);
                 return assembly;
+            }
+        }
+
+        private static MemoryStream? TryReadSymbols(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                return new MemoryStream(File.ReadAllBytes(path), writable: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // An unreadable optional PDB must not prevent the assembly from loading.
+                return null;
             }
         }
 
