@@ -492,8 +492,7 @@ namespace Neo.SmartContract
             }
             BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
+            AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
 
         protected internal void RuntimeNotifyV1(ReadOnlyMemory<byte> eventName, Array state)
