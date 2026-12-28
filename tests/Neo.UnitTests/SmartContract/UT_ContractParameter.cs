@@ -233,5 +233,38 @@ namespace Neo.UnitTests.SmartContract
             ContractParameter contractParameter5 = new(ContractParameterType.String);
             Assert.AreEqual("", contractParameter5.ToString());
         }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestIntegerInvariantAcrossCultures()
+        {
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                foreach (var cultureName in new[] { "ar-SA", "sv-SE", "fa-IR", "he-IL" })
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+
+                    var json = (JObject)JToken.Parse("{\"type\":\"Integer\",\"value\":\"-12345\"}")!;
+                    var fromJson = ContractParameter.FromJson(json);
+                    Assert.AreEqual(new BigInteger(-12345), fromJson.Value, $"FromJson mismatch under {cultureName}");
+                    Assert.AreEqual("{\"type\":\"Integer\",\"value\":\"-12345\"}", fromJson.ToJson().ToString(), $"ToJson mismatch under {cultureName}");
+                    Assert.AreEqual("-12345", fromJson.ToString(), $"ToString mismatch under {cultureName}");
+
+                    var param = new ContractParameter(ContractParameterType.Integer);
+                    Assert.AreEqual("{\"type\":\"Integer\",\"value\":\"0\"}", param.ToJson().ToString(), $"Default ToJson mismatch under {cultureName}");
+                    param.SetValue("-12345");
+                    Assert.AreEqual(new BigInteger(-12345), param.Value, $"SetValue mismatch under {cultureName}");
+
+                    param.Value = -12345;
+                    Assert.AreEqual("{\"type\":\"Integer\",\"value\":\"-12345\"}", param.ToJson().ToString(), $"Int ToJson mismatch under {cultureName}");
+                    Assert.AreEqual("-12345", param.ToString(), $"Int ToString mismatch under {cultureName}");
+                }
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
+        }
     }
 }

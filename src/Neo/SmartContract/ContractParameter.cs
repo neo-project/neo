@@ -14,6 +14,7 @@ using Neo.Extensions;
 using Neo.Json;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -81,7 +82,7 @@ namespace Neo.SmartContract
                 {
                     ContractParameterType.Signature or ContractParameterType.ByteArray => Convert.FromBase64String(json["value"]!.AsString()),
                     ContractParameterType.Boolean => json["value"]!.AsBoolean(),
-                    ContractParameterType.Integer => BigInteger.Parse(json["value"]!.AsString()),
+                    ContractParameterType.Integer => BigInteger.Parse(json["value"]!.AsString(), CultureInfo.InvariantCulture),
                     ContractParameterType.Hash160 => UInt160.Parse(json["value"]!.AsString()),
                     ContractParameterType.Hash256 => UInt256.Parse(json["value"]!.AsString()),
                     ContractParameterType.PublicKey => ECPoint.Parse(json["value"]!.AsString(), ECCurve.Secp256r1),
@@ -111,7 +112,7 @@ namespace Neo.SmartContract
                     Value = string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase);
                     break;
                 case ContractParameterType.Integer:
-                    Value = BigInteger.Parse(text);
+                    Value = BigInteger.Parse(text, CultureInfo.InvariantCulture);
                     break;
                 case ContractParameterType.Hash160:
                     Value = UInt160.Parse(text);
@@ -158,6 +159,10 @@ namespace Neo.SmartContract
                         json["value"] = (bool)parameter.Value;
                         break;
                     case ContractParameterType.Integer:
+                        json["value"] = parameter.Value is IFormattable formattable
+                            ? formattable.ToString(null, CultureInfo.InvariantCulture)
+                            : parameter.Value.ToString();
+                        break;
                     case ContractParameterType.Hash160:
                     case ContractParameterType.Hash256:
                     case ContractParameterType.PublicKey:
@@ -247,7 +252,9 @@ namespace Neo.SmartContract
                         return sb.ToString();
                     }
                 default:
-                    return parameter.Value.ToString()!;
+                    return parameter.Value is IFormattable formattable
+                        ? formattable.ToString(null, CultureInfo.InvariantCulture)
+                        : parameter.Value.ToString()!;
             }
         }
     }
