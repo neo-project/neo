@@ -106,12 +106,10 @@ namespace Neo.SmartContract.Native
             var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
             if (list.Count == 0) return;
 
-            var huyao = engine.IsHardforkEnabled(Hardfork.HF_Huyao);
-
             foreach (var distribution in list)
             {
                 // Payment callbacks may block or destroy an account after its reward was calculated.
-                var recipient = huyao && Policy.IsBlocked(engine.SnapshotCache, distribution.Account)
+                var recipient = Policy.IsBlocked(engine.SnapshotCache, distribution.Account)
                     ? Treasury.Hash : distribution.Account;
                 await GAS.Mint(engine, recipient, distribution.Amount, callOnPayment);
             }
