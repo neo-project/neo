@@ -589,10 +589,14 @@ namespace Neo.SmartContract.Native
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
             {
-                // Note (#4941): The Policy-only MainNet replay persisted through block
-                // 13,358,589, then faulted in OnPersist of block 13,358,590 with a
-                // NullReferenceException. The first causal call was not isolated;
-                // preserve the historical recipient.
+                // Note (#4941): MainNet's Policy-only replay forced Treasury for the
+                // blockAccount call at block 12,830,042 (tx
+                // 0xf391f093082247c4c5f898e89f8ca0f0f5d18e146840f40c8c38994bb02593f7).
+                // It later faulted in GAS.OnPersist at block 13,358,590: burning
+                // the fee for tx
+                // 0x296521118cc020ca71019a2213bbd3b4ee41818370a555bbb7a3a75283fabfa3
+                // found no GAS account for its sender. The baseline imported that
+                // block. Preserve pre-Huyao routing.
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
             }
