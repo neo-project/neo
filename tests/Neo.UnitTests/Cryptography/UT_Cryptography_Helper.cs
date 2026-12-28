@@ -16,8 +16,11 @@ using Neo.Network.P2P.Payloads;
 using Neo.SmartContract;
 using Neo.Wallets;
 using Neo.Wallets.NEP6;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Security;
 using System;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using Helper = Neo.Cryptography.Helper;
 
@@ -227,39 +230,37 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
-        public void TestAES256CrossPlatformInterop()
+        [DataRow(0, null)]
+        [DataRow(0, "aad")]
+        [DataRow(11, null)]
+        [DataRow(11, "aad")]
+        [DataRow(16, "")]
+        [DataRow(33, "aad")]
+        public void TestAES256CrossPlatformInterop(int length, string associatedData)
         {
-            byte[] key = Enumerable.Range(0, 32).Select(i => (byte)(i + 1)).ToArray();
-            byte[] nonce = Enumerable.Range(0, 12).Select(i => (byte)(i + 0xA0)).ToArray();
-            byte[][] plaintexts = [Encoding.UTF8.GetBytes("hello world"), []];
-            byte[][] aads = [null, Encoding.UTF8.GetBytes("aad")];
+            byte[] key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+            byte[] nonce = Enumerable.Range(0xA0, 12).Select(i => (byte)i).ToArray();
+            byte[] plain = Enumerable.Range(0, length).Select(i => (byte)i).ToArray();
+            byte[] aad = associatedData is null ? null : Encoding.UTF8.GetBytes(associatedData);
 
-            foreach (var plain in plaintexts)
-            {
-                foreach (var aad in aads)
-                {
-                    var nativeCipher = plain.AES256Encrypt(key, nonce, aad);
-                    var bcCipher = Helper.AES256EncryptBouncyCastle(plain, key, nonce, aad);
+            // BouncyCastle returns the ciphertext and the 16-byte tag together.
+            var reference = CipherUtilities.GetCipher("AES/GCM/NoPadding");
+            var parameters = new AeadParameters(new KeyParameter(key), 128, nonce, aad);
+            reference.Init(true, parameters);
+            byte[] expected = [.. nonce, .. reference.DoFinal(plain)];
+            var encrypted = plain.AES256Encrypt(key, nonce, aad);
+            Assert.HasCount(12 + length + 16, encrypted);
+            Assert.AreSequenceEqual(expected, encrypted);
+            Assert.AreSequenceEqual(plain, expected.AES256Decrypt(key, aad));
 
-                    Assert.HasCount(12 + plain.Length + 16, nativeCipher);
-                    Assert.AreSequenceEqual(nativeCipher, bcCipher);
+            reference.Init(false, parameters);
+            Assert.AreSequenceEqual(plain, reference.DoFinal(encrypted, 12, encrypted.Length - 12));
 
-                    var fromNativeViaBc = Helper.AES256DecryptBouncyCastle(nativeCipher.AsSpan(0, 12), nativeCipher.AsSpan(12), key, aad);
-                    var fromBcViaNative = bcCipher.AES256Decrypt(key, aad);
-                    Assert.AreSequenceEqual(plain, fromNativeViaBc);
-                    Assert.AreSequenceEqual(plain, fromBcViaNative);
-
-                    // Tampering with ciphertext or tag must fail on both paths.
-                    var tampered = nativeCipher.ToArray();
-                    tampered[^1] ^= 0x01;
-                    Assert.ThrowsExactly<System.Security.Cryptography.AuthenticationTagMismatchException>(() => tampered.AES256Decrypt(key, aad));
-                    Assert.ThrowsExactly<Org.BouncyCastle.Crypto.InvalidCipherTextException>(() => Helper.AES256DecryptBouncyCastle(tampered.AsSpan(0, 12), tampered.AsSpan(12), key, aad));
-
-                    var wrongAad = aad is null ? Encoding.UTF8.GetBytes("wrong") : Encoding.UTF8.GetBytes("bad");
-                    Assert.ThrowsExactly<System.Security.Cryptography.AuthenticationTagMismatchException>(() => nativeCipher.AES256Decrypt(key, wrongAad));
-                    Assert.ThrowsExactly<Org.BouncyCastle.Crypto.InvalidCipherTextException>(() => Helper.AES256DecryptBouncyCastle(bcCipher.AsSpan(0, 12), bcCipher.AsSpan(12), key, wrongAad));
-                }
-            }
+            Assert.ThrowsExactly<AuthenticationTagMismatchException>(
+                () => encrypted.AES256Decrypt(key, "wrong"u8.ToArray()));
+            encrypted[^1] ^= 1;
+            Assert.ThrowsExactly<AuthenticationTagMismatchException>(
+                () => encrypted.AES256Decrypt(key, aad));
         }
     }
 }

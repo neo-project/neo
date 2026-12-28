@@ -13,13 +13,9 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Wallets;
 using Org.BouncyCastle.Crypto.Digests;
-using Org.BouncyCastle.Crypto.Engines;
-using Org.BouncyCastle.Crypto.Modes;
-using Org.BouncyCastle.Crypto.Parameters;
 using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
@@ -30,8 +26,6 @@ namespace Neo.Cryptography
     /// </summary>
     public static class Helper
     {
-        private static readonly bool s_isOSX = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
-
         private const int AesNonceSizeBytes = 12;
         private const int AesTagSizeBytes = 16;
 
@@ -371,29 +365,11 @@ namespace Neo.Cryptography
             if (nonce.Length != AesNonceSizeBytes)
                 throw new ArgumentOutOfRangeException(nameof(nonce), $"`nonce` must be {AesNonceSizeBytes} bytes");
 
-            if (s_isOSX)
-                return AES256EncryptBouncyCastle(plainData, key, nonce, associatedData);
-
             var tag = new byte[AesTagSizeBytes];
             var cipherBytes = new byte[plainData.Length];
             using var cipher = new AesGcm(key, AesTagSizeBytes);
             cipher.Encrypt(nonce, plainData, cipherBytes, tag, associatedData);
             return [.. nonce, .. cipherBytes, .. tag];
-        }
-
-        internal static byte[] AES256EncryptBouncyCastle(byte[] plainData, byte[] key, byte[] nonce, byte[]? associatedData = null)
-        {
-            var cipher = new GcmBlockCipher(new AesEngine());
-            var parameters = new AeadParameters(
-                new KeyParameter(key),
-                AesTagSizeBytes * 8, // 128 = 16 * 8 => (tag size * 8)
-                nonce,
-                associatedData);
-            cipher.Init(true, parameters);
-            var cipherBytesWithTag = new byte[cipher.GetOutputSize(plainData.Length)];
-            var length = cipher.ProcessBytes(plainData, 0, plainData.Length, cipherBytesWithTag, 0);
-            cipher.DoFinal(cipherBytesWithTag, length);
-            return [.. nonce, .. cipherBytesWithTag];
         }
 
         public static byte[] AES256Decrypt(this byte[] encryptedData, byte[] key, byte[]? associatedData = null)
@@ -403,30 +379,11 @@ namespace Neo.Cryptography
 
             ReadOnlySpan<byte> encrypted = encryptedData;
             var nonce = encrypted[..AesNonceSizeBytes];
-            if (s_isOSX)
-                return AES256DecryptBouncyCastle(nonce, encrypted[AesNonceSizeBytes..], key, associatedData);
-
             var cipherBytes = encrypted[AesNonceSizeBytes..^AesTagSizeBytes];
             var tag = encrypted[^AesTagSizeBytes..];
             var decryptedData = new byte[cipherBytes.Length];
             using var cipher = new AesGcm(key, AesTagSizeBytes);
             cipher.Decrypt(nonce, cipherBytes, tag, decryptedData, associatedData);
-            return decryptedData;
-        }
-
-        internal static byte[] AES256DecryptBouncyCastle(ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> cipherBytesWithTag, byte[] key, byte[]? associatedData = null)
-        {
-            var cipher = new GcmBlockCipher(new AesEngine());
-            var parameters = new AeadParameters(
-                new KeyParameter(key),
-                AesTagSizeBytes * 8,  // 128 = 16 * 8 => (tag size * 8)
-                nonce.ToArray(),
-                associatedData);
-            cipher.Init(false, parameters);
-            var input = cipherBytesWithTag.ToArray();
-            var decryptedData = new byte[cipher.GetOutputSize(input.Length)];
-            var length = cipher.ProcessBytes(input, 0, input.Length, decryptedData, 0);
-            cipher.DoFinal(decryptedData, length);
             return decryptedData;
         }
 
