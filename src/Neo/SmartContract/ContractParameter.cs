@@ -82,7 +82,7 @@ namespace Neo.SmartContract
                 {
                     ContractParameterType.Signature or ContractParameterType.ByteArray => Convert.FromBase64String(json["value"]!.AsString()),
                     ContractParameterType.Boolean => json["value"]!.AsBoolean(),
-                    ContractParameterType.Integer => ParseJsonInteger(json["value"]!.AsString()),
+                    ContractParameterType.Integer => ParseInteger(json["value"]!.AsString()),
                     ContractParameterType.Hash160 => UInt160.Parse(json["value"]!.AsString()),
                     ContractParameterType.Hash256 => UInt256.Parse(json["value"]!.AsString()),
                     ContractParameterType.PublicKey => ECPoint.Parse(json["value"]!.AsString(), ECCurve.Secp256r1),
@@ -95,10 +95,14 @@ namespace Neo.SmartContract
             return parameter;
         }
 
-        private static BigInteger ParseJsonInteger(ReadOnlySpan<char> value)
+        private static BigInteger ParseInteger(string value, bool userInput = false)
         {
-            // Older signing contexts used the local culture's minus sign followed by ASCII digits.
-            int signLength = value switch
+            var input = value.AsSpan();
+            if (userInput)
+                input = input.Trim(" \t\n\v\f\r"); // Match the whitespace accepted by NumberStyles.Integer.
+
+            // Accept localized minus signs from older signing contexts and user input.
+            int signLength = input switch
             {
                 ['\u200e', '-', '\u200e', ..] => 3,
                 ['\u061c' or '\u200e' or '\u200f', '-', ..] or ['\u200e', '\u2212', ..] => 2,
@@ -108,7 +112,7 @@ namespace Neo.SmartContract
             if (signLength == 0)
                 return BigInteger.Parse(value, CultureInfo.InvariantCulture);
 
-            var digits = value[signLength..];
+            var digits = input[signLength..];
             if (digits.IsEmpty || digits.ContainsAnyExceptInRange('0', '9'))
                 throw new FormatException("Invalid integer parameter.");
             return -BigInteger.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
@@ -131,7 +135,7 @@ namespace Neo.SmartContract
                     Value = string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase);
                     break;
                 case ContractParameterType.Integer:
-                    Value = BigInteger.Parse(text, CultureInfo.InvariantCulture);
+                    Value = ParseInteger(text, userInput: true);
                     break;
                 case ContractParameterType.Hash160:
                     Value = UInt160.Parse(text);

@@ -235,6 +235,40 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow("\u2212")]
+        [DataRow("\u061c-")]
+        [DataRow("\u200e-")]
+        [DataRow("\u200e-\u200e")]
+        [DataRow("\u200e\u2212")]
+        [DataRow("\u200f-")]
+        public void TestSetValueLocalizedNegativeInteger(string minus)
+        {
+            var parameter = new ContractParameter(ContractParameterType.Integer);
+            parameter.SetValue(minus + "12345");
+
+            Assert.AreEqual(new BigInteger(-12345), parameter.Value);
+            Assert.AreEqual("-12345", parameter.ToString());
+            Assert.AreEqual("-12345", parameter.ToJson()["value"]!.GetString());
+
+            string input = $" \t{minus}42\t ";
+            parameter.SetValue(input);
+            Assert.AreEqual(new BigInteger(-42), parameter.Value);
+            var json = new JObject { ["type"] = "Integer", ["value"] = input };
+            Assert.ThrowsExactly<FormatException>(() => ContractParameter.FromJson(json));
+        }
+
+        [TestMethod]
+        public void TestSetValuePreservesIntegerOnFailure()
+        {
+            var parameter = new ContractParameter(ContractParameterType.Integer);
+            parameter.SetValue(" +12345 ");
+
+            Assert.ThrowsExactly<ArgumentNullException>(() => parameter.SetValue(null!));
+            Assert.ThrowsExactly<FormatException>(() => parameter.SetValue(""));
+            Assert.AreEqual(new BigInteger(12345), parameter.Value);
+        }
+
+        [TestMethod]
         public void TestLegacyNegativeIntegerBoundaries()
         {
             var json = new JObject { ["type"] = "Integer", ["value"] = "\u22120" };
@@ -251,6 +285,7 @@ namespace Neo.UnitTests.SmartContract
         [DataRow("\u061c-+1")]
         [DataRow("\u200e-\u22121")]
         [DataRow("\u200e- 1")]
+        [DataRow("\u22121\u00a0")]
         [DataRow("\u200f-1\0")]
         [DataRow("\u200e1")]
         [DataRow("1\u22122")]
@@ -258,6 +293,9 @@ namespace Neo.UnitTests.SmartContract
         {
             var json = new JObject { ["type"] = "Integer", ["value"] = value };
             Assert.ThrowsExactly<FormatException>(() => ContractParameter.FromJson(json));
+            var parameter = new ContractParameter(ContractParameterType.Integer) { Value = BigInteger.One };
+            Assert.ThrowsExactly<FormatException>(() => parameter.SetValue(value));
+            Assert.AreEqual(BigInteger.One, parameter.Value);
         }
 
         [TestMethod]
