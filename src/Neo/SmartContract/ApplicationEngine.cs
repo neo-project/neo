@@ -19,6 +19,7 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -309,8 +310,8 @@ namespace Neo.SmartContract
 
             if (persistingBlock is not null)
             {
-                ref ulong nonce = ref Unsafe.As<byte, ulong>(ref nonceData[0]);
-                nonce ^= persistingBlock.Nonce;
+                ulong nonce = BinaryPrimitives.ReadUInt64LittleEndian(nonceData) ^ persistingBlock.Nonce;
+                BinaryPrimitives.WriteUInt64LittleEndian(nonceData, nonce);
             }
             diagnostic?.Initialized(this);
         }

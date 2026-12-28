@@ -51,13 +51,17 @@ namespace Neo
         /// Initializes a new instance of the <see cref="UInt160"/> class.
         /// </summary>
         /// <param name="value">The value of the <see cref="UInt160"/>.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UInt160(ReadOnlySpan<byte> value)
         {
             if (value.Length != Length)
                 throw new FormatException($"Invalid UInt160 length: expected {Length} bytes, but got {value.Length} bytes. UInt160 values must be exactly 20 bytes long.");
 
-            var span = MemoryMarshal.CreateSpan(ref Unsafe.As<ulong, byte>(ref _value1), Length);
-            value.CopyTo(span);
+            const int IxValue2 = sizeof(ulong);
+            const int IxValue3 = sizeof(ulong) * 2;
+            _value1 = BinaryPrimitives.ReadUInt64LittleEndian(value);
+            _value2 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue2));
+            _value3 = BinaryPrimitives.ReadUInt32LittleEndian(value.Slice(IxValue3));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
