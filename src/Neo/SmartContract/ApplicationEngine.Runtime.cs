@@ -492,7 +492,12 @@ namespace Neo.SmartContract
             }
             BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
-            AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
+            // Note (#4941): Removing this Huyao gate raised GasConsumed on
+            // TestNet at block 2,680,075, tx
+            // 0x09bcff0cef2f9770a528ff364ef0be6ea95e4efc1206f2a87664aa803d2ac5e0
+            // from 1,289,046 to 1,289,407 (both HALT). Keep historical pricing.
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
 
         protected internal void RuntimeNotifyV1(ReadOnlyMemory<byte> eventName, Array state)
