@@ -17,6 +17,7 @@ using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Math;
 using Org.BouncyCastle.Utilities.Encoders;
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -35,6 +36,40 @@ namespace Neo.Cryptography
         private static readonly ECDsaCache s_cacheECDsa = [];
         private static readonly bool s_isOSX = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
         private static readonly ECCurve s_secP256k1 = ECCurve.CreateFromFriendlyName("secP256k1");
+        private static readonly bool s_useBouncyCastleForSecp256k1 = !IsNativeSecp256k1Supported(s_isOSX, ECDsa.Create);
+
+        internal static bool IsNativeSecp256k1Supported(bool isMacOS, Func<ECParameters, ECDsa> factory)
+        {
+            if (isMacOS) return false;
+
+            // Probe with a known public point, independently of the caller's key and the ECDsa cache.
+            var buffer = ECC.ECCurve.Secp256k1.G.EncodePoint(false);
+            try
+            {
+                using var ecdsa = factory(new ECParameters
+                {
+                    Curve = s_secP256k1,
+                    Q = new System.Security.Cryptography.ECPoint
+                    {
+                        X = buffer[1..33],
+                        Y = buffer[33..]
+                    }
+                });
+                return true;
+            }
+            catch (PlatformNotSupportedException)
+            {
+                return false;
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
+        private static bool UseBouncyCastleV0(ECC.ECCurve curve, HashAlgorithm hashAlgorithm)
+            => hashAlgorithm == HashAlgorithm.Keccak256 ||
+               (curve == ECC.ECCurve.Secp256k1 && s_useBouncyCastleForSecp256k1);
 
         /// <summary>
         /// Calculates the 160-bit hash value of the specified message.
@@ -90,7 +125,7 @@ namespace Neo.Cryptography
         /// <returns>The ECDSA signature for the specified message.</returns>
         public static byte[] Sign(byte[] message, KeyPair key, HashAlgorithm hashAlgorithm = HashAlgorithm.SHA256)
         {
-            if (s_isOSX && key.PublicKey.Curve == ECC.ECCurve.Secp256k1)
+            if (s_useBouncyCastleForSecp256k1 && key.PublicKey.Curve == ECC.ECCurve.Secp256k1)
                 return SignWithBouncyCastle(message, key.PrivateKey, key.PublicKey.Curve, hashAlgorithm);
 
             var curve = ResolveECCurve(key.PublicKey.Curve);
@@ -122,7 +157,7 @@ namespace Neo.Cryptography
         {
             ecCurve ??= ECC.ECCurve.Secp256r1;
 
-            if (hashAlgorithm == HashAlgorithm.Keccak256 || (s_isOSX && ecCurve == ECC.ECCurve.Secp256k1))
+            if (UseBouncyCastleV0(ecCurve, hashAlgorithm))
                 return SignWithBouncyCastle(message, priKey, ecCurve, hashAlgorithm);
 
             var keyPair = new KeyPair(priKey, ecCurve);
@@ -153,9 +188,14 @@ namespace Neo.Cryptography
         /// <returns><see langword="true"/> if the signature is valid; otherwise, <see langword="false"/>.</returns>
         internal static bool VerifySignatureInternal(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ECPoint pubkey, HashAlgorithm hashAlgorithm = HashAlgorithm.SHA256)
         {
+            if (hashAlgorithm is not (HashAlgorithm.SHA256 or HashAlgorithm.Keccak256))
+                throw new NotSupportedException($"The hash algorithm {nameof(hashAlgorithm)} is not supported.");
+            if (pubkey.IsInfinity)
+                throw new ArgumentOutOfRangeException(nameof(pubkey));
+
             var point = pubkey.Curve.BouncyCastleCurve.Curve.CreatePoint(
-                new BigInteger(pubkey.X!.Value.ToString()),
-                new BigInteger(pubkey.Y!.Value.ToString()));
+                new BigInteger(pubkey.X!.Value.ToString(CultureInfo.InvariantCulture)),
+                new BigInteger(pubkey.Y!.Value.ToString(CultureInfo.InvariantCulture)));
             var pubKey = new ECPublicKeyParameters("ECDSA", point, pubkey.Curve.BouncyCastleDomainParams);
             var signer = new ECDsaSigner();
             signer.Init(false, pubKey);
@@ -169,7 +209,7 @@ namespace Neo.Cryptography
         {
             if (signature.Length != 64) return false;
 
-            if (hashAlgorithm == HashAlgorithm.Keccak256 || (s_isOSX && pubkey.Curve == ECC.ECCurve.Secp256k1))
+            if (UseBouncyCastleV0(pubkey.Curve, hashAlgorithm))
             {
                 return VerifySignatureInternal(message, signature, pubkey, hashAlgorithm);
             }
@@ -260,7 +300,7 @@ namespace Neo.Cryptography
             if (signature.Length != 64)
                 throw new FormatException("Signature size should be 64 bytes.");
 
-            if (s_isOSX && pubkey.Curve == ECC.ECCurve.Secp256k1)
+            if (s_useBouncyCastleForSecp256k1 && pubkey.Curve == ECC.ECCurve.Secp256k1)
             {
                 return VerifySignatureInternal(message, signature, pubkey, hashAlgorithm);
             }
@@ -472,6 +512,9 @@ namespace Neo.Cryptography
         /// </summary>
         internal static byte[] SignWithBouncyCastle(byte[] message, byte[] priKey, ECC.ECCurve ecCurve, HashAlgorithm hashAlgorithm)
         {
+            if (hashAlgorithm is not (HashAlgorithm.SHA256 or HashAlgorithm.Keccak256))
+                throw new NotSupportedException($"The hash algorithm {hashAlgorithm} is not supported. Only {HashAlgorithm.SHA256} and {HashAlgorithm.Keccak256} are supported.");
+
             var signer = new ECDsaSigner();
             var privateKey = new BigInteger(1, priKey);
             var priKeyParameters = new ECPrivateKeyParameters(privateKey, ecCurve.BouncyCastleDomainParams);
