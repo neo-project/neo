@@ -301,7 +301,9 @@ namespace Neo.UnitTests.SmartContract
         // (205 + 6.926 * 3) * 30 = 6773.34 datoshi, rounded up to 6774.
         [DataRow(true, 3, 0, false, 6774L)]
         [DataRow(false, 0, 0, false, 122880L)]
-        [DataRow(false, 3, 0, false, 122880L)]
+        // Proposed TestNet reset: the per-notification fee also applies before Huyao.
+        [DataRow(false, 3, 0, false, 123504L)]
+        [DataRow(false, 1, 2, true, 123088L)]
         public void System_Runtime_GetNotifications_Price(
             bool huyao, int matchingCount, int otherCount, bool filterByHash, long expectedFee)
         {

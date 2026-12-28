@@ -118,17 +118,27 @@ namespace Neo.SmartContract
         /// <summary>
         /// Deserializes a <see cref="StackItem"/> from <see cref="JToken"/>.
         /// </summary>
-        /// <param name="engine">The <see cref="ApplicationEngine"/> used.</param>
+        /// <param name="engine">Unused. Retained for API compatibility.</param>
         /// <param name="json">The <see cref="JToken"/> to deserialize.</param>
         /// <param name="limits">The limits for the deserialization.</param>
         /// <returns>The deserialized <see cref="StackItem"/>.</returns>
+        [Obsolete("Use Deserialize(JToken, ExecutionEngineLimits) instead.")]
         public static StackItem Deserialize(ApplicationEngine engine, JToken json, ExecutionEngineLimits limits)
+            => Deserialize(json, limits);
+
+        /// <summary>
+        /// Deserializes a <see cref="StackItem"/> from <see cref="JToken"/>.
+        /// </summary>
+        /// <param name="json">The <see cref="JToken"/> to deserialize.</param>
+        /// <param name="limits">The limits for the deserialization.</param>
+        /// <returns>The deserialized <see cref="StackItem"/>.</returns>
+        public static StackItem Deserialize(JToken json, ExecutionEngineLimits limits)
         {
             uint maxStackSize = limits.MaxStackSize;
-            return Deserialize(engine, json, ref maxStackSize);
+            return Deserialize(json, ref maxStackSize);
         }
 
-        private static StackItem Deserialize(ApplicationEngine engine, JToken? json, ref uint maxStackSize)
+        private static StackItem Deserialize(JToken? json, ref uint maxStackSize)
         {
             if (maxStackSize-- == 0) throw new FormatException("Max stack size reached");
             switch (json)
@@ -141,7 +151,7 @@ namespace Neo.SmartContract
                     {
                         List<StackItem> list = new(array.Count);
                         foreach (JToken? obj in array)
-                            list.Add(Deserialize(engine, obj, ref maxStackSize));
+                            list.Add(Deserialize(obj, ref maxStackSize));
                         return new Array(list);
                     }
                 case JString str:
@@ -151,19 +161,7 @@ namespace Neo.SmartContract
                 case JNumber num:
                     {
                         if ((num.Value % 1) != 0) throw new FormatException("Decimal value is not allowed");
-                        // Note (#4815): Paired Mainnet replay through Basilisk (4,120,000)
-                        // found identical state (11,578,495 entries) and no differing
-                        // applied transaction results. Testnet diverged before Basilisk:
-                        // block 2,342,940, tx 0x4c9e33b29bb75ae2a77e180f82879195fe541afa04aabe0e4a1a1ec858629938
-                        // HALTed in both variants but produced different applied deltas
-                        // (baseline C1F832CEE858520137A3E27A68E703FAF4F777E87A965EE569C49849EFBAC8CD;
-                        // modern 07F97FDE0F5DB2762DA155CD0AB7217C4ABCE95697CE9E0151D2675D563293DC).
-                        // Keep this check to preserve Testnet's existing history.
-                        if (engine.IsHardforkEnabled(Hardfork.HF_Basilisk))
-                        {
-                            return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-                        }
-                        return (BigInteger)num.Value;
+                        return BigInteger.Parse(num.Value.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
                     }
                 case JBoolean boolean:
                     {
@@ -178,7 +176,7 @@ namespace Neo.SmartContract
                             if (maxStackSize-- == 0) throw new FormatException("Max stack size reached");
 
                             var key = entry.Key;
-                            var value = Deserialize(engine, entry.Value, ref maxStackSize);
+                            var value = Deserialize(entry.Value, ref maxStackSize);
 
                             item[key] = value;
                         }

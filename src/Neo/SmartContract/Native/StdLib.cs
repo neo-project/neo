@@ -60,7 +60,7 @@ namespace Neo.SmartContract.Native
                 : JsonNumberChecks.None;
             JToken? token = JToken.Parse(json.Span, 10, checks);
             if (token is null) return StackItem.Null;
-            return JsonSerializer.Deserialize(engine, token, engine.Limits);
+            return JsonSerializer.Deserialize(token, engine.Limits);
         }
 
         /// <summary>

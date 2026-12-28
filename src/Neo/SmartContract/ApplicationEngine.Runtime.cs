@@ -170,7 +170,7 @@ namespace Neo.SmartContract
         /// </summary>
         public static readonly InteropDescriptor System_Runtime_GetNotifications = Register("System.Runtime.GetNotifications", nameof(GetNotifications), 1 << 12, CallFlags.None);
         /// <summary>
-        /// The price of System.Runtime.GetNotifications per notification since Huyao hardfork,
+        /// The price of System.Runtime.GetNotifications per notification,
         /// in the unit of 1e-11 GAS.
         /// </summary>
         private const long GetNotificationsPricePerNotification = 6926;
@@ -564,8 +564,7 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
+            AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
             foreach (var notify in array)
             {
