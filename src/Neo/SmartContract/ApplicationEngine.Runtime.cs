@@ -406,7 +406,8 @@ namespace Neo.SmartContract
             // Note (#4815): MainNet block 287,877, tx
             // 0x2a863d7b3ad12a4e84ef71912c53a6dccbb11faec8bf8f588b3d311aa8d268fb
             // HALTs on both paths, but forcing the modern path changes GasConsumed
-            // from 7,270,720 to 7,319,776. Preserve the historical behavior.
+            // from 7,270,720 to 7,319,776. The persisted states at block
+            // 290,070 also differ. Preserve the historical behavior.
             if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
