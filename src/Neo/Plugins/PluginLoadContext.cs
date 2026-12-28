@@ -44,11 +44,59 @@ namespace Neo.Plugins
 
         private readonly AssemblyDependencyResolver _resolver;
         private readonly string _pluginDirectory;
+        private readonly object _loadLock = new();
+        private readonly ConcurrentDictionary<Assembly, string> _assemblyPaths = new();
 
         private PluginLoadContext(string mainAssemblyPath, string pluginDirectory)
         {
             _resolver = new AssemblyDependencyResolver(mainAssemblyPath);
             _pluginDirectory = pluginDirectory;
+        }
+
+        internal string? GetLoadedPath(Assembly assembly) =>
+            _assemblyPaths.TryGetValue(assembly, out var path) ? path : null;
+
+        private Assembly LoadInMemory(string path, string? expectedAssemblyName = null)
+        {
+            var fullPath = GetFullPath(path);
+            lock (_loadLock)
+            {
+                if (!string.IsNullOrEmpty(expectedAssemblyName))
+                {
+                    var existing = Assemblies.FirstOrDefault(a =>
+                        string.Equals(a.GetName().Name, expectedAssemblyName, StringComparison.OrdinalIgnoreCase));
+                    if (existing is not null)
+                        return existing;
+                }
+
+                // Read assembly and optional PDB into memory so Windows does not lock plugin files
+                // during neo-cli reinstall or uninstall.
+                var assemblyBytes = File.ReadAllBytes(fullPath);
+                using var assemblyStream = new MemoryStream(assemblyBytes, writable: false);
+                Assembly assembly;
+                var pdbPath = ChangeExtension(fullPath, ".pdb");
+                if (File.Exists(pdbPath))
+                {
+                    var pdbBytes = File.ReadAllBytes(pdbPath);
+                    using var symbolStream = new MemoryStream(pdbBytes, writable: false);
+                    try
+                    {
+                        assembly = LoadFromStream(assemblyStream, symbolStream);
+                    }
+                    catch (BadImageFormatException)
+                    {
+                        assemblyStream.Position = 0;
+                        assembly = LoadFromStream(assemblyStream);
+                    }
+                }
+                else
+                {
+                    assembly = LoadFromStream(assemblyStream);
+                }
+
+                _assemblyPaths.TryAdd(assembly, fullPath);
+                return assembly;
+            }
         }
 
         private static HashSet<string> BuildSharedAssemblies()
@@ -199,9 +247,7 @@ namespace Neo.Plugins
             if (TryGetSiblingPluginAssemblyPath(assemblyName.Name, out _))
                 return null;
 
-            return Assemblies.FirstOrDefault(a =>
-                       string.Equals(a.GetName().Name, assemblyName.Name, StringComparison.OrdinalIgnoreCase))
-                   ?? LoadFromAssemblyPath(GetFullPath(path));
+            return LoadInMemory(GetFullPath(path), assemblyName.Name);
         }
 
         protected override Assembly? Load(AssemblyName assemblyName)
@@ -221,17 +267,17 @@ namespace Neo.Plugins
 
             var resolvedPath = _resolver.ResolveAssemblyToPath(assemblyName);
             if (resolvedPath is not null)
-                return LoadFromAssemblyPath(resolvedPath);
+                return LoadInMemory(resolvedPath, assemblyName.Name);
 
             var localPath = Combine(_pluginDirectory, $"{assemblyName.Name}.dll");
             if (File.Exists(localPath))
-                return LoadFromAssemblyPath(localPath);
+                return LoadInMemory(localPath, assemblyName.Name);
 
             if (GetDirectoryName(_pluginDirectory) is { } pluginsRoot)
             {
                 var rootPath = Combine(pluginsRoot, $"{assemblyName.Name}.dll");
                 if (File.Exists(rootPath))
-                    return LoadFromAssemblyPath(rootPath);
+                    return LoadInMemory(rootPath, assemblyName.Name);
             }
 
             return null;
@@ -364,6 +410,12 @@ namespace Neo.Plugins
             var candidatePath = Combine(candidateDir, $"{assemblyName}.dll");
             if (!File.Exists(candidatePath))
                 return false;
+
+            if (!TryGetAssemblyName(candidatePath, out var candidateAssemblyName)
+                || !string.Equals(candidateAssemblyName?.Name, assemblyName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
 
             siblingPath = candidatePath;
             return true;

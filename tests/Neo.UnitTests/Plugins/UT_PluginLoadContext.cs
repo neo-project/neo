@@ -348,6 +348,84 @@ namespace Neo.UnitTests.Plugins
         }
 
         [TestMethod]
+        public async Task TestReinstallUninstall()
+        {
+            var root = Directory.CreateTempSubdirectory("neo-plugin-reinstall-");
+            var testOutput = AppContext.BaseDirectory;
+            try
+            {
+                var pluginDir = root.CreateSubdirectory("Plugins").CreateSubdirectory("InstalledPlugin");
+                var pluginPath = Path.Combine(pluginDir.FullName, FixtureAssemblyName + ".dll");
+                var depPath = Path.Combine(pluginDir.FullName, DependencyAssemblyName + ".dll");
+                File.Copy(Path.Combine(testOutput, FixtureAssemblyName + ".dll"), pluginPath);
+                File.Copy(Path.Combine(testOutput, DependencyAssemblyName + ".dll"), depPath);
+
+                foreach (var baseName in new[] { FixtureAssemblyName, DependencyAssemblyName })
+                {
+                    var pdb = Path.Combine(testOutput, baseName + ".pdb");
+                    if (File.Exists(pdb))
+                        File.Copy(pdb, Path.Combine(pluginDir.FullName, baseName + ".pdb"));
+                }
+
+                using var result = await RunFixtureAsync(root.FullName, "--test-reinstall-uninstall", pluginDir.FullName, pluginPath, depPath);
+                var obs = result.RootElement;
+                Assert.IsTrue(obs.GetProperty("loaded").GetBoolean());
+                Assert.IsTrue(obs.GetProperty("assemblyLocationEmpty").GetBoolean());
+                Assert.IsTrue(obs.GetProperty("overwritten").GetBoolean());
+                Assert.IsTrue(obs.GetProperty("deleted").GetBoolean());
+                Assert.IsTrue(obs.GetProperty("stillWorks").GetBoolean());
+            }
+            finally
+            {
+                if (root.Exists)
+                    root.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestInvalidSibling(bool corruptSibling)
+        {
+            var root = Directory.CreateTempSubdirectory("neo-plugin-invalid-sibling-");
+            var testOutput = AppContext.BaseDirectory;
+            var fixture = Path.Combine(testOutput, FixtureAssemblyName + ".dll");
+            var dependency = Path.Combine(testOutput, DependencyAssemblyName + ".dll");
+            try
+            {
+                var pluginsDirectory = root.CreateSubdirectory("Plugins");
+                var consumerDir = pluginsDirectory.CreateSubdirectory("AConsumerPlugin");
+                var assemblyPath = Path.Combine(consumerDir.FullName, FixtureAssemblyName + ".dll");
+                var localDependencyPath = Path.Combine(consumerDir.FullName, DependencyAssemblyName + ".dll");
+                File.Copy(fixture, assemblyPath);
+                File.Copy(dependency, localDependencyPath);
+
+                var siblingDir = pluginsDirectory.CreateSubdirectory(DependencyAssemblyName);
+                var siblingPath = Path.Combine(siblingDir.FullName, DependencyAssemblyName + ".dll");
+                if (corruptSibling)
+                {
+                    File.WriteAllText(siblingPath, "not a managed assembly");
+                }
+                else
+                {
+                    var builder = new System.Reflection.Emit.PersistedAssemblyBuilder(
+                        new System.Reflection.AssemblyName("WrongSiblingName"), typeof(object).Assembly);
+                    builder.DefineDynamicModule("WrongSiblingName");
+                    using var stream = File.Create(siblingPath);
+                    builder.Save(stream);
+                }
+
+                using var result = await RunFixtureAsync(root.FullName, assemblyPath);
+                var observations = result.RootElement.GetProperty("plugins")[0];
+                Assert.AreEqual(ResolveRealPath(localDependencyPath), observations.GetProperty("dependencyLocation").GetString());
+            }
+            finally
+            {
+                root.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void TestSharedHostAssembliesAndVirtualDispose()
         {
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo"));

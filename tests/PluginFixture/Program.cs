@@ -38,6 +38,8 @@ namespace PluginFixture
             var fixtureRoot = args[0];
             if (args.Length == 2 && args[1] == "--test-default-resolve")
                 return RunDefaultResolveTest(fixtureRoot);
+            if (args.Length == 5 && args[1] == "--test-reinstall-uninstall")
+                return RunReinstallTest(fixtureRoot, args[2], args[3], args[4]);
 
             var assemblyPaths = args[1..];
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
@@ -60,7 +62,8 @@ namespace PluginFixture
             var results = new List<object>(assemblyPaths.Length);
             foreach (var assemblyPath in assemblyPaths)
             {
-                var plugin = Plugin.Plugins.Single(p => ResolveRealPath(p.GetType().Assembly.Location) == ResolveRealPath(assemblyPath));
+                var plugin = Plugin.Plugins.Single(p =>
+                    ResolveRealPath(GetLoadedPath(p.GetType().Assembly)!) == ResolveRealPath(assemblyPath));
                 var assembly = plugin.GetType().Assembly;
                 var context = AssemblyLoadContext.GetLoadContext(assembly)!;
                 var dependencyAssembly = (Assembly)plugin.GetType().GetMethod(nameof(FixturePlugin.GetDependencyAssembly))!.Invoke(plugin, null)!;
@@ -72,7 +75,8 @@ namespace PluginFixture
                     contextId = RuntimeHelpers.GetHashCode(context),
                     ownsHostAssembly = context.Assemblies.Any(a =>
                         a.GetName().Name is { } name && hostAssemblies.Contains(name)),
-                    dependencyLocation = ResolveRealPath(dependencyLocation),
+                    assemblyLocationEmpty = string.IsNullOrEmpty(assembly.Location) && string.IsNullOrEmpty(dependencyLocation),
+                    dependencyLocation = ResolveRealPath(GetLoadedPath(dependencyAssembly)!),
                     dependencyAssemblyHash = RuntimeHelpers.GetHashCode(dependencyAssembly),
                     nativeAssetLoaded = CanLoadNativeImage("PluginFixtureNative", context),
                     nativeAssetLoadedByExactName = CanLoadNativeImage("PluginFixtureNativeExact.bin", context),
@@ -89,6 +93,55 @@ namespace PluginFixture
                 plugins = results
             }));
 
+            return 0;
+        }
+
+        private static string? GetLoadedPath(Assembly assembly)
+        {
+            var context = AssemblyLoadContext.GetLoadContext(assembly);
+            var method = context?.GetType().GetMethod("GetLoadedPath", BindingFlags.Instance | BindingFlags.NonPublic);
+            return method?.Invoke(context, [assembly]) as string ?? assembly.Location;
+        }
+
+        private static int RunReinstallTest(string fixtureRoot, string pluginDir, string pluginPath, string depPath)
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
+            var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
+            loader.Invoke(null, null);
+
+            var plugin = Plugin.Plugins.Single(p =>
+                ResolveRealPath(GetLoadedPath(p.GetType().Assembly)!) == ResolveRealPath(pluginPath));
+            var assembly = plugin.GetType().Assembly;
+            var depAssembly = (Assembly)plugin.GetType().GetMethod(nameof(FixturePlugin.GetDependencyAssembly))!.Invoke(plugin, null)!;
+            var locationEmpty = string.IsNullOrEmpty(assembly.Location) && string.IsNullOrEmpty(depAssembly.Location);
+
+            // Overwrite files in place (reinstall), then remove the directory (uninstall).
+            var pluginBytes = File.ReadAllBytes(pluginPath);
+            var depBytes = File.ReadAllBytes(depPath);
+            File.WriteAllBytes(pluginPath, pluginBytes);
+            File.WriteAllBytes(depPath, depBytes);
+            var pluginPdb = Path.ChangeExtension(pluginPath, ".pdb");
+            if (File.Exists(pluginPdb))
+                File.WriteAllBytes(pluginPdb, File.ReadAllBytes(pluginPdb));
+            var depPdb = Path.ChangeExtension(depPath, ".pdb");
+            if (File.Exists(depPdb))
+                File.WriteAllBytes(depPdb, File.ReadAllBytes(depPdb));
+            var overwritten = true;
+
+            Directory.Delete(pluginDir, recursive: true);
+            var deleted = !Directory.Exists(pluginDir);
+
+            var afterDep = (Assembly)plugin.GetType().GetMethod(nameof(FixturePlugin.GetDependencyAssembly))!.Invoke(plugin, null)!;
+            var stillWorks = ReferenceEquals(depAssembly, afterDep);
+
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                loaded = true,
+                assemblyLocationEmpty = locationEmpty,
+                overwritten,
+                deleted,
+                stillWorks
+            }));
             return 0;
         }
 
