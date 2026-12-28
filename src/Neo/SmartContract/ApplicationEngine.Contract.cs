@@ -112,10 +112,8 @@ namespace Neo.SmartContract
 
         private void AddContractCallFee(ContractState? contract)
         {
-            if (!IsHardforkEnabled(Hardfork.HF_Huyao)) return;
-
             // A missing contract lookup or a non-native contract may require a disk read.
-            if (contract is null || contract.Id >= 0)
+            if ((contract is null || contract.Id >= 0) && IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(ReadFromDiskPrice * _execFeeFactor, false);
         }
 
