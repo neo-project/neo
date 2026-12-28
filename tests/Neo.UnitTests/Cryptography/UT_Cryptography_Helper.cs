@@ -225,5 +225,41 @@ namespace Neo.UnitTests.Cryptography
             Assert.ThrowsExactly<ArgumentException>(() => "abc"u8.Blake2b_256(new byte[15]));
             Assert.ThrowsExactly<ArgumentException>(() => "abc"u8.Blake2b_256(new byte[17]));
         }
+
+        [TestMethod]
+        public void TestAES256CrossPlatformInterop()
+        {
+            byte[] key = Enumerable.Range(0, 32).Select(i => (byte)(i + 1)).ToArray();
+            byte[] nonce = Enumerable.Range(0, 12).Select(i => (byte)(i + 0xA0)).ToArray();
+            byte[][] plaintexts = [Encoding.UTF8.GetBytes("hello world"), []];
+            byte[][] aads = [null, Encoding.UTF8.GetBytes("aad")];
+
+            foreach (var plain in plaintexts)
+            {
+                foreach (var aad in aads)
+                {
+                    var nativeCipher = plain.AES256Encrypt(key, nonce, aad);
+                    var bcCipher = Helper.AES256EncryptBouncyCastle(plain, key, nonce, aad);
+
+                    Assert.HasCount(12 + plain.Length + 16, nativeCipher);
+                    Assert.AreSequenceEqual(nativeCipher, bcCipher);
+
+                    var fromNativeViaBc = Helper.AES256DecryptBouncyCastle(nativeCipher.AsSpan(0, 12), nativeCipher.AsSpan(12), key, aad);
+                    var fromBcViaNative = bcCipher.AES256Decrypt(key, aad);
+                    Assert.AreSequenceEqual(plain, fromNativeViaBc);
+                    Assert.AreSequenceEqual(plain, fromBcViaNative);
+
+                    // Tampering with ciphertext or tag must fail on both paths.
+                    var tampered = nativeCipher.ToArray();
+                    tampered[^1] ^= 0x01;
+                    Assert.ThrowsExactly<System.Security.Cryptography.AuthenticationTagMismatchException>(() => tampered.AES256Decrypt(key, aad));
+                    Assert.ThrowsExactly<Org.BouncyCastle.Crypto.InvalidCipherTextException>(() => Helper.AES256DecryptBouncyCastle(tampered.AsSpan(0, 12), tampered.AsSpan(12), key, aad));
+
+                    var wrongAad = aad is null ? Encoding.UTF8.GetBytes("wrong") : Encoding.UTF8.GetBytes("bad");
+                    Assert.ThrowsExactly<System.Security.Cryptography.AuthenticationTagMismatchException>(() => nativeCipher.AES256Decrypt(key, wrongAad));
+                    Assert.ThrowsExactly<Org.BouncyCastle.Crypto.InvalidCipherTextException>(() => Helper.AES256DecryptBouncyCastle(bcCipher.AsSpan(0, 12), bcCipher.AsSpan(12), key, wrongAad));
+                }
+            }
+        }
     }
 }
