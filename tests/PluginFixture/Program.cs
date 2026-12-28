@@ -38,6 +38,8 @@ namespace PluginFixture
             var fixtureRoot = args[0];
             if (args.Length == 2 && args[1] == "--test-default-resolve")
                 return RunDefaultResolveTest(fixtureRoot);
+            if (args.Length == 2 && args[1] == "--test-version-conflict")
+                return RunVersionConflictTest(fixtureRoot);
             if (args.Length == 5 && args[1] == "--test-reinstall-uninstall")
                 return RunReinstallTest(fixtureRoot, args[2], args[3], args[4]);
 
@@ -143,6 +145,104 @@ namespace PluginFixture
                 stillWorks
             }));
             return 0;
+        }
+
+        private static int RunVersionConflictTest(string fixtureRoot)
+        {
+            var pluginsDir = Path.Combine(fixtureRoot, "Plugins");
+            var dirA = Directory.CreateDirectory(Path.Combine(pluginsDir, "PluginV1")).FullName;
+            var dirB = Directory.CreateDirectory(Path.Combine(pluginsDir, "PluginV2")).FullName;
+
+            var depPathA = Path.Combine(dirA, "SharedDep.dll");
+            var depPathB = Path.Combine(dirB, "SharedDep.dll");
+            var pluginPathA = Path.Combine(dirA, "PluginV1.dll");
+            var pluginPathB = Path.Combine(dirB, "PluginV2.dll");
+
+            var v1 = new Version(1, 0, 0, 0);
+            var v2 = new Version(2, 0, 0, 0);
+            EmitVersionedDep(depPathA, v1);
+            EmitVersionedDep(depPathB, v2);
+            EmitVersionedPlugin(pluginPathA, "PluginV1", depPathA);
+            EmitVersionedPlugin(pluginPathB, "PluginV2", depPathB);
+
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", fixtureRoot + Path.DirectorySeparatorChar);
+            var loader = typeof(Plugin).GetMethod("LoadPlugins", BindingFlags.NonPublic | BindingFlags.Static)!;
+            loader.Invoke(null, null);
+
+            var pluginA = Plugin.Plugins.Single(p => p.GetType().Name == "PluginV1");
+            var pluginB = Plugin.Plugins.Single(p => p.GetType().Name == "PluginV2");
+            var depAsmA = (Assembly)pluginA.GetType().GetMethod("GetDepAssembly")!.Invoke(pluginA, null)!;
+            var depAsmB = (Assembly)pluginB.GetType().GetMethod("GetDepAssembly")!.Invoke(pluginB, null)!;
+            var tagA = (string)pluginA.GetType().GetMethod("GetDepTag")!.Invoke(pluginA, null)!;
+            var tagB = (string)pluginB.GetType().GetMethod("GetDepTag")!.Invoke(pluginB, null)!;
+
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                pluginCount = Plugin.Plugins.Count,
+                distinctContexts = !ReferenceEquals(
+                    AssemblyLoadContext.GetLoadContext(pluginA.GetType().Assembly),
+                    AssemblyLoadContext.GetLoadContext(pluginB.GetType().Assembly)),
+                distinctDepAssemblies = !ReferenceEquals(depAsmA, depAsmB),
+                versionA = depAsmA.GetName().Version?.ToString(),
+                versionB = depAsmB.GetName().Version?.ToString(),
+                tagA,
+                tagB
+            }));
+            return 0;
+        }
+
+        private static void EmitVersionedDep(string path, Version version)
+        {
+            var asmName = new AssemblyName("SharedDep") { Version = version };
+            var builder = new PersistedAssemblyBuilder(asmName, typeof(object).Assembly);
+            var module = builder.DefineDynamicModule("SharedDep");
+            var type = module.DefineType("SharedDep.Info", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
+            var tagMethod = type.DefineMethod("Tag", MethodAttributes.Public | MethodAttributes.Static, typeof(string), Type.EmptyTypes);
+            var il = tagMethod.GetILGenerator();
+            il.Emit(OpCodes.Ldstr, version.ToString());
+            il.Emit(OpCodes.Ret);
+            type.CreateType();
+            using var stream = File.Create(path);
+            builder.Save(stream);
+        }
+
+        private static void EmitVersionedPlugin(string path, string pluginName, string depPath)
+        {
+            var tempAlc = new AssemblyLoadContext($"emit-{pluginName}", isCollectible: true);
+            try
+            {
+                using var depStream = File.OpenRead(depPath);
+                var depAsm = tempAlc.LoadFromStream(depStream);
+                var infoType = depAsm.GetType("SharedDep.Info")!;
+                var tagMethod = infoType.GetMethod("Tag", BindingFlags.Public | BindingFlags.Static)!;
+
+                var builder = new PersistedAssemblyBuilder(new AssemblyName(pluginName), typeof(object).Assembly);
+                var module = builder.DefineDynamicModule(pluginName);
+                var type = module.DefineType(pluginName, TypeAttributes.Public, typeof(Plugin));
+                type.DefineDefaultConstructor(MethodAttributes.Public);
+
+                var getTag = type.DefineMethod("GetDepTag", MethodAttributes.Public, typeof(string), Type.EmptyTypes);
+                var tagIl = getTag.GetILGenerator();
+                tagIl.Emit(OpCodes.Call, tagMethod);
+                tagIl.Emit(OpCodes.Ret);
+
+                var getDepAsm = type.DefineMethod("GetDepAssembly", MethodAttributes.Public, typeof(Assembly), Type.EmptyTypes);
+                var getTypeFromHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle), [typeof(RuntimeTypeHandle)])!;
+                var getAssembly = typeof(Type).GetProperty(nameof(Type.Assembly))!.GetGetMethod()!;
+                var asmIl = getDepAsm.GetILGenerator();
+                asmIl.Emit(OpCodes.Ldtoken, infoType);
+                asmIl.Emit(OpCodes.Call, getTypeFromHandle);
+                asmIl.Emit(OpCodes.Callvirt, getAssembly);
+                asmIl.Emit(OpCodes.Ret);
+
+                type.CreateType();
+                using var outStream = File.Create(path);
+                builder.Save(outStream);
+            }
+            finally
+            {
+                tempAlc.Unload();
+            }
         }
 
         private static int RunDefaultResolveTest(string fixtureRoot)

@@ -445,6 +445,63 @@ namespace Neo.UnitTests.Plugins
         }
 
         [TestMethod]
+        public async Task TestVersionConflict()
+        {
+            var root = Directory.CreateTempSubdirectory("neo-plugin-version-");
+            try
+            {
+                using var result = await RunFixtureAsync(root.FullName, "--test-version-conflict");
+                var obs = result.RootElement;
+                Assert.AreEqual(2, obs.GetProperty("pluginCount").GetInt32());
+                Assert.IsTrue(obs.GetProperty("distinctContexts").GetBoolean());
+                Assert.IsTrue(obs.GetProperty("distinctDepAssemblies").GetBoolean());
+                Assert.AreEqual("1.0.0.0", obs.GetProperty("versionA").GetString());
+                Assert.AreEqual("2.0.0.0", obs.GetProperty("versionB").GetString());
+                Assert.AreEqual("1.0.0.0", obs.GetProperty("tagA").GetString());
+                Assert.AreEqual("2.0.0.0", obs.GetProperty("tagB").GetString());
+            }
+            finally
+            {
+                root.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public async Task TestMalformedDeps()
+        {
+            var root = Directory.CreateTempSubdirectory("neo-plugin-bad-deps-");
+            var testOutput = AppContext.BaseDirectory;
+            var fixture = Path.Combine(testOutput, FixtureAssemblyName + ".dll");
+            var dependency = Path.Combine(testOutput, DependencyAssemblyName + ".dll");
+            var deps = Path.Combine(testOutput, FixtureAssemblyName + ".deps.json");
+            try
+            {
+                var pluginsDirectory = root.CreateSubdirectory("Plugins");
+                var badDir = pluginsDirectory.CreateSubdirectory("ABadDepsPlugin");
+                File.Copy(fixture, Path.Combine(badDir.FullName, FixtureAssemblyName + ".dll"));
+                File.Copy(dependency, Path.Combine(badDir.FullName, DependencyAssemblyName + ".dll"));
+                File.WriteAllText(Path.Combine(badDir.FullName, FixtureAssemblyName + ".deps.json"), "{ invalid json");
+
+                var goodDir = pluginsDirectory.CreateSubdirectory("GoodPlugin");
+                var goodPath = Path.Combine(goodDir.FullName, FixtureAssemblyName + ".dll");
+                var goodDepPath = Path.Combine(goodDir.FullName, DependencyAssemblyName + ".dll");
+                File.Copy(fixture, goodPath);
+                File.Copy(dependency, goodDepPath);
+                File.Copy(deps, Path.Combine(goodDir.FullName, FixtureAssemblyName + ".deps.json"));
+
+                using var result = await RunFixtureAsync(root.FullName, goodPath);
+                Assert.AreEqual(1, result.RootElement.GetProperty("pluginCount").GetInt32());
+                var obs = result.RootElement.GetProperty("plugins")[0];
+                Assert.IsFalse(obs.GetProperty("loadedInDefaultContext").GetBoolean());
+                Assert.AreEqual(ResolveRealPath(goodDepPath), obs.GetProperty("dependencyLocation").GetString());
+            }
+            finally
+            {
+                root.Delete(recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void TestSharedHostAssembliesAndVirtualDispose()
         {
             Assert.IsTrue(PluginLoadContext.IsSharedHostAssembly("Neo"));
