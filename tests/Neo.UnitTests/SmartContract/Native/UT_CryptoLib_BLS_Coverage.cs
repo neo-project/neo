@@ -130,17 +130,19 @@ namespace Neo.UnitTests.SmartContract.Native
 
             _engine.SnapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(0u));
-            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(_engine, zero));
-            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(_engine, orderTwo));
-            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(_engine, outsideSubgroup));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, _engine.SnapshotCache,
+                settings: TestProtocolSettings.Default);
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, zero));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, orderTwo));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, outsideSubgroup));
 
-            var identity = CryptoLib.Bls12381Deserialize(_engine, Gt.Identity.ToArray());
+            var identity = CryptoLib.Bls12381Deserialize(iaraEngine, Gt.Identity.ToArray());
             Assert.IsTrue(identity.GetInterface<Gt>().IsIdentity);
 
             G1Affine g1 = G1Affine.FromCompressed(G1);
             G2Affine g2 = G2Affine.FromCompressed(G2);
             byte[] pairing = Bls12.Pairing(in g1, in g2).ToArray();
-            Assert.AreSequenceEqual(pairing, CryptoLib.Bls12381Deserialize(_engine, pairing).GetInterface<Gt>().ToArray());
+            Assert.AreSequenceEqual(pairing, CryptoLib.Bls12381Deserialize(iaraEngine, pairing).GetInterface<Gt>().ToArray());
         }
 
         [TestMethod]

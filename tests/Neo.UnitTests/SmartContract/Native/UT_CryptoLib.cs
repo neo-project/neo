@@ -135,8 +135,10 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(0L, engine.FeeConsumed);
 
             snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
-            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(engine, gt);
-            Assert.AreEqual((1L << 21) * engine.ExecFeeFactor, engine.FeeConsumed);
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(iaraEngine, gt);
+            Assert.AreEqual((1L << 21) * iaraEngine.ExecFeeFactor, iaraEngine.FeeConsumed);
         }
 
         [TestMethod]
