@@ -518,5 +518,50 @@ namespace Neo.UnitTests.Cryptography
 
             Assert.ThrowsExactly<NotSupportedException>(() => Crypto.SignWithECDsa(ecdsa, message, HashAlgorithm.SHA512));
         }
+
+        [TestMethod]
+        public void TestIsNativeSecp256k1Supported_FallbackDetection()
+        {
+            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(_ => throw new PlatformNotSupportedException()));
+            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(_ => throw new CryptographicException()));
+            Assert.IsTrue(Crypto.IsNativeSecp256k1Supported(_ => ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)));
+        }
+
+        [TestMethod]
+        public void TestSecp256k1_BouncyCastleParity()
+        {
+            foreach (var hashAlg in new[] { HashAlgorithm.SHA256, HashAlgorithm.Keccak256 })
+            {
+                var otherAlg = hashAlg == HashAlgorithm.SHA256 ? HashAlgorithm.Keccak256 : HashAlgorithm.SHA256;
+                var message = Encoding.UTF8.GetBytes($"secp256k1-parity-{hashAlg}");
+                var tamperedMessage = Encoding.UTF8.GetBytes($"secp256k1-parity-{hashAlg}-tampered");
+
+                var bcSig = Crypto.SignWithBouncyCastle(message, Secp256k1Key.PrivateKey, ECCurve.Secp256k1, hashAlg);
+                var nativeSig = Crypto.Sign(message, Secp256k1Key, hashAlg);
+
+                Assert.IsTrue(Crypto.VerifySignature(message, bcSig, Secp256k1Key.PublicKey, hashAlg));
+                Assert.IsTrue(Crypto.VerifySignatureInternal(message, nativeSig, Secp256k1Key.PublicKey, hashAlg));
+                Assert.IsFalse(Crypto.VerifySignatureInternal(tamperedMessage, nativeSig, Secp256k1Key.PublicKey, hashAlg));
+                Assert.IsFalse(Crypto.VerifySignatureInternal(message, bcSig, Secp256k1Key.PublicKey, otherAlg));
+
+                var tamperedSig = bcSig.ToArray();
+                tamperedSig[0] ^= 0x01;
+                Assert.IsFalse(Crypto.VerifySignatureInternal(message, tamperedSig, Secp256k1Key.PublicKey, hashAlg));
+            }
+        }
+
+        [TestMethod]
+        public void TestBouncyCastlePaths_RejectUnsupportedHashAndInfinity()
+        {
+            var message = Encoding.UTF8.GetBytes("secp256k1-bc-errors");
+            var sig = new byte[64];
+
+            Assert.ThrowsExactly<NotSupportedException>(() =>
+                Crypto.VerifySignatureInternal(message, sig, Secp256k1Key.PublicKey, HashAlgorithm.SHA512));
+            Assert.ThrowsExactly<NotSupportedException>(() =>
+                Crypto.SignWithBouncyCastle(message, Secp256k1Key.PrivateKey, ECCurve.Secp256k1, HashAlgorithm.SHA512));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                Crypto.VerifySignatureInternal(message, sig, ECCurve.Secp256k1.Infinity, HashAlgorithm.SHA256));
+        }
     }
 }
