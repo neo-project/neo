@@ -14,6 +14,7 @@ using Neo.SmartContract;
 using Neo.VM.Types;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Array = Neo.VM.Types.Array;
 using Boolean = Neo.VM.Types.Boolean;
@@ -89,7 +90,7 @@ namespace Neo.Extensions
                     }
                 case Integer integer:
                     {
-                        var s = integer.GetInteger().ToString();
+                        var s = integer.GetInteger().ToString(CultureInfo.InvariantCulture);
                         maxSize -= 2/*""*/+ s.Length;
                         value = s;
                         break;
@@ -116,7 +117,7 @@ namespace Neo.Extensions
                     }
                 case Pointer pointer:
                     {
-                        maxSize -= pointer.Position.ToString().Length;
+                        maxSize -= pointer.Position.ToString(CultureInfo.InvariantCulture).Length;
                         value = pointer.Position;
                         break;
                     }

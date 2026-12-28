@@ -1919,5 +1919,29 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var result = tx.VerifyStateIndependent(settings);
             Assert.AreEqual(VerifyResult.Succeed, result);
         }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestToJsonFeesInvariantAcrossCultures()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.SystemFee = -12345;
+            tx.NetworkFee = -67890;
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                foreach (var cultureName in new[] { "sv-SE", "ar-SA", "fa-IR", "he-IL" })
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+                    var json = tx.ToJson(TestProtocolSettings.Default);
+                    Assert.AreEqual("-12345", json["sysfee"]!.GetString(), $"sysfee mismatch under {cultureName}");
+                    Assert.AreEqual("-67890", json["netfee"]!.GetString(), $"netfee mismatch under {cultureName}");
+                }
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
+        }
     }
 }
