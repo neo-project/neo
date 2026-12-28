@@ -367,8 +367,9 @@ namespace Neo.UnitTests.SmartContract
             };
 
             byte[] expectedNonce = tx.Hash.GetSpan()[..16].ToArray();
-            ulong mixed = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(expectedNonce) ^ block.Nonce;
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(expectedNonce, mixed);
+            ReadOnlySpan<byte> nonceBytes = [8, 7, 6, 5, 4, 3, 2, 1];
+            for (int i = 0; i < nonceBytes.Length; i++)
+                expectedNonce[i] ^= nonceBytes[i];
             var expected = new BigInteger(Neo.Cryptography.Helper.Murmur128(expectedNonce, TestProtocolSettings.Default.Network), isUnsigned: true);
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(),

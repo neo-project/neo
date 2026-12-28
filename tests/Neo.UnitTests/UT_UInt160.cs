@@ -39,6 +39,7 @@ namespace Neo.UnitTests.IO
         [TestMethod]
         public void TestFail()
         {
+            Assert.ThrowsExactly<FormatException>(() => _ = new UInt160(new byte[UInt160.Length - 1]));
             Assert.ThrowsExactly<FormatException>(() => _ = new UInt160(new byte[UInt160.Length + 1]));
         }
 
@@ -195,20 +196,16 @@ namespace Neo.UnitTests.IO
         }
 
         [TestMethod]
-        public void TestSafeDeserialize()
+        public void SpanConstructorMatchesWireDeserialization()
         {
-            var data = RandomNumberFactory.NextBytes(UInt160.Length);
-            var expected = new UInt160(data);
-            var actual = new UInt160();
-            actual.SafeDeserialize(data);
+            byte[] data = Convert.FromHexString("00899AABBCCDDEEF00112233445566778899AABBCC");
+            MemoryReader reader = new(data.AsMemory(1));
+            var expected = new UInt160();
+            expected.Deserialize(ref reader);
+            var actual = new UInt160(data.AsSpan(1));
 
             Assert.AreEqual(expected, actual);
-            Assert.AreEqual(0, expected.CompareTo(actual));
-            Assert.AreSequenceEqual(expected.GetSpan().ToArray(), actual.GetSpan().ToArray());
-            Assert.AreEqual(expected.ToString(), actual.ToString());
-
-            Assert.ThrowsExactly<FormatException>(() => actual.SafeDeserialize(new byte[UInt160.Length - 1]));
-            Assert.ThrowsExactly<FormatException>(() => actual.SafeDeserialize(new byte[UInt160.Length + 1]));
+            Assert.AreSequenceEqual(data[1..], actual.GetSpan().ToArray());
         }
     }
 }

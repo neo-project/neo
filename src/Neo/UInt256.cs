@@ -52,24 +52,8 @@ namespace Neo
         /// Initializes a new instance of the <see cref="UInt256"/> class.
         /// </summary>
         /// <param name="value">The value of the <see cref="UInt256"/>.</param>
-        public UInt256(ReadOnlySpan<byte> value)
-        {
-            if (value.Length != Length)
-                throw new FormatException($"Invalid UInt256 length: expected {Length} bytes, but got {value.Length} bytes. UInt256 values must be exactly 32 bytes long.");
-
-            if (BitConverter.IsLittleEndian)
-            {
-                var span = MemoryMarshal.CreateSpan(ref Unsafe.As<ulong, byte>(ref _value1), Length);
-                value.CopyTo(span);
-            }
-            else
-            {
-                SafeDeserialize(value);
-            }
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void SafeDeserialize(ReadOnlySpan<byte> value)
+        public UInt256(ReadOnlySpan<byte> value)
         {
             if (value.Length != Length)
                 throw new FormatException($"Invalid UInt256 length: expected {Length} bytes, but got {value.Length} bytes. UInt256 values must be exactly 32 bytes long.");
@@ -78,9 +62,9 @@ namespace Neo
             const int IxValue3 = sizeof(ulong) * 2;
             const int IxValue4 = sizeof(ulong) * 3;
             _value1 = BinaryPrimitives.ReadUInt64LittleEndian(value);
-            _value2 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue2..]);
-            _value3 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue3..]);
-            _value4 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue4..]);
+            _value2 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue2));
+            _value3 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue3));
+            _value4 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue4));
         }
 
         public int CompareTo(object? obj)
