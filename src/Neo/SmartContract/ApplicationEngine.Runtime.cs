@@ -564,6 +564,10 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
+            // Note (#4941): Removing this Huyao gate changed GasConsumed on
+            // TestNet at block 4,103,975, tx
+            // 0xd73b99b222151ddab5891023a705adc450c5779ab25bb225a7b8f9871ffdd16a
+            // from 4,146,591 to 4,147,284 (both FAULT). Keep historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
