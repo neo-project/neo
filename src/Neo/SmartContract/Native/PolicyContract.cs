@@ -588,7 +588,13 @@ namespace Neo.SmartContract.Native
             // Its VM result and the first divergent height were not established.
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
-                await NEO.VoteInternal(engine, account, null, Treasury.Hash);
+            {
+                // Note (#4941): Forcing Treasury before Huyao made the MainNet replay
+                // fault during OnPersist at block 13,358,590 (NullReferenceException).
+                // OnPersist has no transaction hash; preserve the historical recipient.
+                await NEO.VoteInternal(engine, account, null,
+                    engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
+            }
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
