@@ -13,13 +13,9 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Wallets;
 using Org.BouncyCastle.Crypto.Digests;
-using Org.BouncyCastle.Crypto.Engines;
-using Org.BouncyCastle.Crypto.Modes;
-using Org.BouncyCastle.Crypto.Parameters;
 using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
@@ -30,8 +26,6 @@ namespace Neo.Cryptography
     /// </summary>
     public static class Helper
     {
-        private static readonly bool s_isOSX = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
-
         private const int AesNonceSizeBytes = 12;
         private const int AesTagSizeBytes = 16;
 
@@ -373,24 +367,8 @@ namespace Neo.Cryptography
 
             var tag = new byte[AesTagSizeBytes];
             var cipherBytes = new byte[plainData.Length];
-            if (!s_isOSX)
-            {
-                using var cipher = new AesGcm(key, AesTagSizeBytes);
-                cipher.Encrypt(nonce, plainData, cipherBytes, tag, associatedData);
-            }
-            else
-            {
-                var cipher = new GcmBlockCipher(new AesEngine());
-                var parameters = new AeadParameters(
-                    new KeyParameter(key),
-                    AesTagSizeBytes * 8, // 128 = 16 * 8 => (tag size * 8)
-                    nonce,
-                    associatedData);
-                cipher.Init(true, parameters);
-                cipherBytes = new byte[cipher.GetOutputSize(plainData.Length)];
-                var length = cipher.ProcessBytes(plainData, 0, plainData.Length, cipherBytes, 0);
-                cipher.DoFinal(cipherBytes, length);
-            }
+            using var cipher = new AesGcm(key, AesTagSizeBytes);
+            cipher.Encrypt(nonce, plainData, cipherBytes, tag, associatedData);
             return [.. nonce, .. cipherBytes, .. tag];
         }
 
@@ -404,24 +382,8 @@ namespace Neo.Cryptography
             var cipherBytes = encrypted[AesNonceSizeBytes..^AesTagSizeBytes];
             var tag = encrypted[^AesTagSizeBytes..];
             var decryptedData = new byte[cipherBytes.Length];
-            if (!s_isOSX)
-            {
-                using var cipher = new AesGcm(key, AesTagSizeBytes);
-                cipher.Decrypt(nonce, cipherBytes, tag, decryptedData, associatedData);
-            }
-            else
-            {
-                var cipher = new GcmBlockCipher(new AesEngine());
-                var parameters = new AeadParameters(
-                    new KeyParameter(key),
-                    AesTagSizeBytes * 8,  // 128 = 16 * 8 => (tag size * 8)
-                    nonce.ToArray(),
-                    associatedData);
-                cipher.Init(false, parameters);
-                decryptedData = new byte[cipher.GetOutputSize(cipherBytes.Length)];
-                var length = cipher.ProcessBytes(cipherBytes.ToArray(), 0, cipherBytes.Length, decryptedData, 0);
-                cipher.DoFinal(decryptedData, length);
-            }
+            using var cipher = new AesGcm(key, AesTagSizeBytes);
+            cipher.Decrypt(nonce, cipherBytes, tag, decryptedData, associatedData);
             return decryptedData;
         }
 
