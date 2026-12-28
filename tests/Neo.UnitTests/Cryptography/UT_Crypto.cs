@@ -522,26 +522,42 @@ namespace Neo.UnitTests.Cryptography
         [TestMethod]
         public void TestIsNativeSecp256k1Supported_FallbackDetection()
         {
-            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(_ => throw new PlatformNotSupportedException()));
-            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(_ => throw new CryptographicException()));
-            Assert.IsTrue(Crypto.IsNativeSecp256k1Supported(_ => ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)));
+            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(true, _ => throw new InvalidOperationException()));
+            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(false, _ => throw new PlatformNotSupportedException()));
+            Assert.IsFalse(Crypto.IsNativeSecp256k1Supported(false, _ => throw new CryptographicException()));
+            Assert.ThrowsExactly<InvalidOperationException>(() =>
+                Crypto.IsNativeSecp256k1Supported(false, _ => throw new InvalidOperationException()));
+
+            Assert.IsTrue(Crypto.IsNativeSecp256k1Supported(false, parameters =>
+            {
+                Assert.AreEqual(Crypto.ResolveECCurve(ECCurve.Secp256k1).Oid.Value, parameters.Curve.Oid.Value);
+                Assert.IsNull(parameters.D);
+                byte[] publicPoint = [4, .. parameters.Q.X, .. parameters.Q.Y];
+                Assert.AreSequenceEqual(ECCurve.Secp256k1.G.EncodePoint(false), publicPoint);
+                return ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            }));
         }
 
         [TestMethod]
         public void TestSecp256k1_BouncyCastleParity()
         {
+            var publicKey = Secp256k1Key.PublicKey.EncodePoint(true);
             foreach (var hashAlg in new[] { HashAlgorithm.SHA256, HashAlgorithm.Keccak256 })
             {
                 var otherAlg = hashAlg == HashAlgorithm.SHA256 ? HashAlgorithm.Keccak256 : HashAlgorithm.SHA256;
+                var curve = hashAlg == HashAlgorithm.SHA256 ? NamedCurveHash.secp256k1SHA256 : NamedCurveHash.secp256k1Keccak256;
                 var message = Encoding.UTF8.GetBytes($"secp256k1-parity-{hashAlg}");
                 var tamperedMessage = Encoding.UTF8.GetBytes($"secp256k1-parity-{hashAlg}-tampered");
 
                 var bcSig = Crypto.SignWithBouncyCastle(message, Secp256k1Key.PrivateKey, ECCurve.Secp256k1, hashAlg);
-                var nativeSig = Crypto.Sign(message, Secp256k1Key, hashAlg);
+                var platformSig = Crypto.Sign(message, Secp256k1Key, hashAlg);
 
-                Assert.IsTrue(Crypto.VerifySignature(message, bcSig, Secp256k1Key.PublicKey, hashAlg));
-                Assert.IsTrue(Crypto.VerifySignatureInternal(message, nativeSig, Secp256k1Key.PublicKey, hashAlg));
-                Assert.IsFalse(Crypto.VerifySignatureInternal(tamperedMessage, nativeSig, Secp256k1Key.PublicKey, hashAlg));
+                if (hashAlg == HashAlgorithm.SHA256)
+                    Assert.IsTrue(CryptoLib.VerifyWithECDsaV0(message, publicKey, bcSig, curve));
+                Assert.IsTrue(CryptoLib.VerifyWithECDsaV1(message, publicKey, bcSig, curve));
+                Assert.IsTrue(CryptoLib.VerifyWithECDsaV2(message, publicKey, bcSig, curve));
+                Assert.IsTrue(Crypto.VerifySignatureInternal(message, platformSig, Secp256k1Key.PublicKey, hashAlg));
+                Assert.IsFalse(Crypto.VerifySignatureInternal(tamperedMessage, platformSig, Secp256k1Key.PublicKey, hashAlg));
                 Assert.IsFalse(Crypto.VerifySignatureInternal(message, bcSig, Secp256k1Key.PublicKey, otherAlg));
 
                 var tamperedSig = bcSig.ToArray();

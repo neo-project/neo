@@ -36,12 +36,13 @@ namespace Neo.Cryptography
         private static readonly ECDsaCache s_cacheECDsa = [];
         private static readonly bool s_isOSX = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
         private static readonly ECCurve s_secP256k1 = ECCurve.CreateFromFriendlyName("secP256k1");
-        private static readonly bool s_useBouncyCastleForSecp256k1 = s_isOSX || !IsNativeSecp256k1Supported();
+        private static readonly bool s_useBouncyCastleForSecp256k1 = !IsNativeSecp256k1Supported(s_isOSX, ECDsa.Create);
 
-        internal static bool IsNativeSecp256k1Supported() => IsNativeSecp256k1Supported(ECDsa.Create);
-
-        internal static bool IsNativeSecp256k1Supported(Func<ECParameters, ECDsa> factory)
+        internal static bool IsNativeSecp256k1Supported(bool isMacOS, Func<ECParameters, ECDsa> factory)
         {
+            if (isMacOS) return false;
+
+            // Probe with a known public point, independently of the caller's key and the ECDsa cache.
             var buffer = ECC.ECCurve.Secp256k1.G.EncodePoint(false);
             try
             {
@@ -65,6 +66,10 @@ namespace Neo.Cryptography
                 return false;
             }
         }
+
+        private static bool UseBouncyCastleV0(ECC.ECCurve curve, HashAlgorithm hashAlgorithm)
+            => hashAlgorithm == HashAlgorithm.Keccak256 ||
+               (curve == ECC.ECCurve.Secp256k1 && s_useBouncyCastleForSecp256k1);
 
         /// <summary>
         /// Calculates the 160-bit hash value of the specified message.
@@ -152,7 +157,7 @@ namespace Neo.Cryptography
         {
             ecCurve ??= ECC.ECCurve.Secp256r1;
 
-            if (hashAlgorithm == HashAlgorithm.Keccak256 || (s_useBouncyCastleForSecp256k1 && ecCurve == ECC.ECCurve.Secp256k1))
+            if (UseBouncyCastleV0(ecCurve, hashAlgorithm))
                 return SignWithBouncyCastle(message, priKey, ecCurve, hashAlgorithm);
 
             var keyPair = new KeyPair(priKey, ecCurve);
@@ -204,7 +209,7 @@ namespace Neo.Cryptography
         {
             if (signature.Length != 64) return false;
 
-            if (hashAlgorithm == HashAlgorithm.Keccak256 || (s_useBouncyCastleForSecp256k1 && pubkey.Curve == ECC.ECCurve.Secp256k1))
+            if (UseBouncyCastleV0(pubkey.Curve, hashAlgorithm))
             {
                 return VerifySignatureInternal(message, signature, pubkey, hashAlgorithm);
             }
