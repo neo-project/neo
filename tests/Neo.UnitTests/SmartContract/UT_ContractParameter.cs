@@ -235,6 +235,32 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestLegacyNegativeIntegerBoundaries()
+        {
+            var json = new JObject { ["type"] = "Integer", ["value"] = "\u22120" };
+            Assert.AreEqual("0", ContractParameter.FromJson(json).ToJson()["value"]!.GetString());
+
+            var magnitude = BigInteger.One << 255;
+            json["value"] = "\u200e\u2212" + magnitude.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.AreEqual(-magnitude, ContractParameter.FromJson(json).Value);
+        }
+
+        [TestMethod]
+        [DataRow("\u2212")]
+        [DataRow("\u2212-1")]
+        [DataRow("\u061c-+1")]
+        [DataRow("\u200e-\u22121")]
+        [DataRow("\u200e- 1")]
+        [DataRow("\u200f-1\0")]
+        [DataRow("\u200e1")]
+        [DataRow("1\u22122")]
+        public void TestRejectMalformedLegacyInteger(string value)
+        {
+            var json = new JObject { ["type"] = "Integer", ["value"] = value };
+            Assert.ThrowsExactly<FormatException>(() => ContractParameter.FromJson(json));
+        }
+
+        [TestMethod]
         [DoNotParallelize]
         public void TestIntegerInvariantAcrossCultures()
         {

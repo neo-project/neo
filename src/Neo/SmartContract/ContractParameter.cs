@@ -82,7 +82,7 @@ namespace Neo.SmartContract
                 {
                     ContractParameterType.Signature or ContractParameterType.ByteArray => Convert.FromBase64String(json["value"]!.AsString()),
                     ContractParameterType.Boolean => json["value"]!.AsBoolean(),
-                    ContractParameterType.Integer => BigInteger.Parse(json["value"]!.AsString(), CultureInfo.InvariantCulture),
+                    ContractParameterType.Integer => ParseJsonInteger(json["value"]!.AsString()),
                     ContractParameterType.Hash160 => UInt160.Parse(json["value"]!.AsString()),
                     ContractParameterType.Hash256 => UInt256.Parse(json["value"]!.AsString()),
                     ContractParameterType.PublicKey => ECPoint.Parse(json["value"]!.AsString(), ECCurve.Secp256r1),
@@ -93,6 +93,25 @@ namespace Neo.SmartContract
                 };
             }
             return parameter;
+        }
+
+        private static BigInteger ParseJsonInteger(ReadOnlySpan<char> value)
+        {
+            // Older signing contexts used the local culture's minus sign followed by ASCII digits.
+            int signLength = value switch
+            {
+                ['\u200e', '-', '\u200e', ..] => 3,
+                ['\u061c' or '\u200e' or '\u200f', '-', ..] or ['\u200e', '\u2212', ..] => 2,
+                ['\u2212', ..] => 1,
+                _ => 0
+            };
+            if (signLength == 0)
+                return BigInteger.Parse(value, CultureInfo.InvariantCulture);
+
+            var digits = value[signLength..];
+            if (digits.IsEmpty || digits.ContainsAnyExceptInRange('0', '9'))
+                throw new FormatException("Invalid integer parameter.");
+            return -BigInteger.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
         }
 
         /// <summary>

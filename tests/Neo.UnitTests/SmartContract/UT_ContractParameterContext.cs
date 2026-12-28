@@ -92,6 +92,30 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow("\u2212")]
+        [DataRow("\u061c-")]
+        [DataRow("\u200e-")]
+        [DataRow("\u200e-\u200e")]
+        [DataRow("\u200e\u2212")]
+        [DataRow("\u200f-")]
+        public void TestParseLegacyNegativeInteger(string minus)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var contract = Contract.Create([ContractParameterType.Integer], [(byte)OpCode.PUSHM1, (byte)OpCode.NUMEQUAL]);
+            var tx = TestUtils.GetTransaction(contract.ScriptHash);
+            var context = new ContractParametersContext(snapshot, tx, TestProtocolSettings.Default.Network);
+            Assert.IsTrue(context.Add(contract, 0, -1));
+
+            // Earlier versions persisted the current culture's minus sign in the parameter value.
+            var json = context.ToJson();
+            json["items"]![contract.ScriptHash.ToString()]!["parameters"]![0]!["value"] = minus + "1";
+            var parsed = ContractParametersContext.Parse(json.ToString(), snapshot);
+
+            Assert.AreEqual("-1", parsed.GetParameter(contract.ScriptHash, 0)!.ToJson()["value"]!.GetString());
+            Assert.AreSequenceEqual(new byte[] { (byte)OpCode.PUSHM1 }, parsed.GetWitnesses().Single().InvocationScript.ToArray());
+        }
+
+        [TestMethod]
         [DataRow(0x80000000u)]
         [DataRow(uint.MaxValue)]
         public void TestParseNetworkAboveInt32(uint network)
