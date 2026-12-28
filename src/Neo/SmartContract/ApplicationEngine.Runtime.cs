@@ -558,8 +558,7 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
+            AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
             foreach (var notify in array)
             {
