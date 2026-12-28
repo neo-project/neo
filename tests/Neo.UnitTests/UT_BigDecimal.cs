@@ -398,5 +398,36 @@ namespace Neo.UnitTests
                 }
             }
         }
+
+        [TestMethod]
+        public void TestDecimalConstructorBoundaries()
+        {
+            var max = new BigDecimal(decimal.MaxValue);
+            Assert.AreEqual(BigInteger.Parse("79228162514264337593543950335"), max.Value);
+            Assert.AreEqual((byte)0, max.Decimals);
+
+            var min = new BigDecimal(decimal.MinValue);
+            Assert.AreEqual(BigInteger.Parse("-79228162514264337593543950335"), min.Value);
+            Assert.AreEqual((byte)0, min.Decimals);
+
+            var negativeZero = new BigDecimal(-0.00m);
+            Assert.AreEqual(BigInteger.Zero, negativeZero.Value);
+            Assert.AreEqual((byte)2, negativeZero.Decimals);
+
+            var negativeZeroScaled = new BigDecimal(-0.00m, 4);
+            Assert.AreEqual(BigInteger.Zero, negativeZeroScaled.Value);
+            Assert.AreEqual((byte)4, negativeZeroScaled.Decimals);
+
+            var fullBits = new decimal(-1, -1, -1, true, 28);
+            var full = new BigDecimal(fullBits);
+            Assert.AreEqual(BigInteger.Parse("-79228162514264337593543950335"), full.Value);
+            Assert.AreEqual((byte)28, full.Decimals);
+
+            var fullScaled = new BigDecimal(fullBits, 28);
+            Assert.AreEqual(full.Value, fullScaled.Value);
+            Assert.AreEqual((byte)28, fullScaled.Decimals);
+
+            Assert.ThrowsExactly<ArgumentException>(() => _ = new BigDecimal(1.234m, 2));
+        }
     }
 }

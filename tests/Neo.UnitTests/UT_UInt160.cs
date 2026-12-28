@@ -193,6 +193,23 @@ namespace Neo.UnitTests.IO
             Assert.ThrowsExactly<ArgumentException>(() => value.Serialize(shortBuffer.AsSpan()));
             Assert.ThrowsExactly<ArgumentException>(() => value.SafeSerialize(shortBuffer.AsSpan()));
         }
+
+        [TestMethod]
+        public void TestSafeDeserialize()
+        {
+            var data = RandomNumberFactory.NextBytes(UInt160.Length);
+            var expected = new UInt160(data);
+            var actual = new UInt160();
+            actual.SafeDeserialize(data);
+
+            Assert.AreEqual(expected, actual);
+            Assert.AreEqual(0, expected.CompareTo(actual));
+            Assert.AreSequenceEqual(expected.GetSpan().ToArray(), actual.GetSpan().ToArray());
+            Assert.AreEqual(expected.ToString(), actual.ToString());
+
+            Assert.ThrowsExactly<FormatException>(() => actual.SafeDeserialize(new byte[UInt160.Length - 1]));
+            Assert.ThrowsExactly<FormatException>(() => actual.SafeDeserialize(new byte[UInt160.Length + 1]));
+        }
     }
 }
 

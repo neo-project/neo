@@ -57,8 +57,30 @@ namespace Neo
             if (value.Length != Length)
                 throw new FormatException($"Invalid UInt256 length: expected {Length} bytes, but got {value.Length} bytes. UInt256 values must be exactly 32 bytes long.");
 
-            var span = MemoryMarshal.CreateSpan(ref Unsafe.As<ulong, byte>(ref _value1), Length);
-            value.CopyTo(span);
+            if (BitConverter.IsLittleEndian)
+            {
+                var span = MemoryMarshal.CreateSpan(ref Unsafe.As<ulong, byte>(ref _value1), Length);
+                value.CopyTo(span);
+            }
+            else
+            {
+                SafeDeserialize(value);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SafeDeserialize(ReadOnlySpan<byte> value)
+        {
+            if (value.Length != Length)
+                throw new FormatException($"Invalid UInt256 length: expected {Length} bytes, but got {value.Length} bytes. UInt256 values must be exactly 32 bytes long.");
+
+            const int IxValue2 = sizeof(ulong);
+            const int IxValue3 = sizeof(ulong) * 2;
+            const int IxValue4 = sizeof(ulong) * 3;
+            _value1 = BinaryPrimitives.ReadUInt64LittleEndian(value);
+            _value2 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue2..]);
+            _value3 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue3..]);
+            _value4 = BinaryPrimitives.ReadUInt64LittleEndian(value[IxValue4..]);
         }
 
         public int CompareTo(object? obj)
