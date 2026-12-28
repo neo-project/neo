@@ -589,9 +589,10 @@ namespace Neo.SmartContract.Native
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
             {
-                // Note (#4941): Forcing Treasury before Huyao made the MainNet replay
-                // fault during OnPersist at block 13,358,590 (NullReferenceException).
-                // OnPersist has no transaction hash; preserve the historical recipient.
+                // Note (#4941): The Policy-only MainNet replay persisted through block
+                // 13,358,589, then faulted in OnPersist of block 13,358,590 with a
+                // NullReferenceException. The first causal call was not isolated;
+                // preserve the historical recipient.
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
             }
