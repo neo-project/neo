@@ -110,6 +110,36 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestHistoricalGtAfterIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", gt);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreSequenceEqual(gt, engine.ResultStack.Pop().GetInterface<Gt>().ToArray());
+        }
+
+        [TestMethod]
+        public void TestGtSubgroupCheckFee()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+
+            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(engine, gt);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(engine, gt);
+            Assert.AreEqual((1L << 21) * engine.ExecFeeFactor, engine.FeeConsumed);
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void TestG2Identity(bool iara)
