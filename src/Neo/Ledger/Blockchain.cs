@@ -723,12 +723,12 @@ namespace Neo.Ledger
             builder.Add(NativeContract.NEO.GetCommitteeAddress(snapshot));
             var validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
             builder.Add(Contract.GetBFTAddress(validators));
-            builder.UnionWith(validators.Select(u => u.ToScriptHash()));
+            builder.UnionWith(validators.Select(u => u.ToSignatureRedeemScriptHash()));
             var stateValidators = NativeContract.RoleManagement.GetDesignatedByRole(snapshot, Role.StateValidator, currentHeight);
             if (stateValidators.Length > 0)
             {
                 builder.Add(Contract.GetBFTAddress(stateValidators));
-                builder.UnionWith(stateValidators.Select(u => u.ToScriptHash()));
+                builder.UnionWith(stateValidators.Select(u => u.ToSignatureRedeemScriptHash()));
             }
             return builder.ToImmutable();
         }

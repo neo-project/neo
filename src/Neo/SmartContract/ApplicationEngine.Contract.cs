@@ -162,7 +162,7 @@ namespace Neo.SmartContract
                     : 1 << 8;
                 AddFee(fee * _execFeeFactor, false);
             }
-            return ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1).ToScriptHash();
+            return ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1).ToSignatureRedeemScriptHash();
         }
 
         /// <summary>

@@ -278,7 +278,7 @@ namespace Neo.SmartContract.Native
             var gasPerBlock = GetGasPerBlock(engine.SnapshotCache);
             var committee = GetCommitteeFromCache(engine.SnapshotCache);
             var pubkey = committee[index].PublicKey;
-            var account = pubkey.ToScriptHash();
+            var account = pubkey.ToSignatureRedeemScriptHash();
             await GAS.Mint(engine, account, gasPerBlock * CommitteeRewardRatio / 100, false);
 
             // Record the cumulative reward of the voters of committee
@@ -433,7 +433,7 @@ namespace Neo.SmartContract.Native
             // 0x9ba02e5aec7f7d316e92f39d3d6008754e8577442418d6c85ba51a74a93eae16.
             // Keep the fork check for all networks while existing Testnet history is supported.
             if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
-                !engine.CheckWitnessInternal(pubkey.ToScriptHash()))
+                !engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
             engine.AddFee(GetRegisterPrice(engine.SnapshotCache), true);
@@ -442,7 +442,7 @@ namespace Neo.SmartContract.Native
 
         private bool RegisterInternal(ApplicationEngine engine, ECPoint pubkey)
         {
-            if (!engine.CheckWitnessInternal(pubkey.ToScriptHash()))
+            if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             StorageItem item = engine.SnapshotCache.GetAndChange(key, () => new StorageItem(new CandidateState()));
@@ -464,7 +464,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Echidna, /* */ CpuFee = 1 << 16, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private bool UnregisterCandidate(ApplicationEngine engine, ECPoint pubkey)
         {
-            if (!engine.CheckWitnessInternal(pubkey.ToScriptHash()))
+            if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             if (engine.SnapshotCache.TryGet(key) is null) return true;
@@ -582,7 +582,7 @@ namespace Neo.SmartContract.Native
             return snapshot.Find(prefixKey)
                 .Select(p => (p.Key, p.Value, PublicKey: p.Key.Key[1..].AsSerializable<ECPoint>(), State: p.Value.GetInteroperable<CandidateState>()))
                 .Where(p => p.State.Registered)
-                .Where(p => !Policy.IsBlocked(snapshot, p.PublicKey.ToScriptHash()));
+                .Where(p => !Policy.IsBlocked(snapshot, p.PublicKey.ToSignatureRedeemScriptHash()));
         }
 
         /// <summary>

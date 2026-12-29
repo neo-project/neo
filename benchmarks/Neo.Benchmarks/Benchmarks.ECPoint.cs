@@ -25,13 +25,13 @@ namespace Neo.Benchmark
         public UInt160 SignatureScriptHash() => Contract.CreateSignatureRedeemScript(_point).ToScriptHash();
 
         [Benchmark]
-        public UInt160 CachedScriptHash() => _point.ToScriptHash();
+        public UInt160 CachedScriptHash() => _point.ToSignatureRedeemScriptHash();
 
         [Benchmark]
         public UInt160 DecodeAndHash() =>
             Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(_encoded, ECCurve.Secp256r1)).ToScriptHash();
 
         [Benchmark]
-        public UInt160 DecodeAndUseCachedHash() => ECPoint.DecodePoint(_encoded, ECCurve.Secp256r1).ToScriptHash();
+        public UInt160 DecodeAndUseCachedHash() => ECPoint.DecodePoint(_encoded, ECCurve.Secp256r1).ToSignatureRedeemScriptHash();
     }
 }

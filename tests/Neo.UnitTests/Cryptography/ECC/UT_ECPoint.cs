@@ -41,29 +41,29 @@ namespace Neo.UnitTests.Cryptography.ECC
             "03" + "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296";
 
         [TestMethod]
-        public void ToScriptHashMatchesSignatureContractAndIsolatesChanges()
+        public void ToSignatureRedeemScriptHashMatchesSignatureContractAndIsolatesChanges()
         {
             var point = ECPoint.DecodePoint(ECCurve.Secp256r1.G.EncodePoint(false), ECCurve.Secp256r1);
             var expected = Contract.CreateSignatureRedeemScript(point).ToScriptHash();
-            var hash = point.ToScriptHash();
+            var hash = point.ToSignatureRedeemScriptHash();
             Assert.AreEqual(expected, hash);
 
             var reader = new MemoryReader(new byte[UInt160.Length]);
             hash.Deserialize(ref reader);
-            Assert.AreEqual(expected, point.ToScriptHash());
+            Assert.AreEqual(expected, point.ToSignatureRedeemScriptHash());
         }
 
         [TestMethod]
-        public void ToScriptHashTracksDeserializedPoint()
+        public void ToSignatureRedeemScriptHashTracksDeserializedPoint()
         {
             var key = ECCurve.Secp256r1.G;
             var point = -key;
             var expected = Contract.CreateSignatureRedeemScript(key).ToScriptHash();
-            Assert.AreNotEqual(expected, point.ToScriptHash());
+            Assert.AreNotEqual(expected, point.ToSignatureRedeemScriptHash());
 
             var reader = new MemoryReader(key.EncodePoint(true));
             ((ISerializable)point).Deserialize(ref reader);
-            Assert.AreEqual(expected, point.ToScriptHash());
+            Assert.AreEqual(expected, point.ToSignatureRedeemScriptHash());
         }
 
         [TestMethod]

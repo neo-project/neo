@@ -29,7 +29,7 @@ namespace Neo.Cryptography.ECC
         internal ECFieldElement? X, Y;
         internal ECCurve Curve { get => field ?? ECCurve.Secp256r1; private init; }
         private byte[]? _compressedPoint, _uncompressedPoint;
-        private volatile byte[]? _scriptHash;
+        private volatile byte[]? _signatureRedeemScriptHash;
 
         /// <summary>
         /// Indicates whether it is a point at infinity.
@@ -154,7 +154,7 @@ namespace Neo.Cryptography.ECC
             Y = p.Y;
             _compressedPoint = p._compressedPoint;
             _uncompressedPoint = p._uncompressedPoint;
-            _scriptHash = p._scriptHash;
+            _signatureRedeemScriptHash = p._signatureRedeemScriptHash;
         }
 
         /// <summary>
@@ -368,10 +368,10 @@ namespace Neo.Cryptography.ECC
         /// <summary>
         /// Gets the script hash of the single-signature contract for this public key.
         /// </summary>
-        public UInt160 ToScriptHash()
+        public UInt160 ToSignatureRedeemScriptHash()
         {
             // Cache the bytes privately because UInt160 can be modified by deserialization.
-            return new UInt160(_scriptHash ??= Crypto.Hash160(Contract.CreateSignatureRedeemScript(this)));
+            return new UInt160(_signatureRedeemScriptHash ??= Crypto.Hash160(Contract.CreateSignatureRedeemScript(this)));
         }
 
         public override string ToString()
