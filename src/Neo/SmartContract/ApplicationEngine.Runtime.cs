@@ -104,7 +104,7 @@ namespace Neo.SmartContract
         public static readonly InteropDescriptor System_Runtime_LoadScript = Register("System.Runtime.LoadScript", nameof(RuntimeLoadScript), 1 << 15, CallFlags.AllowCall);
 
         /// <summary>
-        /// The price of System.Runtime.LoadScript per script byte since Huyao hardfork, in the unit of 1e-11 GAS.
+        /// The price of System.Runtime.LoadScript per script byte, in the unit of 1e-11 GAS.
         /// </summary>
         private const long LoadScriptPricePerByte = 187;
 
@@ -277,8 +277,7 @@ namespace Neo.SmartContract
         {
             if ((callFlags & ~CallFlags.All) != 0)
                 throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
+            AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
             ExecutionContextState state = CurrentContext!.GetState<ExecutionContextState>();
             ExecutionContext context = LoadScript(new Script(script, true), configureState: p =>
             {

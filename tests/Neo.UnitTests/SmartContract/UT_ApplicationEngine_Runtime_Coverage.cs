@@ -135,6 +135,24 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RuntimeLoadScript_ChargesPerByte(bool huyao)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = huyao
+                    ? TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 0)
+                    : TestProtocolSettings.Default.Hardforks.Remove(Hardfork.HF_Huyao)
+            };
+            using var engine = TestEngineRunner.Create(_snapshot, settings: settings);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            var before = engine.FeeConsumed;
+            engine.RuntimeLoadScript([(byte)OpCode.RET, (byte)OpCode.NOP], CallFlags.ReadOnly, new Array());
+            Assert.AreEqual(before + 12, engine.FeeConsumed);
+        }
+
+        [TestMethod]
         public void RuntimeLoadScript_SetsLoadedScriptCallType()
         {
             using var engine = TestEngineRunner.CreateWithScript(_snapshot, new byte[] { (byte)OpCode.NOP });
