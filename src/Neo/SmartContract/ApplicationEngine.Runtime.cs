@@ -311,6 +311,10 @@ namespace Neo.SmartContract
             // both paths HALT, but GasConsumed changes from 11,936,695 to 11,937,587.
             // At block 987,482, tx 0x03f7d30abb7862d4cf7358f6b6de300534df7af108d0ccb9b8d180311b8ebb07
             // changes from HALT to FAULT; persisted state also differs at block 993,017.
+            // MainNet block 2,335,629, tx 0xf0042e6ad231027c5d1e15e5d6915cf229aa5cd43f12bc516d33b4bec3e94e45:
+            // GasConsumed rises from 28,628,647 to 28,632,215. At block 2,369,063,
+            // tx 0xd7072cbce75755cb6f5a2880cbfcf84a76abf4ba049161c21c5ccb25baf5a3ef
+            // changes from HALT to FAULT.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
