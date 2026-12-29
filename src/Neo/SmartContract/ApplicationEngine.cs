@@ -27,7 +27,6 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Array = System.Array;
-using Buffer = Neo.VM.Types.Buffer;
 using VMArray = Neo.VM.Types.Array;
 
 namespace Neo.SmartContract
@@ -38,7 +37,6 @@ namespace Neo.SmartContract
     public partial class ApplicationEngine : ExecutionEngine
     {
         protected static readonly JumpTable DefaultJumpTable = ComposeDefaultJumpTable();
-        protected static readonly JumpTable NotHuyaoJumpTable = ComposeNotHuyaoJumpTable();
 
         /// <summary>
         /// The maximum cost that can be spent when a contract is executed in test mode.
@@ -343,105 +341,6 @@ namespace Neo.SmartContract
             return table;
         }
 
-        public static JumpTable ComposeNotHuyaoJumpTable()
-        {
-            var table = ComposeDefaultJumpTable();
-
-            table[OpCode.CALLA] = CallA_BeforeHuyao;
-            table[OpCode.EQUAL] = Equal_BeforeHuyao;
-            table[OpCode.NOTEQUAL] = NotEqual_BeforeHuyao;
-
-            // Before https://github.com/neo-project/neo-vm/pull/606
-            table[OpCode.SETITEM] = SetItem_Before606;
-            // Before https://github.com/neo-project/neo-vm/pull/575
-            table[OpCode.ROLL] = Roll_Before575;
-
-            return table;
-        }
-
-        private static void Roll_Before575(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
-        {
-            var stack = engine.CurrentContext!.EvaluationStack;
-            if (stack.Count == 1 && stack.Peek().GetInteger().IsZero)
-            {
-                engine.Pop();
-                return;
-            }
-
-            DefaultJumpTable.Roll(engine, instruction, ref runStats);
-        }
-
-        private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats _)
-        {
-            var value = engine.Pop();
-            if (value is Struct s)
-            {
-                value = s.Clone(engine.Limits, out var _);
-            }
-            var key = engine.Pop<PrimitiveType>();
-            var x = engine.Pop();
-            switch (x)
-            {
-                case VMArray array:
-                    {
-                        var index = key.GetInteger();
-                        if (index < 0 || index >= array.Count)
-                        {
-                            // Convert once: ExecuteThrow moves this same, already-counted reference.
-                            StackItem message = FormattableString.Invariant($"The index of {nameof(VMArray)} is out of range, {index}/[0, {array.Count}).");
-                            engine.ReferenceCounter.AddStackReference(message);
-                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
-                            return;
-                        }
-                        var i = (int)index;
-                        if (array.IsStackReferenced)
-                            engine.ReferenceCounter.RemoveStackReference(array[i]);
-                        array[i] = value;
-                        if (array.IsStackReferenced)
-                            engine.ReferenceCounter.AddStackReference(value);
-                        break;
-                    }
-                case Map map:
-                    {
-                        if (map.IsStackReferenced)
-                        {
-                            if (map.TryGetValue(key, out var value1))
-                            {
-                                engine.ReferenceCounter.RemoveStackReference(value1);
-                            }
-                            else
-                            {
-                                engine.ReferenceCounter.AddStackReference(key);
-                            }
-                            engine.ReferenceCounter.AddStackReference(value);
-                        }
-                        map[key] = value;
-                        break;
-                    }
-                case Buffer buffer:
-                    {
-                        var index = key.GetInteger();
-                        if (index < 0 || index >= buffer.Size)
-                        {
-                            // Convert once: ExecuteThrow moves this same, already-counted reference.
-                            StackItem message = FormattableString.Invariant($"The index of {nameof(Buffer)} is out of range, {index}/[0, {buffer.Size}).");
-                            engine.ReferenceCounter.AddStackReference(message);
-                            engine.JumpTable.ExecuteThrow(engine, message, out int _);
-                            return;
-                        }
-                        if (value is not PrimitiveType p)
-                            throw new InvalidOperationException($"Only primitive type values can be set in {nameof(Buffer)} in {instruction.OpCode}.");
-                        var b = p.GetInteger();
-                        if (b < sbyte.MinValue || b > byte.MaxValue)
-                            throw new InvalidOperationException($"Overflow in {instruction.OpCode}, {b} is not a byte type.");
-                        buffer.InnerBuffer.Span[(int)index] = (byte)b;
-                        break;
-                    }
-                default:
-                    throw new InvalidOperationException($"Invalid type for {instruction.OpCode}: {x.Type}");
-            }
-        }
-
         protected static void OnCallT(ExecutionEngine engine, Instruction instruction, ref RunStats _)
         {
             if (engine is ApplicationEngine app)
@@ -668,21 +567,8 @@ namespace Neo.SmartContract
         {
             var index = GetPersistingIndex(persistingBlock, snapshot);
             settings ??= ProtocolSettings.Default;
-            // Adjust jump table according persistingBlock
-
-            JumpTable jumpTable;
-
-            if (settings.IsHardforkEnabled(Hardfork.HF_Huyao, index))
-            {
-                jumpTable = DefaultJumpTable;
-            }
-            else
-            {
-                jumpTable = NotHuyaoJumpTable;
-            }
-
-            var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable)
-                  ?? new ApplicationEngine(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, jumpTable);
+            var engine = Provider?.Create(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, DefaultJumpTable)
+                  ?? new ApplicationEngine(trigger, container, snapshot, persistingBlock, settings, gas, diagnostic, DefaultJumpTable);
 
             InstanceHandler?.Invoke(engine);
             return engine;
