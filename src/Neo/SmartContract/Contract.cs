@@ -108,7 +108,7 @@ namespace Neo.SmartContract
             sb.EmitPush(m);
             foreach (ECPoint publicKey in publicKeys.OrderBy(p => p))
             {
-                sb.EmitPush(publicKey.EncodePoint(true));
+                sb.EmitPush(publicKey.GetSpan());
             }
             sb.EmitPush(publicKeys.Count);
             sb.EmitSysCall(ApplicationEngine.System_Crypto_CheckMultisig);

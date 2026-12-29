@@ -24,7 +24,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class CalledByGroupCondition : WitnessCondition, IEquatable<CalledByGroupCondition>
+    public class CalledByGroupCondition : WitnessCondition, IEquatable<CalledByGroupCondition>, ISerializable<CalledByGroupCondition>
     {
         /// <summary>
         /// The group to be checked.

@@ -20,7 +20,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class BooleanCondition : WitnessCondition, IEquatable<BooleanCondition>
+    public class BooleanCondition : WitnessCondition, IEquatable<BooleanCondition>, ISerializable<BooleanCondition>
     {
         /// <summary>
         /// The expression of the <see cref="BooleanCondition"/>.

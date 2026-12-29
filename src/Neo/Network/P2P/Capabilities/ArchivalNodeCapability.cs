@@ -20,7 +20,7 @@ namespace Neo.Network.P2P.Capabilities
     /// for P2P synchronization from genesis (other ones can cut the tail and
     /// won't respond to requests of old (wrt MaxTraceableBlocks) blocks.
     /// </summary>
-    public class ArchivalNodeCapability : NodeCapability
+    public class ArchivalNodeCapability : NodeCapability, ISerializable<ArchivalNodeCapability>
     {
         public override int Size =>
             base.Size +    // Type

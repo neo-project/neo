@@ -22,7 +22,7 @@ namespace Neo.Network.P2P
     /// <summary>
     /// Represents a message on the NEO network.
     /// </summary>
-    public class Message : ISerializable
+    public class Message : ISerializable<Message>
     {
         /// <summary>
         /// Indicates the maximum size of <see cref="Payload"/> (32 MB).

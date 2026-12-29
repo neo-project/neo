@@ -23,7 +23,7 @@ namespace Neo.SmartContract.Native
     /// <summary>
     /// Represents a block which the transactions are trimmed.
     /// </summary>
-    public class TrimmedBlock : IInteroperable, ISerializable
+    public class TrimmedBlock : IInteroperable, ISerializable<TrimmedBlock>
     {
         /// <summary>
         /// The header of the block.

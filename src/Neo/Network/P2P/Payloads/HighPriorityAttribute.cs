@@ -20,7 +20,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Indicates that the transaction is of high priority.
     /// </summary>
-    public class HighPriorityAttribute : TransactionAttribute
+    public class HighPriorityAttribute : TransactionAttribute, ISerializable<HighPriorityAttribute>
     {
         public override bool AllowMultiple => false;
         public override TransactionAttributeType Type => TransactionAttributeType.HighPriority;

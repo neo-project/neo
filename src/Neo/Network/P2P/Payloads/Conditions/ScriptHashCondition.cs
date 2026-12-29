@@ -21,7 +21,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class ScriptHashCondition : WitnessCondition, IEquatable<ScriptHashCondition>
+    public class ScriptHashCondition : WitnessCondition, IEquatable<ScriptHashCondition>, ISerializable<ScriptHashCondition>
     {
         /// <summary>
         /// The script hash to be checked.

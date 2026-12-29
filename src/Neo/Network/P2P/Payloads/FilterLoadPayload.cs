@@ -20,7 +20,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to load the <see cref="BloomFilter"/>.
     /// </summary>
-    public class FilterLoadPayload : ISerializable
+    public class FilterLoadPayload : ISerializable<FilterLoadPayload>
     {
         /// <summary>
         /// The data of the <see cref="BloomFilter"/>.

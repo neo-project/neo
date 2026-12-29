@@ -24,7 +24,7 @@ namespace Neo
     /// Represents a 160-bit unsigned integer.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 20)]
-    public class UInt160 : IComparable, IComparable<UInt160>, IEquatable<UInt160>, ISerializable, ISerializableSpan
+    public class UInt160 : IComparable, IComparable<UInt160>, IEquatable<UInt160>, ISerializable<UInt160>, ISerializableSpan
     {
         /// <summary>
         /// The length of <see cref="UInt160"/> values.

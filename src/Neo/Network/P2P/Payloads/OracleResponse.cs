@@ -25,7 +25,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Indicates that the transaction is an oracle response.
     /// </summary>
-    public class OracleResponse : TransactionAttribute
+    public class OracleResponse : TransactionAttribute, ISerializable<OracleResponse>
     {
         /// <summary>
         /// Indicates the maximum size of the <see cref="Result"/> field.

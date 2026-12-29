@@ -26,7 +26,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents the header of a block.
     /// </summary>
-    public sealed class Header : IEquatable<Header>, IVerifiable
+    public sealed class Header : IEquatable<Header>, IVerifiable, ISerializable<Header>
     {
         internal const long MaxVerificationGas = 3_00000000L;
 

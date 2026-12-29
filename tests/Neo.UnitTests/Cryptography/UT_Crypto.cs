@@ -54,13 +54,13 @@ namespace Neo.UnitTests.Cryptography
             var signature = first.SignData(message, HashAlgorithmName.SHA256);
             using var cache = new ECDsaCache(1)
             {
-                new ECDsaCacheItem(Secp256r1Key.PublicKey, first)
+                new ECDsaCacheItem(Secp256r1Key.PublicKey.AsSealed(), first)
             };
             Assert.IsTrue(cache.TryGet(Secp256r1Key.PublicKey, out var borrowed));
             Assert.IsTrue(borrowed.Value.VerifyData(message, signature, HashAlgorithmName.SHA256));
 
             // Reproduce an eviction between a caller's cache lookup and signature verification.
-            cache.Add(new ECDsaCacheItem(secondKey.PublicKey, second));
+            cache.Add(new ECDsaCacheItem(secondKey.PublicKey.AsSealed(), second));
             Assert.IsFalse(cache.TryGet(Secp256r1Key.PublicKey, out _));
             Assert.AreEqual(1, cache.Count);
             Assert.IsTrue(borrowed.Value.VerifyData(message, signature, HashAlgorithmName.SHA256));

@@ -10,9 +10,12 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
+using Neo.IO;
 using Neo.IO.Caching;
 using System.Security.Cryptography;
 using ECCurve = Neo.Cryptography.ECC.ECCurve;
+using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
 namespace Neo.UnitTests.IO.Caching
 {
@@ -32,7 +35,26 @@ namespace Neo.UnitTests.IO.Caching
             Assert.AreEqual(1, cache.Count);
             Assert.IsTrue(cache.TryGet(point, out var found));
             Assert.AreSame(item, found);
-            Assert.AreEqual(point, found.Key);
+            Assert.AreSame(point, found.Key);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void CachedKeySurvivesDeserializationOfCallerPoint(bool legacy)
+        {
+            ECDsa Create(ECPoint point) => legacy ? Crypto.CreateECDsaV0(point) : Crypto.CreateECDsa(point);
+
+            var curve = ECCurve.Secp256r1;
+            var original = ECPoint.Multiply(curve.G, legacy ? 12345 : 12346);
+            var key = ECPoint.DecodePoint(original.EncodePoint(false), curve);
+            var cached = Create(key);
+
+            var reader = new MemoryReader((-original).EncodePoint(true));
+            ((ISerializable)key).Deserialize(ref reader);
+            Assert.AreEqual(-original, key);
+            Assert.AreSame(cached, Create(original));
+            Assert.AreNotSame(cached, Create(key));
         }
 
         [TestMethod]

@@ -25,7 +25,7 @@ namespace Neo.SmartContract
     /// Represents the values in contract storage.
     /// </summary>
     [DebuggerDisplay("{ToString()}")]
-    public sealed class StorageItem : ISerializable
+    public sealed class StorageItem : ISerializable<StorageItem>
     {
         private class SealInteroperable(StorageItem item) : IDisposable
         {

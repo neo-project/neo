@@ -18,7 +18,7 @@ using System.Runtime.CompilerServices;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class CalledByEntryCondition : WitnessCondition, IEquatable<CalledByEntryCondition>
+    public class CalledByEntryCondition : WitnessCondition, IEquatable<CalledByEntryCondition>, ISerializable<CalledByEntryCondition>
     {
         public override WitnessConditionType Type => WitnessConditionType.CalledByEntry;
 

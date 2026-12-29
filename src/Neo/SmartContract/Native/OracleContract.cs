@@ -207,7 +207,7 @@ namespace Neo.SmartContract.Native
 
                 //Mint GAS for oracle nodes
                 nodes ??= RoleManagement.GetDesignatedByRole(engine.SnapshotCache, Role.Oracle, engine.PersistingBlock.Index)
-                    .Select(p => (Contract.CreateSignatureRedeemScript(p).ToScriptHash(), BigInteger.Zero))
+                    .Select(p => (p.ToSignatureRedeemScriptHash(), BigInteger.Zero))
                     .ToArray();
                 if (nodes.Length > 0)
                 {
