@@ -276,6 +276,10 @@ namespace Neo.SmartContract
         {
             if ((callFlags & ~CallFlags.All) != 0)
                 throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
+            // Note (#4941): Forcing the post-Huyao byte fee changed TestNet block
+            // 2,749,471, tx 0x5a817af95a7c5ddb437c27ebed34f950d9768a383c893a459591c012af35a23e:
+            // both paths FAULT with InvalidOperationException, but GasConsumed
+            // changes from 202,959 to 203,010. Preserve historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
             ExecutionContextState state = CurrentContext!.GetState<ExecutionContextState>();
