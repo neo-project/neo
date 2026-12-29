@@ -556,7 +556,6 @@ namespace Neo.SmartContract.Native
         internal (ECPoint PublicKey, BigInteger Votes)[] GetCandidates(DataCache snapshot)
         {
             return GetCandidatesInternal(snapshot)
-                .Select(p => (p.PublicKey, p.State.Votes))
                 .Take(256)
                 .ToArray();
         }
@@ -570,19 +569,30 @@ namespace Neo.SmartContract.Native
         private IIterator GetAllCandidates(ApplicationEngine engine)
         {
             const FindOptions options = FindOptions.RemovePrefix | FindOptions.DeserializeValues | FindOptions.PickField1;
-            var enumerator = GetCandidatesInternal(engine.SnapshotCache)
-                .Select(p => (p.Key, p.Value))
+            var snapshot = engine.SnapshotCache;
+            var enumerator = snapshot.Find(CreateStorageKey(Prefix_Candidate))
+                // Leave the serialized votes for StorageIterator.Value and its byte accounting.
+                .Where(p => BinarySerializer.DeserializeField(p.Value.Value, VM.ExecutionEngineLimits.Default, 0, out _).GetBoolean()
+                    && !IsCandidateBlocked(snapshot, p.Key))
                 .GetEnumerator();
             return new StorageIterator(enumerator, 1, options, engine);
         }
 
-        internal IEnumerable<(StorageKey Key, StorageItem Value, ECPoint PublicKey, CandidateState State)> GetCandidatesInternal(IReadOnlyStore snapshot)
+        private static bool IsCandidateBlocked(IReadOnlyStore snapshot, StorageKey key)
         {
-            var prefixKey = CreateStorageKey(Prefix_Candidate);
-            return snapshot.Find(prefixKey)
-                .Select(p => (p.Key, p.Value, PublicKey: p.Key.Key[1..].AsSerializable<ECPoint>(), State: p.Value.GetInteroperable<CandidateState>()))
-                .Where(p => p.State.Registered)
-                .Where(p => !Policy.IsBlocked(snapshot, Contract.CreateSignatureRedeemScript(p.PublicKey).ToScriptHash()));
+            // Candidate keys already contain the compressed public key after the prefix.
+            var script = Contract.CreateSignatureRedeemScript(key.Key.Span[1..]);
+            return Policy.IsBlocked(snapshot, script.ToScriptHash());
+        }
+
+        internal IEnumerable<(ECPoint PublicKey, BigInteger Votes)> GetCandidatesInternal(IReadOnlyStore snapshot)
+        {
+            foreach (var (key, value) in snapshot.Find(CreateStorageKey(Prefix_Candidate)))
+            {
+                var state = value.GetInteroperable<CandidateState>();
+                if (!state.Registered || IsCandidateBlocked(snapshot, key)) continue;
+                yield return (ECPoint.DecodePoint(key.Key.Span[1..], ECCurve.Secp256r1), state.Votes);
+            }
         }
 
         /// <summary>
@@ -656,7 +666,6 @@ namespace Neo.SmartContract.Native
             decimal votersCount = (decimal)(BigInteger)snapshot[_votersCount];
             decimal voterTurnout = votersCount / (decimal)TotalAmount;
             var candidates = GetCandidatesInternal(snapshot)
-                .Select(p => (p.PublicKey, p.State.Votes))
                 .ToArray();
             if (voterTurnout < EffectiveVoterTurnout || candidates.Length < settings.CommitteeMembersCount)
                 return settings.StandbyCommittee.Select(p => (p, candidates.FirstOrDefault(k => k.PublicKey.Equals(p)).Votes));
