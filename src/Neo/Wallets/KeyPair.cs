@@ -136,7 +136,7 @@ namespace Neo.Wallets
         /// <returns>The private key in NEP-2 format.</returns>
         public string Export(byte[] passphrase, byte version, int N = 16384, int r = 8, int p = 8)
         {
-            UInt160 script_hash = Contract.CreateSignatureRedeemScript(PublicKey).ToScriptHash();
+            UInt160 script_hash = PublicKey.ToScriptHash();
             string address = script_hash.ToAddress(version);
             byte[] addresshash = Encoding.ASCII.GetBytes(address).Sha256().Sha256()[..4];
             byte[] derivedkey = SCrypt.Generate(passphrase, addresshash, N, r, p, 64);

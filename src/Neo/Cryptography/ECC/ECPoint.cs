@@ -12,6 +12,7 @@
 using Neo.Extensions;
 using Neo.IO;
 using Neo.IO.Caching;
+using Neo.SmartContract;
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -28,6 +29,7 @@ namespace Neo.Cryptography.ECC
         internal ECFieldElement? X, Y;
         internal ECCurve Curve { get => field ?? ECCurve.Secp256r1; private init; }
         private byte[]? _compressedPoint, _uncompressedPoint;
+        private volatile byte[]? _scriptHash;
 
         /// <summary>
         /// Indicates whether it is a point at infinity.
@@ -150,6 +152,9 @@ namespace Neo.Cryptography.ECC
             var p = DeserializeFrom(ref reader, Curve);
             X = p.X;
             Y = p.Y;
+            _compressedPoint = p._compressedPoint;
+            _uncompressedPoint = p._uncompressedPoint;
+            _scriptHash = p._scriptHash;
         }
 
         /// <summary>
@@ -358,6 +363,15 @@ namespace Neo.Cryptography.ECC
         public ReadOnlySpan<byte> GetSpan()
         {
             return EncodePoint(true).AsSpan();
+        }
+
+        /// <summary>
+        /// Gets the script hash of the single-signature contract for this public key.
+        /// </summary>
+        public UInt160 ToScriptHash()
+        {
+            // Cache the bytes privately because UInt160 can be modified by deserialization.
+            return new UInt160(_scriptHash ??= Crypto.Hash160(Contract.CreateSignatureRedeemScript(this)));
         }
 
         public override string ToString()
