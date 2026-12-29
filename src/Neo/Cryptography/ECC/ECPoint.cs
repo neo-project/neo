@@ -18,7 +18,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Threading;
 
 namespace Neo.Cryptography.ECC
 {
@@ -29,7 +28,7 @@ namespace Neo.Cryptography.ECC
     {
         internal ECFieldElement? X { get; private set; }
         internal ECFieldElement? Y { get; private set; }
-        private int _initialized;
+        private bool _sealed;
         internal ECCurve Curve { get => field ?? ECCurve.Secp256r1; private init; }
         private byte[]? _compressedPoint, _uncompressedPoint;
         private volatile byte[]? _signatureRedeemScriptHash;
@@ -50,7 +49,7 @@ namespace Neo.Cryptography.ECC
         private static ECPointCache PointCacheR1 { get; } = new(PointCacheCapacity);
 
         /// <summary>
-        /// Creates a secp256r1 point that can be initialized once by deserialization.
+        /// Creates an independent secp256r1 point that supports repeated deserialization.
         /// </summary>
         /// <remarks>Prefer <see cref="DeserializeFrom"/> to reuse cached points.</remarks>
         public ECPoint() { }
@@ -62,8 +61,12 @@ namespace Neo.Cryptography.ECC
             X = x;
             Y = y;
             Curve = curve;
-            _initialized = 1;
         }
+
+        internal void Seal() => _sealed = true;
+
+        // Preserve the caller's ownership when a shared result would alias a mutable operand.
+        internal ECPoint AsSealed() => _sealed ? this : new ECPoint(X, Y, Curve) { _sealed = true };
 
         public int CompareTo(ECPoint? other)
         {
@@ -130,6 +133,7 @@ namespace Neo.Cryptography.ECC
                 var x1 = new BigInteger(encoded[1..], isUnsigned: true, isBigEndian: true);
                 p = DecompressPoint(yTilde, x1, curve);
                 p._compressedPoint = compressedPoint;
+                p.Seal();
                 pointCache.Add(p);
             }
             return p;
@@ -157,19 +161,10 @@ namespace Neo.Cryptography.ECC
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            if (Interlocked.Exchange(ref _initialized, 1) != 0)
-                throw new InvalidOperationException("An initialized ECPoint cannot be deserialized again.");
+            if (_sealed)
+                throw new InvalidOperationException("Cannot deserialize a sealed ECPoint.");
 
-            ECPoint p;
-            try
-            {
-                p = DeserializeFrom(ref reader, Curve);
-            }
-            catch
-            {
-                Volatile.Write(ref _initialized, 0);
-                throw;
-            }
+            var p = DeserializeFrom(ref reader, Curve);
             X = p.X;
             Y = p.Y;
             _compressedPoint = p._compressedPoint;
@@ -338,7 +333,8 @@ namespace Neo.Cryptography.ECC
             var l = wnaf.Length;
 
             // Apply the Window NAF to p using the precomputed ECPoint values.
-            var q = p.Curve.Infinity;
+            // The accumulator is an implementation detail, not a shared operand.
+            var q = p._sealed ? p.Curve.Infinity : new ECPoint(null, null, p.Curve);
             for (var i = l - 1; i >= 0; i--)
             {
                 q = q.Twice();
@@ -432,7 +428,7 @@ namespace Neo.Cryptography.ECC
             var gamma = (X!.Square() * three + Curve.A) / (Y * two);
             var x3 = gamma.Square() - X! * two;
             var y3 = gamma * (X! - x3) - Y;
-            return new ECPoint(x3, y3, Curve);
+            return new ECPoint(x3, y3, Curve) { _sealed = _sealed };
         }
 
         private static sbyte[] WindowNaf(sbyte width, BigInteger k)
@@ -472,7 +468,7 @@ namespace Neo.Cryptography.ECC
 
         public static ECPoint operator -(ECPoint x)
         {
-            return new ECPoint(x.X, -x.Y!, x.Curve);
+            return new ECPoint(x.X, -x.Y!, x.Curve) { _sealed = x._sealed };
         }
 
         public static ECPoint operator *(ECPoint p, byte[] n)
@@ -490,25 +486,25 @@ namespace Neo.Cryptography.ECC
         public static ECPoint operator +(ECPoint x, ECPoint y)
         {
             if (x.IsInfinity)
-                return y;
+                return x._sealed ? y.AsSealed() : y;
             if (y.IsInfinity)
-                return x;
+                return y._sealed ? x.AsSealed() : x;
             if (x.X!.Equals(y.X))
             {
                 if (x.Y!.Equals(y.Y))
-                    return x.Twice();
+                    return (y._sealed ? y : x).Twice();
                 return x.Curve.Infinity;
             }
             var gamma = (y.Y! - x.Y!) / (y.X! - x.X!);
             var x3 = gamma.Square() - x.X! - y.X!;
             var y3 = gamma * (x.X! - x3) - x.Y!;
-            return new ECPoint(x3, y3, x.Curve);
+            return new ECPoint(x3, y3, x.Curve) { _sealed = x._sealed || y._sealed };
         }
 
         public static ECPoint operator -(ECPoint x, ECPoint y)
         {
             if (y.IsInfinity)
-                return x;
+                return y._sealed ? x.AsSealed() : x;
             return x + (-y);
         }
     }

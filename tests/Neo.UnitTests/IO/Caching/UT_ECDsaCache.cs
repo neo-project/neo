@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.IO;
 using Neo.IO.Caching;
 using System.Security.Cryptography;
 using ECCurve = Neo.Cryptography.ECC.ECCurve;
@@ -33,6 +34,22 @@ namespace Neo.UnitTests.IO.Caching
             Assert.IsTrue(cache.TryGet(point, out var found));
             Assert.AreSame(item, found);
             Assert.AreEqual(point, found.Key);
+        }
+
+        [TestMethod]
+        public void MutableKeyIsCopiedBeforeCaching()
+        {
+            using var cache = new ECDsaCache();
+            using var ecdsa = ECDsa.Create();
+            var curve = ECCurve.Secp256r1;
+            var key = Neo.Cryptography.ECC.ECPoint.DecodePoint(curve.G.EncodePoint(false), curve);
+            cache.Add(new ECDsaCacheItem(key, ecdsa));
+
+            var reader = new MemoryReader((-curve.G).EncodePoint(true));
+            ((ISerializable)key).Deserialize(ref reader);
+            Assert.IsTrue(cache.TryGet(curve.G, out var item));
+            Assert.AreEqual(curve.G, item.Key);
+            Assert.IsFalse(cache.Contains(key));
         }
 
         [TestMethod]

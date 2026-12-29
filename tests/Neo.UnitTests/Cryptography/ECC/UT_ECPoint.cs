@@ -462,6 +462,33 @@ namespace Neo.UnitTests.Cryptography.ECC
         }
 
         [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void DerivedPointsInheritSealingWithoutSealingIndependentOperands(bool useR1)
+        {
+            var curve = useR1 ? ECCurve.Secp256r1 : ECCurve.Secp256k1;
+            var g = curve.G;
+            var independent = ECPoint.DecodePoint(g.EncodePoint(false), curve);
+            var twice = independent.Twice();
+            var replacement = (-g).EncodePoint(true);
+            ECPoint[] shared =
+            [
+                g, curve.Infinity, -g, g.Twice(), ECPoint.Multiply(g, 3),
+                independent + g, g + independent, twice + g, g + twice, twice - g,
+                independent + curve.Infinity, curve.Infinity + independent, independent - curve.Infinity
+            ];
+            foreach (var target in shared)
+                Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(target, replacement));
+
+            ECPoint[] mutable = [independent, twice, -independent, independent + twice, ECPoint.Multiply(independent, 3)];
+            foreach (var target in mutable)
+            {
+                DeserializeInto(target, replacement);
+                Assert.AreEqual(-g, target);
+            }
+        }
+
+        [TestMethod]
         public void TestDeserialize()
         {
             var point = new ECPoint();
@@ -470,7 +497,14 @@ namespace Neo.UnitTests.Cryptography.ECC
             var key = ECCurve.Secp256r1.G;
             DeserializeInto(point, key.EncodePoint(false));
             Assert.AreEqual(key, point);
-            Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(point, (-key).EncodePoint(true)));
+            var other = -key;
+            Assert.AreEqual(key.ToSignatureRedeemScriptHash(), point.ToSignatureRedeemScriptHash());
+            DeserializeInto(point, other.EncodePoint(true));
+            Assert.AreEqual(other, point);
+            Assert.AreSequenceEqual(other.EncodePoint(false), point.EncodePoint(false));
+            Assert.AreEqual(other.ToSignatureRedeemScriptHash(), point.ToSignatureRedeemScriptHash());
+            DeserializeInto(point, key.EncodePoint(false));
+            Assert.AreSequenceEqual(key.EncodePoint(true), point.EncodePoint(true));
             Assert.AreEqual(key, point);
         }
 
