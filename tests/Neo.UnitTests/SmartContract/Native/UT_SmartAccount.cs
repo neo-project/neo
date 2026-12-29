@@ -14,6 +14,7 @@ using Neo.Cryptography;
 using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.Ledger;
+using Neo.Network.P2P;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
@@ -121,14 +122,14 @@ namespace Neo.UnitTests.SmartContract.Native
                 if (thresholdM < 1 || n < thresholdM || n > MaxThresholdMembers)
                     throw new ArgumentOutOfRangeException(nameof(thresholdM));
 
-                int[] sigSizes = new int[n];
+                int[] pushSizes = new int[n];
                 for (int i = 0; i < n; i++)
-                    sigSizes[i] = members[i].SignatureBytes;
-                Array.Sort(sigSizes);
-                int maxProofBytes = 2;
+                    pushSizes[i] = SmartAccount.DataPushSize(members[i].SignatureBytes);
+                Array.Sort(pushSizes);
+                int maxInvBytes = (n - thresholdM) * SmartAccount.DataPushSize(0);
                 for (int i = n - thresholdM; i < n; i++)
-                    maxProofBytes = checked(maxProofBytes + sigSizes[i]);
-                if (SmartAccount.DataPushSize(maxProofBytes) > Witness.MaxInvocationScript)
+                    maxInvBytes = checked(maxInvBytes + pushSizes[i]);
+                if (maxInvBytes > Witness.MaxInvocationScript)
                     throw new ArgumentOutOfRangeException(nameof(members), "Threshold proof exceeds Witness.MaxInvocationScript.");
 
                 using ScriptBuilder sb = new();
@@ -142,64 +143,34 @@ namespace Neo.UnitTests.SmartContract.Native
                     return pos;
                 }
 
-                sb.Emit(OpCode.INITSLOT, [4, 1]);
-                sb.Emit(OpCode.LDARG0);
-                sb.Emit(OpCode.SIZE);
-                sb.EmitPush(2);
-                sb.Emit(OpCode.LT);
-                failJumps.Add(EmitJump(OpCode.JMPIF_L));
+                void EmitLoadArg(int index)
+                {
+                    if (index < 7) sb.Emit((OpCode)((byte)OpCode.LDARG0 + index));
+                    else sb.Emit(OpCode.LDARG, [(byte)index]);
+                }
 
-                sb.Emit(OpCode.LDARG0);
-                sb.EmitPush(0);
-                sb.EmitPush(2);
-                sb.Emit(OpCode.SUBSTR);
-                sb.EmitPush(new byte[] { 0x00 });
-                sb.Emit(OpCode.CAT);
-                sb.Emit(OpCode.CONVERT, [(byte)VM.Types.StackItemType.Integer]);
-                sb.Emit(OpCode.STLOC0);
-
-                sb.Emit(OpCode.LDLOC0);
-                sb.EmitPush(0);
-                sb.Emit(OpCode.LE);
-                failJumps.Add(EmitJump(OpCode.JMPIF_L));
-                sb.Emit(OpCode.LDLOC0);
+                sb.Emit(OpCode.DEPTH);
                 sb.EmitPush(n);
-                sb.Emit(OpCode.SHR);
-                sb.EmitPush(0);
-                sb.Emit(OpCode.NOTEQUAL);
-                failJumps.Add(EmitJump(OpCode.JMPIF_L));
-
+                sb.Emit(OpCode.EQUAL);
+                sb.Emit(OpCode.ASSERT);
+                sb.Emit(OpCode.INITSLOT, [2, (byte)n]);
                 sb.EmitRaw(SmartAccount.GetSigningDigestCall);
-                sb.Emit(OpCode.STLOC1);
-                sb.EmitPush(2);
-                sb.Emit(OpCode.STLOC2);
+                sb.Emit(OpCode.STLOC0);
                 sb.EmitPush(0);
-                sb.Emit(OpCode.STLOC3);
+                sb.Emit(OpCode.STLOC1);
 
                 for (int i = 0; i < n; i++)
                 {
                     var m = members[i];
-                    sb.Emit(OpCode.LDLOC0);
-                    sb.EmitPush(1 << i);
-                    sb.Emit(OpCode.AND);
-                    int skipJump = EmitJump(OpCode.JMPIFNOT_L);
-
-                    sb.Emit(OpCode.LDLOC2);
-                    sb.EmitPush(m.SignatureBytes);
-                    sb.Emit(OpCode.ADD);
-                    sb.Emit(OpCode.LDARG0);
+                    EmitLoadArg(i);
                     sb.Emit(OpCode.SIZE);
-                    sb.Emit(OpCode.GT);
-                    failJumps.Add(EmitJump(OpCode.JMPIF_L));
+                    int skipJump = EmitJump(OpCode.JMPIFNOT_L);
 
                     if (m.CurveHash is { } curve)
                         sb.EmitPush((byte)curve);
-                    sb.Emit(OpCode.LDARG0);
-                    sb.Emit(OpCode.LDLOC2);
-                    sb.EmitPush(m.SignatureBytes);
-                    sb.Emit(OpCode.SUBSTR);
+                    EmitLoadArg(i);
                     sb.EmitPush(m.PublicKey);
-                    sb.Emit(OpCode.LDLOC1);
+                    sb.Emit(OpCode.LDLOC0);
                     sb.EmitPush(m.CurveHash.HasValue ? 4 : 3);
                     sb.Emit(OpCode.PACK);
                     sb.EmitPush((byte)CallFlags.ReadOnly);
@@ -208,25 +179,16 @@ namespace Neo.UnitTests.SmartContract.Native
                     sb.EmitSysCall(ApplicationEngine.System_Contract_Call);
                     failJumps.Add(EmitJump(OpCode.JMPIFNOT_L));
 
-                    sb.Emit(OpCode.LDLOC2);
-                    sb.EmitPush(m.SignatureBytes);
-                    sb.Emit(OpCode.ADD);
-                    sb.Emit(OpCode.STLOC2);
-                    sb.Emit(OpCode.LDLOC3);
+                    sb.Emit(OpCode.LDLOC1);
                     sb.Emit(OpCode.INC);
-                    sb.Emit(OpCode.STLOC3);
+                    sb.Emit(OpCode.STLOC1);
 
                     resolvedJumps.Add((skipJump, sb.Length));
                 }
 
-                sb.Emit(OpCode.LDLOC3);
+                sb.Emit(OpCode.LDLOC1);
                 sb.EmitPush(thresholdM);
-                sb.Emit(OpCode.EQUAL);
-                sb.Emit(OpCode.LDLOC2);
-                sb.Emit(OpCode.LDARG0);
-                sb.Emit(OpCode.SIZE);
-                sb.Emit(OpCode.EQUAL);
-                sb.Emit(OpCode.BOOLAND);
+                sb.Emit(OpCode.GE);
                 sb.Emit(OpCode.RET);
 
                 int failTarget = sb.Length;
@@ -309,8 +271,17 @@ namespace Neo.UnitTests.SmartContract.Native
             throw new CryptographicException("Unable to generate Falcon padded signature within 1280 bytes.");
         }
 
+        private static byte[] EncodeProxyArgs(ReadOnlySpan<byte[]> args)
+        {
+            using ScriptBuilder sb = new();
+            // Push last-to-first so DEPTH; PACK produces args[0..n-1] in top-first order.
+            for (int i = args.Length - 1; i >= 0; i--)
+                sb.EmitRaw(SmartAccount.EncodeDataPush(args[i]));
+            return sb.ToArray();
+        }
+
         private static Transaction BuildProxyTx(UInt160 proxyAddress, UInt160 accountId, byte[] script,
-            Func<byte[], byte[]> signDigest, long sysFee = 5 * Gas, long netFee = Gas, uint validUntil = 100)
+            Func<byte[], byte[][]> argsBuilder, long sysFee = 5 * Gas, long netFee = Gas, uint validUntil = 100)
         {
             var tx = new Transaction
             {
@@ -329,17 +300,21 @@ namespace Neo.UnitTests.SmartContract.Native
                 NativeContract.SmartAccount.Hash,
                 accountId,
                 tx.Hash.GetSpan());
-            byte[] proof = signDigest(digest);
+            byte[][] args = argsBuilder(digest);
             tx.Witnesses =
             [
                 new Witness
                 {
-                    InvocationScript = SmartAccount.EncodeDataPush(proof),
+                    InvocationScript = EncodeProxyArgs(args),
                     VerificationScript = SmartAccount.CreateProxyScript(accountId)
                 }
             ];
             return tx;
         }
+
+        private static Transaction BuildProxyTx(UInt160 proxyAddress, UInt160 accountId, byte[] script,
+            Func<byte[], byte[]> signDigest, long sysFee = 5 * Gas, long netFee = Gas, uint validUntil = 100) =>
+            BuildProxyTx(proxyAddress, accountId, script, d => [signDigest(d)], sysFee, netFee, validUntil);
 
         private static ApplicationEngine ExecuteTx(DataCache snapshot, Transaction tx, uint blockIndex)
         {
@@ -405,6 +380,13 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreSequenceEqual(
                 new[] { "accountId", "scriptHash" },
                 updatedEvent.Parameters.Select(p => p.Name).ToArray());
+            var verifyMethod = state.Manifest.Abi.Methods.Single(m => m.Name == "verify");
+            Assert.AreSequenceEqual(
+                new[] { "accountId", "args" },
+                verifyMethod.Parameters.Select(p => p.Name).ToArray());
+            Assert.AreSequenceEqual(
+                new[] { ContractParameterType.Hash160, ContractParameterType.Array },
+                verifyMethod.Parameters.Select(p => p.Type).ToArray());
         }
 
         [TestMethod]
@@ -425,13 +407,19 @@ namespace Neo.UnitTests.SmartContract.Native
             byte[] badProxy = (byte[])proxy.Clone();
             badProxy[^1] ^= 1;
             Assert.IsFalse(SmartAccount.IsProxyVerificationScript(badProxy, out _));
+            byte[] badDepthProxy = (byte[])proxy.Clone();
+            badDepthProxy[0] ^= 1;
+            Assert.IsFalse(SmartAccount.IsProxyVerificationScript(badDepthProxy, out _));
+            byte[] badPackProxy = (byte[])proxy.Clone();
+            badPackProxy[1] ^= 1;
+            Assert.IsFalse(SmartAccount.IsProxyVerificationScript(badPackProxy, out _));
             byte[] zeroIdProxy = (byte[])proxy.Clone();
-            zeroIdProxy.AsSpan(2, 20).Clear();
+            zeroIdProxy.AsSpan(4, 20).Clear();
             Assert.IsFalse(SmartAccount.IsProxyVerificationScript(zeroIdProxy, out _));
 
             // Minimal push check: PUSHDATA2 for a 10-byte payload must be rejected.
             byte[] nonMinimal = [0x0d, 0x0a, 0x00, .. new byte[10]];
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(nonMinimal, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(nonMinimal, Witness.MaxInvocationScript, out _));
 
             // Canonical createAccount prefix with trailing bytes parses the exact initial script.
             byte[] opening = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller, [(byte)OpCode.NOP]);
@@ -450,8 +438,8 @@ namespace Neo.UnitTests.SmartContract.Native
             var tc1AccountId = SmartAccount.GetAccountId(SmartAccountTemplates.CreateEcdsaControllerScript(key1));
             Assert.AreEqual(new UInt160(Convert.FromHexString("cf28274d86cfdd0b9557132623b58edebbc7f396")), tc1AccountId);
             byte[] tc1ExpectedScript = Convert.FromHexString(
-                "0c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
-            var tc1ExpectedAddress = new UInt160(Convert.FromHexString("aa2c708c2187a847073103ab827120208a12e378"));
+                "43c00c14cf28274d86cfdd0b9557132623b58edebbc7f39612c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc1ExpectedAddress = new UInt160(Convert.FromHexString("1818b74befc3e82db4866c9e6f30293b7d108139"));
 
             byte[] tc1ProxyScript = SmartAccount.CreateProxyScript(tc1AccountId);
             Assert.HasCount(SmartAccount.ProxyScriptLength, tc1ProxyScript);
@@ -460,19 +448,21 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(tc1AccountId, tc1ParsedId);
             UInt160 tc1Address = SmartAccount.GetAccountAddress(tc1AccountId);
             Assert.AreEqual(tc1ExpectedAddress, tc1Address);
-            Assert.AreEqual("NbRmJ61zHKHy8ojEUnJJzW4Z8vjWAe4osK", tc1Address.ToAddress(0x35));
+            Assert.AreEqual("NN7P1f7DXNGLMaNJ4yYAJGwoa4PkYhaC1w", tc1Address.ToAddress(0x35));
 
             // TC-2: Direct 2-of-3 controller (neo-project/proposals#259).
-            var tc2AccountId = SmartAccount.GetAccountId(SmartAccountTemplates.CreateThresholdControllerScript(2,
+            byte[] tc2Controller = SmartAccountTemplates.CreateThresholdControllerScript(2,
             [
                 new("verifyWithECDsa", key1, 64, NamedCurveHash.secp256r1SHA256),
                 new("verifyWithECDsa", key2, 64, NamedCurveHash.secp256r1SHA256),
                 new("verifyWithECDsa", key3, 64, NamedCurveHash.secp256r1SHA256)
-            ]));
-            Assert.AreEqual(new UInt160(Convert.FromHexString("4e5e240cacc59693013f241c0b570a547d6a69d2")), tc2AccountId);
+            ]);
+            Assert.HasCount(367, tc2Controller);
+            var tc2AccountId = SmartAccount.GetAccountId(tc2Controller);
+            Assert.AreEqual(new UInt160(Convert.FromHexString("f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e0")), tc2AccountId);
             byte[] tc2ExpectedScript = Convert.FromHexString(
-                "0c144e5e240cacc59693013f241c0b570a547d6a69d212c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
-            var tc2ExpectedAddress = new UInt160(Convert.FromHexString("e4e2f9f6c4a5c873bff11412730e62338be31168"));
+                "43c00c14f8b68c30b57ce70e0d80cfc0e0e8ba76978be8e012c0150c067665726966790c148480150c393799ced53e53c5fa7e7d22f0c38d3941627d5b52");
+            var tc2ExpectedAddress = new UInt160(Convert.FromHexString("0580335dbde72f647dbef1875a9b8f65d5dacb7f"));
 
             byte[] tc2ProxyScript = SmartAccount.CreateProxyScript(tc2AccountId);
             Assert.HasCount(SmartAccount.ProxyScriptLength, tc2ProxyScript);
@@ -481,7 +471,7 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(tc2AccountId, tc2ParsedId);
             UInt160 tc2Address = SmartAccount.GetAccountAddress(tc2AccountId);
             Assert.AreEqual(tc2ExpectedAddress, tc2Address);
-            Assert.AreEqual("NgnDA6GBrq8EeJ7K4EqV5vPZMtomANA7fN", tc2Address.ToAddress(0x35));
+            Assert.AreEqual("NLR49FbCuS17SiHyPKKSdfRgDWMDRSxbi3", tc2Address.ToAddress(0x35));
 
             // TC-3: Proof push encoding and witness serialized lengths (neo-project/proposals#259).
             Assert.AreEqual(67, SmartAccount.DataPushSize(65));
@@ -492,16 +482,20 @@ namespace Neo.UnitTests.SmartContract.Native
             var witness65 = new Witness
             {
                 InvocationScript = inv65,
-                VerificationScript = tc1ExpectedScript
+                VerificationScript = tc1ProxyScript
             };
-            Assert.AreEqual(129, witness65.Size);
+            Assert.AreEqual(131, witness65.Size);
 
             Assert.AreEqual(3313, SmartAccount.DataPushSize(3310));
             byte[] inv3310 = SmartAccount.EncodeDataPush(new byte[3310]);
             Assert.HasCount(3313, inv3310);
             Assert.AreEqual((byte)OpCode.PUSHDATA2, inv3310[0]);
             Assert.AreEqual(3310, BinaryPrimitives.ReadUInt16LittleEndian(inv3310.AsSpan(1, 2)));
-            Assert.AreEqual(3377, inv3310.GetVarSize() + tc1ExpectedScript.GetVarSize());
+            Assert.AreEqual(3379, inv3310.GetVarSize() + tc1ProxyScript.GetVarSize());
+
+            byte[] invTwo64 = EncodeProxyArgs([new byte[64], new byte[64]]);
+            Assert.HasCount(132, invTwo64);
+            Assert.AreEqual(196, invTwo64.GetVarSize() + tc2ProxyScript.GetVarSize());
         }
 
         [TestMethod]
@@ -657,19 +651,12 @@ namespace Neo.UnitTests.SmartContract.Native
             UInt160 proxyAddress = SmartAccount.GetAccountAddress(accountId);
             MintGas(snapshot, proxyAddress, 20 * Gas);
 
-            byte[] SignMask(byte[] digest, ushort mask)
-            {
-                byte[] header = new byte[2];
-                BinaryPrimitives.WriteUInt16LittleEndian(header, mask);
-                byte[] proof = header;
-                if ((mask & 1) != 0)
-                    proof = [.. proof, .. SignFalconPadded(falconSk, digest, $"th-{mask}")];
-                if ((mask & 2) != 0)
-                    proof = [.. proof, .. Crypto.Sign(digest, r1Priv, ECCurve.Secp256r1)];
-                if ((mask & 4) != 0)
-                    proof = [.. proof, .. Crypto.Sign(digest, k1Priv, ECCurve.Secp256k1)];
-                return proof;
-            }
+            byte[][] SignMask(byte[] digest, ushort mask) =>
+            [
+                (mask & 1) != 0 ? SignFalconPadded(falconSk, digest, $"th-{mask}") : [],
+                (mask & 2) != 0 ? Crypto.Sign(digest, r1Priv, ECCurve.Secp256r1) : [],
+                (mask & 4) != 0 ? Crypto.Sign(digest, k1Priv, ECCurve.Secp256k1) : []
+            ];
 
             // Open with Falcon + secp256r1 (mask = 0b011).
             byte[] openScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller);
@@ -685,21 +672,32 @@ namespace Neo.UnitTests.SmartContract.Native
             var oneSigTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d => SignMask(d, 0b001));
             Assert.AreEqual(VerifyResult.Invalid, oneSigTx.VerifyStateDependent(settings, snapshot, new(), []));
 
-            // Malformed threshold proofs: < 2 bytes, zero mask, out-of-range bit, truncated sig, invalid sig, trailing byte.
-            foreach (byte[] badProof in new byte[][]
+            // Malformed threshold args: all empty, wrong count, swapped order, invalid sig, trailing byte.
+            var emptyTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], _ => [[], [], []]);
+            Assert.AreEqual(VerifyResult.Invalid, emptyTx.VerifyStateDependent(settings, snapshot, new(), []));
+            var tooFewTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d => SignMask(d, 0b011)[..2]);
+            Assert.AreEqual(VerifyResult.Invalid, tooFewTx.VerifyStateDependent(settings, snapshot, new(), []));
+            var tooManyTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d => [.. SignMask(d, 0b011), []]);
+            Assert.AreEqual(VerifyResult.Invalid, tooManyTx.VerifyStateDependent(settings, snapshot, new(), []));
+            var swappedTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d =>
             {
-                [0x01],
-                [0x00, 0x00],
-                [0x08, 0x00, .. new byte[128]],
-                [0x06, 0x00, .. new byte[80]],
-                [0x06, 0x00, .. new byte[128]],
-            })
+                var sigs = SignMask(d, 0b011);
+                return [sigs[1], sigs[0], sigs[2]];
+            });
+            Assert.AreEqual(VerifyResult.Invalid, swappedTx.VerifyStateDependent(settings, snapshot, new(), []));
+            var badSigTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d =>
             {
-                var badTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], _ => badProof);
-                Assert.AreEqual(VerifyResult.Invalid, badTx.VerifyStateDependent(settings, snapshot, new(), []));
-            }
-            var trailingByteTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1],
-                d => [.. SignMask(d, 0b110), 0x00]);
+                var sigs = SignMask(d, 0b101);
+                sigs[1] = new byte[64];
+                return sigs;
+            });
+            Assert.AreEqual(VerifyResult.Invalid, badSigTx.VerifyStateDependent(settings, snapshot, new(), []));
+            var trailingByteTx = BuildProxyTx(proxyAddress, accountId, [(byte)OpCode.PUSH1], d =>
+            {
+                var sigs = SignMask(d, 0b110);
+                sigs[1] = [.. sigs[1], 0x00];
+                return sigs;
+            });
             Assert.AreEqual(VerifyResult.Invalid, trailingByteTx.VerifyStateDependent(settings, snapshot, new(), []));
         }
 
@@ -889,6 +887,8 @@ namespace Neo.UnitTests.SmartContract.Native
             // with EntryScriptHash == SmartAccount.Hash and CallingScriptHash == null -> always returns false.
             using var directVerifyInv = new ScriptBuilder();
             directVerifyInv.EmitPush(new byte[64]);
+            directVerifyInv.EmitPush(1);
+            directVerifyInv.Emit(OpCode.PACK);
             directVerifyInv.EmitPush(accountId);
             var saSignerEmptyVerTx = new Transaction
             {
@@ -922,7 +922,16 @@ namespace Neo.UnitTests.SmartContract.Native
             // 6. Nested SmartAccount.verify inside a controller script is rejected (MaxControllerVerifyDepth = 1).
             using var nested = new ScriptBuilder();
             nested.Emit(OpCode.DROP);
-            nested.EmitDynamicCall(NativeContract.SmartAccount.Hash, "verify", CallFlags.ReadOnly, accountId, new byte[] { 0x01 });
+            nested.EmitPush(new byte[] { 0x01 });
+            nested.EmitPush(1);
+            nested.Emit(OpCode.PACK);
+            nested.EmitPush(accountId);
+            nested.EmitPush(2);
+            nested.Emit(OpCode.PACK);
+            nested.EmitPush((byte)CallFlags.ReadOnly);
+            nested.EmitPush("verify");
+            nested.EmitPush(NativeContract.SmartAccount.Hash);
+            nested.EmitSysCall(ApplicationEngine.System_Contract_Call);
             byte[] nestedController = nested.ToArray();
             UInt160 nestedId = SmartAccount.GetAccountId(nestedController);
             UInt160 nestedProxy = SmartAccount.GetAccountAddress(nestedId);
@@ -1243,12 +1252,19 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsFalse(SmartAccount.IsValidControllerScript([]));
             Assert.IsFalse(SmartAccount.IsValidControllerScript(new byte[SmartAccount.ControllerScriptMaxBytes + 1]));
             Assert.IsFalse(SmartAccount.IsValidControllerScript([0xff]));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(ReadOnlyMemory<byte>.Empty, Witness.MaxInvocationScript, out _));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(new byte[Witness.MaxInvocationScript + 1], Witness.MaxInvocationScript, out _));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(new byte[] { 0x0d, 0x01 }, Witness.MaxInvocationScript, out _));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(new byte[] { 0x0e, 0x01, 0x00 }, Witness.MaxInvocationScript, out _));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(new byte[] { 0x0e, 0x00, 0x01, 0x00, 0x00 }, Witness.MaxInvocationScript, out _));
-            Assert.IsFalse(SmartAccount.TryReadSingleDataPush(new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.PUSH1 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(ReadOnlyMemory<byte>.Empty, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[Witness.MaxInvocationScript + 1], Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[] { 0x0d, 0x01 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[] { 0x0e, 0x01, 0x00 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[] { 0x0e, 0x00, 0x01, 0x00, 0x00 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[] { (byte)OpCode.PUSH1, (byte)OpCode.PUSH1 }, Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(Enumerable.Repeat(new byte[] { 0x0c, 0x00 }, SmartAccount.MaxProxyArgs + 1).SelectMany(b => b).ToArray(), Witness.MaxInvocationScript, out _));
+            Assert.IsFalse(SmartAccount.TryReadDataPushes(new byte[] { 0x0c, 0x01, 0xaa, 0x0d, 0x01, 0x00, 0xbb }, Witness.MaxInvocationScript, out _));
+            Assert.IsTrue(SmartAccount.TryReadDataPushes(new byte[] { 0x0c, 0x02, 0x01, 0x02, 0x0c, 0x00, 0x0c, 0x01, 0x03 }, Witness.MaxInvocationScript, out ReadOnlyMemory<byte>[] parsedPushes));
+            Assert.HasCount(3, parsedPushes);
+            Assert.AreSequenceEqual(new byte[] { 0x01, 0x02 }, parsedPushes[0].ToArray());
+            Assert.AreSequenceEqual(Array.Empty<byte>(), parsedPushes[1].ToArray());
+            Assert.AreSequenceEqual(new byte[] { 0x03 }, parsedPushes[2].ToArray());
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(ReadOnlyMemory<byte>.Empty, out _));
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(SmartAccount.EncodeDataPush([(byte)OpCode.PUSH1]), out _));
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix((byte[])[.. SmartAccount.EncodeDataPush([(byte)OpCode.PUSH1]), .. new byte[SmartAccount.CreateAccountTail.Length]], out _));
@@ -1297,7 +1313,16 @@ namespace Neo.UnitTests.SmartContract.Native
             using (var postReadSb = new ScriptBuilder())
             {
                 postReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "getVerificationScript", accountId);
-                postReadSb.EmitDynamicCall(NativeContract.SmartAccount.Hash, "verify", accountId, new byte[] { 0x01 });
+                postReadSb.EmitPush(new byte[] { 0x01 });
+                postReadSb.EmitPush(1);
+                postReadSb.Emit(OpCode.PACK);
+                postReadSb.EmitPush(accountId);
+                postReadSb.EmitPush(2);
+                postReadSb.Emit(OpCode.PACK);
+                postReadSb.EmitPush((byte)CallFlags.All);
+                postReadSb.EmitPush("verify");
+                postReadSb.EmitPush(NativeContract.SmartAccount.Hash);
+                postReadSb.EmitSysCall(ApplicationEngine.System_Contract_Call);
                 using var e = ApplicationEngine.Run(postReadSb.ToArray(), snapshot.CloneCache(), settings: settings);
                 Assert.AreEqual(VMState.HALT, e.State, e.FaultException?.ToString());
                 // SmartAccount.verify returns false outside TriggerType.Verification.
@@ -1548,12 +1573,13 @@ namespace Neo.UnitTests.SmartContract.Native
             // Direct VerifyControllerScriptAsync guard branches (empty, no container, bad script).
             using (var guardEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshot.CloneCache(), BlockAt(3), settings, 0))
             {
-                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, ReadOnlyMemory<byte>.Empty, new byte[] { 1 }).GetAwaiter().GetResult());
-                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, controller, new byte[] { 1 }).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, ReadOnlyMemory<byte>.Empty, [new byte[] { 1 }]).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, controller, []).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(guardEngine, accountId, controller, [new byte[] { 1 }]).GetAwaiter().GetResult());
             }
             using (var badScriptEngine = ApplicationEngine.Create(TriggerType.Application, openTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
-                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(badScriptEngine, accountId, new byte[] { 0xff }, new byte[] { 1 }).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(badScriptEngine, accountId, new byte[] { 0xff }, [new byte[] { 1 }]).GetAwaiter().GetResult());
             }
 
             // 4. OracleResponse callbacks follow standard CheckWitness semantics (original tx signers & scopes).
@@ -2003,20 +2029,122 @@ namespace Neo.UnitTests.SmartContract.Native
             using (var storedModeEngine = ApplicationEngine.Create(TriggerType.Application, largeStoredTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
                 storedModeEngine.LoadScript(new byte[] { (byte)OpCode.RET });
-                _ = NativeContract.SmartAccount.VerifyControllerScriptAsync(storedModeEngine, largeId, largeController, new byte[] { 1 }, strictMode: false);
+                _ = NativeContract.SmartAccount.VerifyControllerScriptAsync(storedModeEngine, largeId, largeController, [new byte[] { 1 }], strictMode: false);
                 Assert.IsFalse(storedModeEngine.CurrentContext!.Script.IsStrictMode);
             }
             using (var openModeEngine = ApplicationEngine.Create(TriggerType.Application, largeOpenTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
                 openModeEngine.LoadScript(new byte[] { (byte)OpCode.RET });
-                _ = NativeContract.SmartAccount.VerifyControllerScriptAsync(openModeEngine, largeId, largeController, new byte[] { 1 }, strictMode: true);
+                _ = NativeContract.SmartAccount.VerifyControllerScriptAsync(openModeEngine, largeId, largeController, [new byte[] { 1 }], strictMode: true);
                 Assert.IsTrue(openModeEngine.CurrentContext!.Script.IsStrictMode);
             }
             using (var invalidOpenEngine = ApplicationEngine.Create(TriggerType.Application, largeOpenTx, snapshot.CloneCache(), BlockAt(3), settings, Gas))
             {
                 invalidOpenEngine.LoadScript(new byte[] { (byte)OpCode.RET });
-                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(invalidOpenEngine, largeId, new byte[] { 0xff }, new byte[] { 1 }, strictMode: true).GetAwaiter().GetResult());
+                Assert.IsFalse(NativeContract.SmartAccount.VerifyControllerScriptAsync(invalidOpenEngine, largeId, new byte[] { 0xff }, [new byte[] { 1 }], strictMode: true).GetAwaiter().GetResult());
             }
+        }
+
+        [TestMethod]
+        public void TestMultiPushOrder()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            using var sb = new ScriptBuilder();
+            sb.Emit(OpCode.INITSLOT, [0, 2]);
+            sb.Emit(OpCode.LDARG0);
+            sb.EmitPush("first"u8);
+            sb.Emit(OpCode.EQUAL);
+            sb.Emit(OpCode.LDARG1);
+            sb.EmitPush("second"u8);
+            sb.Emit(OpCode.EQUAL);
+            sb.Emit(OpCode.BOOLAND);
+            sb.Emit(OpCode.RET);
+            byte[] controller = sb.ToArray();
+            UInt160 accountId = SmartAccount.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccount.GetAccountAddress(accountId);
+            byte[] openScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller);
+
+            byte[] first = "first"u8.ToArray();
+            byte[] second = "second"u8.ToArray();
+            var okTx = BuildProxyTx(proxyAddress, accountId, openScript, _ => [first, second]);
+            Assert.IsTrue(okTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            var swappedTx = BuildProxyTx(proxyAddress, accountId, openScript, _ => [second, first]);
+            Assert.IsFalse(swappedTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            byte[] badTail = [.. okTx.Witnesses[0].InvocationScript.Span, (byte)OpCode.NOP];
+            var nopTx = BuildProxyTx(proxyAddress, accountId, openScript, _ => [first, second]);
+            nopTx.Witnesses[0] = new Witness { InvocationScript = badTail, VerificationScript = okTx.Witnesses[0].VerificationScript };
+            Assert.IsFalse(nopTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            byte[] nonMinimal2nd = [.. SmartAccount.EncodeDataPush(second), 0x0d, 0x05, 0x00, .. first];
+            var nmTx = BuildProxyTx(proxyAddress, accountId, openScript, _ => [first, second]);
+            nmTx.Witnesses[0] = new Witness { InvocationScript = nonMinimal2nd, VerificationScript = okTx.Witnesses[0].VerificationScript };
+            Assert.IsFalse(nmTx.VerifyWitnesses(settings, snapshot, Gas));
+        }
+
+        [TestMethod]
+        public void TestNativeMultisigController()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+
+            KeyPair[] keys =
+            [
+                new(SHA256.HashData("sa-msig-1"u8)),
+                new(SHA256.HashData("sa-msig-2"u8)),
+                new(SHA256.HashData("sa-msig-3"u8))
+            ];
+            keys = [.. keys.OrderBy(k => k.PublicKey)];
+            byte[] controller = Contract.CreateMultiSigRedeemScript(2, keys.Select(k => k.PublicKey).ToArray());
+            UInt160 accountId = SmartAccount.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccount.GetAccountAddress(accountId);
+            MintGas(snapshot, proxyAddress, 20 * Gas);
+
+            byte[] openScript = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller);
+            var tx = new Transaction
+            {
+                Version = 0,
+                Nonce = 1,
+                SystemFee = 5 * Gas,
+                NetworkFee = Gas,
+                ValidUntilBlock = 100,
+                Signers = [new Signer { Account = proxyAddress, Scopes = WitnessScope.CalledByEntry }],
+                Attributes = [],
+                Script = openScript,
+                Witnesses = []
+            };
+            byte[] signData = tx.GetSignData(settings.Network);
+            byte[] sig0 = Crypto.Sign(signData, keys[0].PrivateKey, ECCurve.Secp256r1);
+            byte[] sig2 = Crypto.Sign(signData, keys[2].PrivateKey, ECCurve.Secp256r1);
+            tx.Witnesses =
+            [
+                new Witness
+                {
+                    // CheckMultisig matches ContractParametersContext order: descending pubkey index (top-first).
+                    InvocationScript = EncodeProxyArgs([sig2, sig0]),
+                    VerificationScript = SmartAccount.CreateProxyScript(accountId)
+                }
+            ];
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, new(), []));
+            using (var engine = ExecuteTx(snapshot, tx, 2))
+                Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+
+            // Single signature or swapped order must fail.
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = EncodeProxyArgs([sig0]),
+                VerificationScript = SmartAccount.CreateProxyScript(accountId)
+            };
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings, snapshot, new(), []));
+            tx.Witnesses[0] = new Witness
+            {
+                InvocationScript = EncodeProxyArgs([sig0, sig2]),
+                VerificationScript = SmartAccount.CreateProxyScript(accountId)
+            };
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(settings, snapshot, new(), []));
         }
     }
 }
