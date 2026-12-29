@@ -135,9 +135,12 @@ namespace Neo.SmartContract
         /// <param name="publicKey">The public key of the contract.</param>
         /// <returns>The created script.</returns>
         public static byte[] CreateSignatureRedeemScript(ECPoint publicKey)
+            => CreateSignatureRedeemScript(publicKey.GetSpan());
+
+        internal static byte[] CreateSignatureRedeemScript(ReadOnlySpan<byte> encodedPublicKey)
         {
             using ScriptBuilder sb = new();
-            sb.EmitPush(publicKey.GetSpan());
+            sb.EmitPush(encodedPublicKey);
             sb.EmitSysCall(ApplicationEngine.System_Crypto_CheckSig);
             return sb.ToArray();
         }
