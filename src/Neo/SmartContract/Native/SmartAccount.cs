@@ -29,7 +29,7 @@ namespace Neo.SmartContract.Native
 {
     /// <summary>
     /// Native SmartAccount contract implementing the two-script verification model:
-    /// a fixed 62-byte proxy verification script bound to <c>accountId = Hash160(initialVerificationScript)</c>,
+    /// a fixed 60-byte proxy verification script bound to <c>accountId = Hash160(initialVerificationScript)</c>,
     /// backed by a replaceable on-chain controller verification script.
     /// </summary>
     public sealed class SmartAccount : NativeContract
@@ -40,7 +40,7 @@ namespace Neo.SmartContract.Native
         internal const int ControllerScriptMaxBytes = ApplicationEngine.MaxStorageValueSizeFromIara;
         private const int MaxControllerVerifyDepth = 1;
 
-        internal const int ProxyScriptLength = 62;
+        internal const int ProxyScriptLength = 60;
         internal const int MaxProxyArgs = byte.MaxValue;
         private const int SigningDigestSize = 32;
 
@@ -66,8 +66,6 @@ namespace Neo.SmartContract.Native
 
         private static ReadOnlySpan<byte> TxDomainPrefix => "NeoSA/Tx"u8;
         private const byte TxDomainVersion = 0x01;
-        private const byte OpDepth = (byte)OpCode.DEPTH;
-        private const byte OpPack = (byte)OpCode.PACK;
         private const byte PushData1 = (byte)OpCode.PUSHDATA1;
         private const byte PushData2 = (byte)OpCode.PUSHDATA2;
         private const byte PushData4 = (byte)OpCode.PUSHDATA4;
@@ -120,32 +118,55 @@ namespace Neo.SmartContract.Native
             return true;
         }
 
-        private static bool TryReadProxyArgs(Transaction tx, int slot, out ReadOnlyMemory<byte>[] args)
+        private static bool HasProxyWitness(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId)
         {
-            args = [];
-            if (tx.Witnesses is null || slot < 0 || slot >= tx.Witnesses.Length)
-                return false;
-            if (!TryReadDataPushes(tx.Witnesses[slot].InvocationScript, Witness.MaxInvocationScript, out ReadOnlyMemory<byte>[] pushes))
-                return false;
-            // Proxy DEPTH; PACK pops top-of-stack first, so reverse bytecode push order.
-            System.Array.Reverse(pushes);
-            args = pushes;
-            return true;
-        }
-
-        private static bool TryFindProxyArgs(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId, out ReadOnlyMemory<byte>[] args)
-        {
-            args = [];
             if (tx.Signers is null || tx.Witnesses is null || tx.Signers.Length != tx.Witnesses.Length)
                 return false;
             for (int i = 0; i < tx.Signers.Length; i++)
             {
                 if (tx.Signers[i].Account != proxyAddress) continue;
-                if (!IsProxyVerificationScript(tx.Witnesses[i].VerificationScript.Span, out UInt160 witnessId)
-                    || witnessId != expectedAccountId)
-                    return false;
-                return TryReadProxyArgs(tx, i, out args);
+                return IsProxyVerificationScript(tx.Witnesses[i].VerificationScript.Span, out UInt160 witnessId)
+                    && witnessId == expectedAccountId;
             }
+            return false;
+        }
+
+        private static bool TryExtractProofArgs(StackItem? proof, out ReadOnlyMemory<byte>[] args)
+        {
+            args = [];
+            if (proof is null)
+                return false;
+
+            if (proof.Type == StackItemType.ByteString)
+            {
+                ReadOnlyMemory<byte> memory = ((ByteString)proof).Memory;
+                if (memory.IsEmpty || memory.Length > Witness.MaxInvocationScript)
+                    return false;
+                args = [memory];
+                return true;
+            }
+
+            if (proof.Type == StackItemType.Array)
+            {
+                VMArray array = (VMArray)proof;
+                if (array.Count == 0 || array.Count > MaxProxyArgs)
+                    return false;
+                ReadOnlyMemory<byte>[] items = new ReadOnlyMemory<byte>[array.Count];
+                int totalBytes = 0;
+                for (int i = 0; i < array.Count; i++)
+                {
+                    if (array[i].Type != StackItemType.ByteString)
+                        return false;
+                    ReadOnlyMemory<byte> memory = ((ByteString)array[i]).Memory;
+                    if (memory.Length > Witness.MaxInvocationScript - totalBytes)
+                        return false;
+                    totalBytes += memory.Length;
+                    items[i] = memory;
+                }
+                args = items;
+                return true;
+            }
+
             return false;
         }
 
@@ -310,16 +331,15 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Proxy witness entry point called by the 62-byte verification script during <see cref="TriggerType.Verification"/>.
+        /// Proxy witness entry point called by the 60-byte verification script during <see cref="TriggerType.Verification"/>.
         /// </summary>
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadOnly)]
-        private async ContractTask<bool> Verify(ApplicationEngine engine, UInt160 accountId, VMArray? args)
+        private async ContractTask<bool> Verify(ApplicationEngine engine, UInt160 accountId, StackItem? proof)
         {
             int depth = engine.GetState<ControllerVerifyStack>()?.Count ?? 0;
             if (engine.Trigger != TriggerType.Verification
                 || engine.ScriptContainer is not Transaction tx
                 || accountId is null || accountId == UInt160.Zero
-                || args is null || args.Count == 0 || args.Count > MaxProxyArgs
                 || depth >= MaxControllerVerifyDepth)
                 return false;
 
@@ -327,17 +347,19 @@ namespace Neo.SmartContract.Native
             if (engine.CallingScriptHash != proxyAddress || engine.EntryScriptHash != proxyAddress)
                 return false;
 
-            if (!TryFindProxyArgs(tx, proxyAddress, accountId, out ReadOnlyMemory<byte>[] witnessArgs)
-                || witnessArgs.Length != args.Count)
+            // The invocation script must leave exactly one proof item on the caller stack.
+            ExecutionContext? callingContext = engine.CurrentContext?.GetState<ExecutionContextState>().CallingContext;
+            if (callingContext is null || callingContext.EvaluationStack.Count != 0)
                 return false;
-            for (int i = 0; i < witnessArgs.Length; i++)
-            {
-                if (args[i] is not ByteString bs || !bs.GetSpan().SequenceEqual(witnessArgs[i].Span))
-                    return false;
-            }
+
+            if (!HasProxyWitness(tx, proxyAddress, accountId))
+                return false;
+
+            if (!TryExtractProofArgs(proof, out ReadOnlyMemory<byte>[] controllerArgs))
+                return false;
 
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> storedScript))
-                return await VerifyControllerScriptAsync(engine, accountId, storedScript, witnessArgs, strictMode: false);
+                return await VerifyControllerScriptAsync(engine, accountId, storedScript, controllerArgs, strictMode: false);
 
             // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -348,7 +370,7 @@ namespace Neo.SmartContract.Native
                 || initialScript.Span.ToScriptHash() != accountId)
                 return false;
 
-            return await VerifyControllerScriptAsync(engine, accountId, initialScript, witnessArgs, strictMode: true);
+            return await VerifyControllerScriptAsync(engine, accountId, initialScript, controllerArgs, strictMode: true);
         }
 
         private static byte[] BuildCallTail(int argCount, CallFlags flags, string method)
@@ -402,8 +424,8 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Builds the fixed 62-byte SmartAccount proxy verification script:
-        /// <c>43 C0 || 0C 14 || accountId(20 B) || 12 C0 15 || 0C 06 "verify" || 0C 14 core20 || 41 62 7D 5B 52</c>.
+        /// Builds the fixed 60-byte SmartAccount proxy verification script:
+        /// <c>0C 14 || accountId(20 B) || 12 C0 15 || 0C 06 "verify" || 0C 14 core20 || 41 62 7D 5B 52</c>.
         /// </summary>
         public static byte[] CreateProxyScript(UInt160 accountId)
         {
@@ -411,29 +433,25 @@ namespace Neo.SmartContract.Native
             if (accountId == UInt160.Zero)
                 throw new ArgumentException(ErrorAccountIdInvalid, nameof(accountId));
             byte[] script = new byte[ProxyScriptLength];
-            script[0] = OpDepth;
-            script[1] = OpPack;
-            script[2] = PushData1;
-            script[3] = UInt160.Length;
-            accountId.GetSpan().CopyTo(script.AsSpan(4, UInt160.Length));
-            s_proxyTail.CopyTo(script.AsSpan(24));
+            script[0] = PushData1;
+            script[1] = UInt160.Length;
+            accountId.GetSpan().CopyTo(script.AsSpan(2, UInt160.Length));
+            s_proxyTail.CopyTo(script.AsSpan(22));
             return script;
         }
 
         /// <summary>
-        /// Recognizes the exact 62-byte SmartAccount proxy verification script and extracts its non-zero <paramref name="accountId"/>.
+        /// Recognizes the exact 60-byte SmartAccount proxy verification script and extracts its non-zero <paramref name="accountId"/>.
         /// </summary>
         public static bool IsProxyVerificationScript(ReadOnlySpan<byte> script, out UInt160 accountId)
         {
             accountId = UInt160.Zero;
             if (script.Length != ProxyScriptLength
-                || script[0] != OpDepth
-                || script[1] != OpPack
-                || script[2] != PushData1
-                || script[3] != UInt160.Length
-                || !script[24..].SequenceEqual(s_proxyTail))
+                || script[0] != PushData1
+                || script[1] != UInt160.Length
+                || !script[22..].SequenceEqual(s_proxyTail))
                 return false;
-            var candidate = new UInt160(script.Slice(4, UInt160.Length));
+            var candidate = new UInt160(script.Slice(2, UInt160.Length));
             if (candidate == UInt160.Zero) return false;
             accountId = candidate;
             return true;
@@ -508,28 +526,6 @@ namespace Neo.SmartContract.Native
             if ((long)header + length > s.Length) return false;
             payload = script.Slice(header, length);
             consumed = header + length;
-            return true;
-        }
-
-        /// <summary>
-        /// Reads an invocation script consisting solely of 1 to <see cref="MaxProxyArgs"/> minimal
-        /// <c>PUSHDATA1/2/4</c> pushes within <paramref name="maxBytes"/>, in bytecode order.
-        /// </summary>
-        public static bool TryReadDataPushes(ReadOnlyMemory<byte> invocationScript, int maxBytes, out ReadOnlyMemory<byte>[] payloads)
-        {
-            payloads = [];
-            if (invocationScript.Length == 0 || invocationScript.Length > maxBytes) return false;
-            List<ReadOnlyMemory<byte>> list = [];
-            int offset = 0;
-            while (offset < invocationScript.Length)
-            {
-                if (list.Count >= MaxProxyArgs) return false;
-                if (!TryReadLeadingDataPush(invocationScript[offset..], out ReadOnlyMemory<byte> item, out int consumed))
-                    return false;
-                list.Add(item);
-                offset += consumed;
-            }
-            payloads = list.ToArray();
             return true;
         }
 
