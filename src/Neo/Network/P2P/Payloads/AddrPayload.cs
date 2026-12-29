@@ -19,7 +19,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to respond to <see cref="MessageCommand.GetAddr"/> messages.
     /// </summary>
-    public class AddrPayload : ISerializable
+    public class AddrPayload : ISerializable<AddrPayload>
     {
         /// <summary>
         /// Indicates the maximum number of nodes sent each time.

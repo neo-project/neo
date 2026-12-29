@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using System.IO;
+using System.Runtime.CompilerServices;
 
 namespace Neo.IO
 {
@@ -34,5 +35,22 @@ namespace Neo.IO
         /// </summary>
         /// <param name="reader">The <see cref="MemoryReader"/> for reading data.</param>
         void Deserialize(ref MemoryReader reader);
+    }
+
+    /// <summary>
+    /// Provides a factory for generic deserialization of <typeparamref name="TSelf"/>.
+    /// </summary>
+    public interface ISerializable<TSelf> : ISerializable where TSelf : ISerializable<TSelf>
+    {
+        /// <summary>
+        /// Reads an instance from the reader. Implementations may reuse an existing instance.
+        /// </summary>
+        static virtual TSelf DeserializeFrom(ref MemoryReader reader)
+        {
+            // Preserve constructor-free deserialization for types with required members.
+            var value = (TSelf)RuntimeHelpers.GetUninitializedObject(typeof(TSelf));
+            value.Deserialize(ref reader);
+            return value;
+        }
     }
 }

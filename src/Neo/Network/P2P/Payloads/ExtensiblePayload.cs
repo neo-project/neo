@@ -23,7 +23,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents an extensible message that can be relayed.
     /// </summary>
-    public class ExtensiblePayload : IInventory
+    public class ExtensiblePayload : IInventory, ISerializable<ExtensiblePayload>
     {
         /// <summary>
         /// The category of the extension.

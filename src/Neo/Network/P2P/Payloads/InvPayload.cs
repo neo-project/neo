@@ -20,7 +20,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to relay inventories.
     /// </summary>
-    public class InvPayload : ISerializable
+    public class InvPayload : ISerializable<InvPayload>
     {
         /// <summary>
         /// Indicates the maximum number of inventories sent each time.

@@ -25,7 +25,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a block.
     /// </summary>
-    public sealed class Block : IEquatable<Block>, IInventory
+    public sealed class Block : IEquatable<Block>, IInventory, ISerializable<Block>
     {
         /// <summary>
         /// The header of the block.

@@ -25,7 +25,7 @@ namespace Neo.Cryptography.ECC
     /// <summary>
     /// Represents a (X,Y) coordinate pair for elliptic curve cryptography (ECC) structures.
     /// </summary>
-    public class ECPoint : IComparable<ECPoint>, IEquatable<ECPoint>, ISerializable, ISerializableSpan
+    public class ECPoint : IComparable<ECPoint>, IEquatable<ECPoint>, ISerializable<ECPoint>, ISerializableSpan
     {
         internal ECFieldElement? X { get; private set; }
         internal ECFieldElement? Y { get; private set; }
@@ -151,6 +151,9 @@ namespace Neo.Cryptography.ECC
 
             return new ECPoint(x, beta, curve);
         }
+
+        static ECPoint ISerializable<ECPoint>.DeserializeFrom(ref MemoryReader reader)
+            => DeserializeFrom(ref reader, ECCurve.Secp256r1);
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {

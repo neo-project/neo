@@ -19,7 +19,7 @@ using System.Linq;
 
 namespace Neo.Network.P2P.Payloads
 {
-    public class Conflicts : TransactionAttribute
+    public class Conflicts : TransactionAttribute, ISerializable<Conflicts>
     {
         /// <summary>
         /// Indicates the conflict transaction hash.

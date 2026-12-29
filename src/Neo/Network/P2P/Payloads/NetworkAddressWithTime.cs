@@ -22,7 +22,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Sent with an <see cref="AddrPayload"/> to respond to <see cref="MessageCommand.GetAddr"/> messages.
     /// </summary>
-    public class NetworkAddressWithTime : ISerializable
+    public class NetworkAddressWithTime : ISerializable<NetworkAddressWithTime>
     {
         /// <summary>
         /// The time when connected to the node.
