@@ -154,6 +154,17 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
         internal protected UInt160 CreateStandardAccount(ReadOnlyMemory<byte> pubKey)
         {
+            // Note (#4941): Forcing the post-Huyao path changes TestNet block 294,482,
+            // tx 0x1204a7d5b1f2b87d8f5591bba40dea9af1ead129f52ac4cdd0f891ec19c7e915:
+            // both paths HALT, but GasConsumed changes from 1,006,214,866 to 1,005,723,346.
+            if (!IsHardforkEnabled(Hardfork.HF_Huyao))
+            {
+                // In the unit of datoshi, 1 datoshi = 1e-8 GAS
+                BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
+                    ? CheckSigPrice
+                    : 1 << 8;
+                AddFee(fee * _execFeeFactor, false);
+            }
             return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1)).ToScriptHash();
         }
 
