@@ -572,8 +572,7 @@ namespace Neo.SmartContract.Native
             var snapshot = engine.SnapshotCache;
             var enumerator = snapshot.Find(CreateStorageKey(Prefix_Candidate))
                 // Leave the serialized votes for StorageIterator.Value and its byte accounting.
-                .Where(p => BinarySerializer.DeserializeField(p.Value.Value, VM.ExecutionEngineLimits.Default, 0, out _).GetBoolean()
-                    && !IsCandidateBlocked(snapshot, p.Key))
+                .Where(p => CandidateState.IsRegistered(p.Value) && !IsCandidateBlocked(snapshot, p.Key))
                 .GetEnumerator();
             return new StorageIterator(enumerator, 1, options, engine);
         }
@@ -741,6 +740,19 @@ namespace Neo.SmartContract.Native
         {
             public bool Registered;
             public BigInteger Votes;
+
+            internal static bool IsRegistered(StorageItem item)
+            {
+                if (item.GetCachedInteroperable<CandidateState>() is { } state)
+                    return state.Registered;
+
+                var value = item.Value;
+                // ToStackItem encodes a two-field struct with Registered first.
+                if (value.Span is [(byte)StackItemType.Struct, 2, (byte)StackItemType.Boolean, var flag, ..] && flag <= 1)
+                    return flag == 1;
+
+                return BinarySerializer.DeserializeField(value, VM.ExecutionEngineLimits.Default, 0, out _).GetBoolean();
+            }
 
             public void FromStackItem(StackItem stackItem)
             {

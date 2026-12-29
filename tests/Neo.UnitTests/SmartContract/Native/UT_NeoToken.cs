@@ -887,6 +887,23 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void GetAllCandidatesPrefersCachedRegistration(bool registered)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var state = new CandidateState { Registered = !registered, Votes = 42 };
+            var item = new StorageItem(state);
+            _ = item.Value;
+            state.Registered = registered;
+            snapshot.Add(NativeContract.NEO.CreateStorageKey(33, ECCurve.Secp256r1.G), item);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            Assert.AreEqual(registered, iterator.Next());
+        }
+
+        [TestMethod]
         public void CandidateQueriesSkipUnregisteredAndBlockedAccounts()
         {
             var snapshot = _snapshotCache.CloneCache();
