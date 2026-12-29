@@ -80,7 +80,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void CreateStandardAccount_ChargesBeforeDecodingPublicKey()
+        public void CreateStandardAccount_DoesNotChargeLegacyDynamicFee()
         {
             Assert.AreEqual(typeof(ReadOnlyMemory<byte>), ApplicationEngine.System_Contract_CreateStandardAccount.Parameters[0].Type);
             var settings = TestProtocolSettings.Default with
@@ -89,11 +89,11 @@ namespace Neo.UnitTests.SmartContract
             };
             using var engine = TestEngineRunner.Create(_snapshot, gas: 0, settings: settings);
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
-
-            var error = Assert.ThrowsExactly<InvalidOperationException>(() =>
-                engine.CreateStandardAccount(new byte[] { 0x00 }));
-
-            Assert.AreEqual("Insufficient GAS.", error.Message);
+            var pub = settings.StandbyCommittee[0];
+            var before = engine.FeeConsumed;
+            Assert.AreEqual(Contract.CreateSignatureRedeemScript(pub).ToScriptHash(),
+                engine.CreateStandardAccount(pub.EncodePoint(true)));
+            Assert.AreEqual(before, engine.FeeConsumed);
         }
 
         [TestMethod]

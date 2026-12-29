@@ -154,14 +154,6 @@ namespace Neo.SmartContract
         [InteropPrice(Hardfork.HF_Huyao, 41833)]
         internal protected UInt160 CreateStandardAccount(ReadOnlyMemory<byte> pubKey)
         {
-            if (!IsHardforkEnabled(Hardfork.HF_Huyao))
-            {
-                // In the unit of datoshi, 1 datoshi = 1e-8 GAS
-                BigInteger fee = IsHardforkEnabled(Hardfork.HF_Aspidochelone)
-                    ? CheckSigPrice
-                    : 1 << 8;
-                AddFee(fee * _execFeeFactor, false);
-            }
             return Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(pubKey.Span, ECCurve.Secp256r1)).ToScriptHash();
         }
 
