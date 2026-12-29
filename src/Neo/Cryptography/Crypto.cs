@@ -215,10 +215,7 @@ namespace Neo.Cryptography
             }
 
             var ecdsa = CreateECDsaV0(pubkey);
-            var hashAlg =
-                hashAlgorithm == HashAlgorithm.SHA256 ? HashAlgorithmName.SHA256 :
-                throw new NotSupportedException($"The hash algorithm {nameof(hashAlgorithm)} is not supported.");
-            return ecdsa.VerifyData(message, signature, hashAlg);
+            return VerifyData(ecdsa, message, signature, pubkey, hashAlgorithm);
         }
 
         /// <summary>
@@ -305,18 +302,36 @@ namespace Neo.Cryptography
                 return VerifySignatureInternal(message, signature, pubkey, hashAlgorithm);
             }
             var ecdsa = CreateECDsa(pubkey);
-            if (hashAlgorithm == HashAlgorithm.Keccak256)
+            return VerifyData(ecdsa, message, signature, pubkey, hashAlgorithm);
+        }
+
+        private static bool VerifyData(ECDsa ecdsa, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature,
+            ECPoint pubkey, HashAlgorithm hashAlgorithm)
+        {
+            if (hashAlgorithm is not (HashAlgorithm.SHA256 or HashAlgorithm.Keccak256))
+                throw new NotSupportedException($"The hash algorithm {nameof(hashAlgorithm)} is not supported.");
+
+            // macOS can reject valid P-256 signatures. Preserve the caller's key validation
+            // and use Bouncy Castle's optimized P-256 implementation on that platform.
+            if (!s_isOSX || pubkey.Curve != ECC.ECCurve.Secp256r1)
             {
-                var messageHash = GetMessageHash(message, hashAlgorithm);
-                return ecdsa.VerifyHash(messageHash, signature);
+                return hashAlgorithm == HashAlgorithm.Keccak256
+                    ? ecdsa.VerifyHash(GetMessageHash(message, hashAlgorithm), signature)
+                    : ecdsa.VerifyData(message, signature, HashAlgorithmName.SHA256);
             }
-            else
-            {
-                var hashAlg =
-                    hashAlgorithm == HashAlgorithm.SHA256 ? HashAlgorithmName.SHA256 :
-                    throw new NotSupportedException($"The hash algorithm {nameof(hashAlgorithm)} is not supported.");
-                return ecdsa.VerifyData(message, signature, hashAlg);
-            }
+
+            var domain = MacOSVerification.P256;
+            var point = domain.Curve.DecodePoint(pubkey.EncodePoint(false));
+            var verifier = new ECDsaSigner();
+            verifier.Init(false, new ECPublicKeyParameters("ECDSA", point, domain));
+            var messageHash = GetMessageHash(message, hashAlgorithm);
+            return verifier.VerifySignature(messageHash, new BigInteger(1, signature[..32]), new BigInteger(1, signature[32..]));
+        }
+
+        private static class MacOSVerification
+        {
+            internal static readonly ECDomainParameters P256 = new(
+                Org.BouncyCastle.Crypto.EC.CustomNamedCurves.GetByName("secp256r1"));
         }
 
         /// <summary>

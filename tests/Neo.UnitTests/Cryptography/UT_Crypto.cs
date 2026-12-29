@@ -110,6 +110,25 @@ namespace Neo.UnitTests.Cryptography
         }
 
         [TestMethod]
+        public void VerifyMacOSWitnessSignature()
+        {
+            // A valid tx.Sign output rejected by the native macOS verifier in the witness fee test.
+            var message = Convert.FromHexString("4E454F3302B4D0E138461E5EE08B7524314CD61EDBBC2E1E6701BCFFD1E0D97D0F91588F");
+            var publicKey = ECPoint.DecodePoint(Convert.FromHexString(
+                "0251590b7a515140d2d784c85608668fdfef8c82fd1f5be52421554a0dc3d033ed"), ECCurve.Secp256r1);
+            var signature = Convert.FromHexString(
+                "31FDA2B284B93B836954613724CA3C6D36BF22A6C57ED1A4D238F7AAE5509335" +
+                "574C04AC46997C7461DF3FFE012A3695A892EA262E764932DF77C7E893038CA2");
+
+            Assert.IsTrue(Crypto.VerifySignature(message, signature, publicKey));
+            Assert.IsTrue(Crypto.VerifySignatureV0(message, signature, publicKey));
+
+            message[0] ^= 1;
+            Assert.IsFalse(Crypto.VerifySignature(message, signature, publicKey));
+            Assert.IsFalse(Crypto.VerifySignatureV0(message, signature, publicKey));
+        }
+
+        [TestMethod]
         public void TestVerifySignature()
         {
             var message = Encoding.Default.GetBytes("HelloWorld");
@@ -349,6 +368,11 @@ namespace Neo.UnitTests.Cryptography
             var r1Signature = Crypto.Sign(r1Message, Secp256r1Key, HashAlgorithm.Keccak256);
             Assert.AreEqual(64, r1Signature.Length);
             Assert.IsTrue(Crypto.VerifySignature(r1Message, r1Signature, Secp256r1Key.PublicKey, HashAlgorithm.Keccak256));
+
+            var publicKey = Secp256r1Key.PublicKey.EncodePoint(true);
+            Assert.IsTrue(CryptoLib.VerifyWithECDsaV2(r1Message, publicKey, r1Signature, NamedCurveHash.secp256r1Keccak256));
+            r1Message[0] ^= 1;
+            Assert.IsFalse(CryptoLib.VerifyWithECDsaV2(r1Message, publicKey, r1Signature, NamedCurveHash.secp256r1Keccak256));
 
             var k1Message = Encoding.UTF8.GetBytes("round-trip-keccak-k1");
             var k1Signature = Crypto.Sign(k1Message, Secp256k1Key, HashAlgorithm.Keccak256);
