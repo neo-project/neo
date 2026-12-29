@@ -24,7 +24,7 @@ namespace Neo.Extensions
         /// <param name="value">The byte array to be converted.</param>
         /// <param name="max">The maximum number of elements contained in the converted array.</param>
         /// <returns>The converted <see cref="ISerializable"/> array.</returns>
-        public static T[] AsSerializableArray<T>(this ReadOnlyMemory<byte> value, int max = 0x1000000) where T : ISerializable, new()
+        public static T[] AsSerializableArray<T>(this ReadOnlyMemory<byte> value, int max = 0x1000000) where T : ISerializable<T>
         {
             if (value.IsEmpty) throw new FormatException("`value` is empty");
             MemoryReader reader = new(value);
@@ -38,7 +38,7 @@ namespace Neo.Extensions
         /// <param name="value">The byte array to be converted.</param>
         /// <returns>The converted <see cref="ISerializable"/> object.</returns>
         public static T AsSerializable<T>(this ReadOnlyMemory<byte> value)
-            where T : ISerializable
+            where T : ISerializable<T>
         {
             if (value.IsEmpty) throw new FormatException("`value` is empty");
             MemoryReader reader = new(value);

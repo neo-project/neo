@@ -21,7 +21,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Sent when a connection is established.
     /// </summary>
-    public class VersionPayload : ISerializable
+    public class VersionPayload : ISerializable<VersionPayload>
     {
         /// <summary>
         /// Indicates the maximum number of capabilities contained in a <see cref="VersionPayload"/>.

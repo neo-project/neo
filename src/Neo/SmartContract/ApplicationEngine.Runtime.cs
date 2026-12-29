@@ -306,7 +306,7 @@ namespace Neo.SmartContract
             UInt160 hash = hashOrPubkey.Length switch
             {
                 20 => new UInt160(hashOrPubkey.Span),
-                33 => Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(hashOrPubkey.Span, ECCurve.Secp256r1)).ToScriptHash(),
+                33 => ECPoint.DecodePoint(hashOrPubkey.Span, ECCurve.Secp256r1).ToSignatureRedeemScriptHash(),
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);

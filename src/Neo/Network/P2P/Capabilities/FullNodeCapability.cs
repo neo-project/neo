@@ -17,7 +17,7 @@ namespace Neo.Network.P2P.Capabilities
     /// <summary>
     /// Indicates that a node has complete current state.
     /// </summary>
-    public class FullNodeCapability : NodeCapability
+    public class FullNodeCapability : NodeCapability, ISerializable<FullNodeCapability>
     {
         /// <summary>
         /// Indicates the current block height of the node.

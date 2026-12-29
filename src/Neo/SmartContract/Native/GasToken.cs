@@ -57,7 +57,7 @@ namespace Neo.SmartContract.Native
                 return;
 
             ECPoint[] validators = NEO.GetNextBlockValidators(engine.SnapshotCache, engine.ProtocolSettings.ValidatorsCount);
-            UInt160 primary = Contract.CreateSignatureRedeemScript(validators[engine.PersistingBlock.PrimaryIndex]).ToScriptHash();
+            UInt160 primary = validators[engine.PersistingBlock.PrimaryIndex].ToSignatureRedeemScriptHash();
             await Mint(engine, primary, totalNetworkFee, false);
         }
     }

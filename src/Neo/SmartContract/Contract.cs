@@ -108,7 +108,7 @@ namespace Neo.SmartContract
             sb.EmitPush(m);
             foreach (ECPoint publicKey in publicKeys.OrderBy(p => p))
             {
-                sb.EmitPush(publicKey.EncodePoint(true));
+                sb.EmitPush(publicKey.GetSpan());
             }
             sb.EmitPush(publicKeys.Count);
             sb.EmitSysCall(ApplicationEngine.System_Crypto_CheckMultisig);
@@ -137,7 +137,7 @@ namespace Neo.SmartContract
         public static byte[] CreateSignatureRedeemScript(ECPoint publicKey)
         {
             using ScriptBuilder sb = new();
-            sb.EmitPush(publicKey.EncodePoint(true));
+            sb.EmitPush(publicKey.GetSpan());
             sb.EmitSysCall(ApplicationEngine.System_Crypto_CheckSig);
             return sb.ToArray();
         }

@@ -12,6 +12,7 @@
 using Neo.Extensions;
 using Neo.IO;
 using Neo.IO.Caching;
+using Neo.SmartContract;
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -23,11 +24,14 @@ namespace Neo.Cryptography.ECC
     /// <summary>
     /// Represents a (X,Y) coordinate pair for elliptic curve cryptography (ECC) structures.
     /// </summary>
-    public class ECPoint : IComparable<ECPoint>, IEquatable<ECPoint>, ISerializable, ISerializableSpan
+    public class ECPoint : IComparable<ECPoint>, IEquatable<ECPoint>, ISerializable<ECPoint>, ISerializableSpan
     {
-        internal ECFieldElement? X, Y;
+        internal ECFieldElement? X { get; private set; }
+        internal ECFieldElement? Y { get; private set; }
+        private bool _sealed;
         internal ECCurve Curve { get => field ?? ECCurve.Secp256r1; private init; }
         private byte[]? _compressedPoint, _uncompressedPoint;
+        private volatile byte[]? _signatureRedeemScriptHash;
 
         /// <summary>
         /// Indicates whether it is a point at infinity.
@@ -45,8 +49,9 @@ namespace Neo.Cryptography.ECC
         private static ECPointCache PointCacheR1 { get; } = new(PointCacheCapacity);
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="ECPoint"/> class with the secp256r1 curve.
+        /// Creates an independent secp256r1 point that supports repeated deserialization.
         /// </summary>
+        /// <remarks>Prefer <see cref="DeserializeFrom"/> to reuse cached points.</remarks>
         public ECPoint() : this(null, null, ECCurve.Secp256r1) { }
 
         internal ECPoint(ECFieldElement? x, ECFieldElement? y, ECCurve curve)
@@ -57,6 +62,11 @@ namespace Neo.Cryptography.ECC
             Y = y;
             Curve = curve;
         }
+
+        internal void Seal() => _sealed = true;
+
+        // Keep mutable keys independent of the ECDSA cache.
+        internal ECPoint AsSealed() => _sealed ? this : new ECPoint(X, Y, Curve) { _sealed = true };
 
         public int CompareTo(ECPoint? other)
         {
@@ -123,6 +133,7 @@ namespace Neo.Cryptography.ECC
                 var x1 = new BigInteger(encoded[1..], isUnsigned: true, isBigEndian: true);
                 p = DecompressPoint(yTilde, x1, curve);
                 p._compressedPoint = compressedPoint;
+                p.Seal();
                 pointCache.Add(p);
             }
             return p;
@@ -145,11 +156,20 @@ namespace Neo.Cryptography.ECC
             return new ECPoint(x, beta, curve);
         }
 
+        static ECPoint ISerializable<ECPoint>.DeserializeFrom(ref MemoryReader reader)
+            => DeserializeFrom(ref reader, ECCurve.Secp256r1);
+
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
+            if (_sealed)
+                throw new InvalidOperationException("Cannot deserialize a sealed ECPoint.");
+
             var p = DeserializeFrom(ref reader, Curve);
             X = p.X;
             Y = p.Y;
+            _compressedPoint = p._compressedPoint;
+            _uncompressedPoint = p._uncompressedPoint;
+            _signatureRedeemScriptHash = p._signatureRedeemScriptHash;
         }
 
         /// <summary>
@@ -174,10 +194,11 @@ namespace Neo.Cryptography.ECC
         /// </summary>
         /// <param name="commpressed">Indicates whether to encode it in a compressed format.</param>
         /// <returns>The encoded point.</returns>
-        /// <remarks>Note: The return should't be modified because it could be cached.</remarks>
-        public byte[] EncodePoint(bool commpressed)
+        public byte[] EncodePoint(bool commpressed) => GetEncodedPoint(commpressed).ToArray();
+
+        private ReadOnlySpan<byte> GetEncodedPoint(bool commpressed)
         {
-            if (IsInfinity) return new byte[1];
+            if (IsInfinity) return [0];
             byte[] data;
             if (commpressed)
             {
@@ -347,7 +368,7 @@ namespace Neo.Cryptography.ECC
 
         void ISerializable.Serialize(BinaryWriter writer)
         {
-            writer.Write(EncodePoint(true));
+            writer.Write(GetSpan());
         }
 
         /// <summary>
@@ -357,12 +378,21 @@ namespace Neo.Cryptography.ECC
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlySpan<byte> GetSpan()
         {
-            return EncodePoint(true).AsSpan();
+            return GetEncodedPoint(true);
+        }
+
+        /// <summary>
+        /// Gets the script hash of the single-signature contract for this public key.
+        /// </summary>
+        public UInt160 ToSignatureRedeemScriptHash()
+        {
+            // Cache the bytes privately because UInt160 can be modified by deserialization.
+            return new UInt160(_signatureRedeemScriptHash ??= Crypto.Hash160(Contract.CreateSignatureRedeemScript(this)));
         }
 
         public override string ToString()
         {
-            return EncodePoint(true).ToHexString();
+            return GetSpan().ToHexString();
         }
 
         /// <summary>

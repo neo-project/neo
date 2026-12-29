@@ -85,7 +85,7 @@ namespace Neo.SmartContract.Native
             if (nFees == 0) return;
             if (notaries is null || notaries.Length == 0) return;
             var singleReward = CalculateNotaryReward(engine.SnapshotCache, nFees, notaries.Length);
-            foreach (var notary in notaries) await GAS.Mint(engine, Contract.CreateSignatureRedeemScript(notary).ToScriptHash(), singleReward, false);
+            foreach (var notary in notaries) await GAS.Mint(engine, notary.ToSignatureRedeemScriptHash(), singleReward, false);
         }
 
         protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)

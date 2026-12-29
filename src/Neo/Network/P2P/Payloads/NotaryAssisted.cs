@@ -17,7 +17,7 @@ using System.Linq;
 
 namespace Neo.Network.P2P.Payloads
 {
-    public class NotaryAssisted : TransactionAttribute
+    public class NotaryAssisted : TransactionAttribute, ISerializable<NotaryAssisted>
     {
         /// <summary>
         /// Native Notary contract hash stub used until native Notary contract is properly implemented.

@@ -10,7 +10,6 @@
 // modifications are permitted.
 
 using Neo.IO;
-using System.Runtime.CompilerServices;
 
 namespace Neo.Extensions
 {
@@ -27,7 +26,7 @@ namespace Neo.Extensions
         /// <param name="max">The maximum number of elements in the array.</param>
         /// <returns>The array read from the <see cref="MemoryReader"/>.</returns>
         public static T?[] ReadNullableArray<T>(this ref MemoryReader reader, int max = 0x1000000)
-            where T : class, ISerializable
+            where T : class, ISerializable<T>
         {
             var array = new T?[reader.ReadVarInt((ulong)max)];
             for (var i = 0; i < array.Length; i++)
@@ -42,11 +41,9 @@ namespace Neo.Extensions
         /// <param name="reader">The <see cref="MemoryReader"/> for reading data.</param>
         /// <returns>The object read from the <see cref="MemoryReader"/>.</returns>
         public static T ReadSerializable<T>(this ref MemoryReader reader)
-            where T : ISerializable
+            where T : ISerializable<T>
         {
-            T obj = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
-            obj.Deserialize(ref reader);
-            return obj;
+            return T.DeserializeFrom(ref reader);
         }
 
         /// <summary>
@@ -57,14 +54,11 @@ namespace Neo.Extensions
         /// <param name="max">The maximum number of elements in the array.</param>
         /// <returns>The array read from the <see cref="MemoryReader"/>.</returns>
         public static T[] ReadSerializableArray<T>(this ref MemoryReader reader, int max = 0x1000000)
-            where T : ISerializable
+            where T : ISerializable<T>
         {
             var array = new T[reader.ReadVarInt((ulong)max)];
             for (var i = 0; i < array.Length; i++)
-            {
-                array[i] = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
-                array[i].Deserialize(ref reader);
-            }
+                array[i] = reader.ReadSerializable<T>();
             return array;
         }
     }

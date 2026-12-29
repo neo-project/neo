@@ -244,7 +244,7 @@ namespace Neo.Cryptography
                     Y = buffer[33..]
                 }
             });
-            s_cacheECDsa.Add(new ECDsaCacheItem(pubkey, ecdsa));
+            s_cacheECDsa.Add(new ECDsaCacheItem(pubkey.AsSealed(), ecdsa));
             return ecdsa;
         }
 
@@ -280,7 +280,7 @@ namespace Neo.Cryptography
             {
                 throw new ArgumentException(ex.Message, nameof(pubkey), ex);
             }
-            s_cacheECDsa.Add(new ECDsaCacheItem(pubkey, ecdsa));
+            s_cacheECDsa.Add(new ECDsaCacheItem(pubkey.AsSealed(), ecdsa));
             return ecdsa;
         }
 
