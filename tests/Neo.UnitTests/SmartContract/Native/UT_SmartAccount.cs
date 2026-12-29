@@ -567,6 +567,10 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual(accountId, new UInt160(updated.State[0].GetSpan()));
                 Assert.AreEqual(controllerV2.ToScriptHash(), new UInt160(updated.State[1].GetSpan()));
             }
+            Assert.IsTrue(NativeContract.SmartAccount.IsAccountInitialized(snapshot, accountId));
+            var entries = snapshot.Find(StorageKey.CreateSearchPrefix(NativeContract.SmartAccount.Id, Array.Empty<byte>())).ToArray();
+            Assert.HasCount(1, entries);
+            Assert.AreEqual(StorageKey.Create(NativeContract.SmartAccount.Id, 0x52, accountId), entries[0].Key);
 
             // Old Falcon v1 key must now fail.
             var staleTx = BuildProxyTx(proxyAddress, accountId, payScript.ToArray(),
@@ -1210,11 +1214,16 @@ namespace Neo.UnitTests.SmartContract.Native
             }
 
             // Canonical createAccount passes VerifyWitnesses and persists verification script.
+            Assert.IsFalse(NativeContract.SmartAccount.IsAccountInitialized(snapshot, accountId));
             var openTx = BuildProxyTx(proxyAddress, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller),
                 d => Crypto.Sign(d, kp.PrivateKey, ECCurve.Secp256r1));
             Assert.IsTrue(openTx.VerifyWitnesses(settings, snapshot, openTx.NetworkFee));
             using (var engine = ExecuteTx(snapshot, openTx, 2))
                 Assert.AreEqual(VMState.HALT, engine.State, engine.FaultException?.ToString());
+            Assert.IsTrue(NativeContract.SmartAccount.IsAccountInitialized(snapshot, accountId));
+            var entries = snapshot.Find(StorageKey.CreateSearchPrefix(NativeContract.SmartAccount.Id, Array.Empty<byte>())).ToArray();
+            Assert.HasCount(1, entries);
+            Assert.AreEqual(StorageKey.Create(NativeContract.SmartAccount.Id, 0x52, accountId), entries[0].Key);
             Assert.IsTrue(NativeContract.SmartAccount.TryGetStoredAccount(snapshot, accountId, out ReadOnlyMemory<byte> stored));
             Assert.IsTrue(controller.AsSpan().SequenceEqual(stored.Span));
         }

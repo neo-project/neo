@@ -42,8 +42,7 @@ namespace Neo.SmartContract.Native
         internal const int ProxyScriptLength = 60;
         private const int SigningDigestSize = 32;
 
-        // Native storage prefixes.
-        private const byte PrefixProxyIndex = 0x11;
+        // Native storage prefix.
         private const byte PrefixVerificationScript = 0x52;
 
         // Core ABI method and event names.
@@ -93,7 +92,6 @@ namespace Neo.SmartContract.Native
         public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Iara];
 
         private StorageKey ScriptKey(UInt160 accountId) => CreateStorageKey(PrefixVerificationScript, accountId);
-        private StorageKey ProxyIndexKey(UInt160 proxyAddress) => CreateStorageKey(PrefixProxyIndex, proxyAddress);
 
         private static void WriteStorageWithFee(ApplicationEngine engine, StorageKey key, ReadOnlyMemory<byte> value)
         {
@@ -107,8 +105,7 @@ namespace Neo.SmartContract.Native
         }
 
         internal bool IsAccountInitialized(IReadOnlyStore snapshot, UInt160 accountId) =>
-            snapshot.Contains(ScriptKey(accountId))
-            || snapshot.Contains(ProxyIndexKey(GetAccountAddress(accountId)));
+            snapshot.Contains(ScriptKey(accountId));
 
         internal bool TryGetStoredAccount(IReadOnlyStore snapshot, UInt160 accountId, out ReadOnlyMemory<byte> script)
         {
@@ -187,7 +184,6 @@ namespace Neo.SmartContract.Native
                 throw new InvalidOperationException(ErrorUnauthorized);
 
             WriteStorageWithFee(engine, ScriptKey(accountId), verificationScript);
-            WriteStorageWithFee(engine, ProxyIndexKey(proxyAddress), accountId.ToArray());
             engine.SendNotification(Hash, EventAccountCreated,
                 [accountId.ToArray(), proxyAddress.ToArray()]);
         }
