@@ -47,7 +47,7 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         /// <summary>Signs the supplied message bytes and returns a detached 1,280-byte Falcon-padded-1024 signature.</summary>
-        public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
+        public static byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey)
         {
             var key = ReadFalconPrivateKey(privateKey, out var publicKey);
             var signer = new FalconSigner();

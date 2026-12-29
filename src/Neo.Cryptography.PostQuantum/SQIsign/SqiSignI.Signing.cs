@@ -73,13 +73,13 @@ namespace Neo.Cryptography.PostQuantum
         /// <summary>Signs the supplied bytes and returns a detached p324_3 signature.</summary>
         /// <remarks>Experimental. Constant-time execution and resistance to side-channel attacks have not been established.</remarks>
         [Experimental("NEOEXP001")]
-        public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
+        public static byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey)
         {
             Span<byte> entropy = stackalloc byte[EntropyBytes];
             try
             {
                 RandomNumberGenerator.Fill(entropy);
-                return Sign(privateKey, message, entropy);
+                return Sign(message, privateKey, entropy);
             }
             finally
             {
@@ -87,7 +87,7 @@ namespace Neo.Cryptography.PostQuantum
             }
         }
 
-        internal static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> entropy)
+        internal static byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> entropy)
         {
             if (privateKey.Length != PrivateKeyBytes)
                 throw new ArgumentException($"Expected a {PrivateKeyBytes}-byte p324_3 private key.", nameof(privateKey));

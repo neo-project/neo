@@ -84,7 +84,7 @@ namespace Neo.UnitTests.Cryptography
             {
                 Assert.AreSequenceEqual(vector.GetProperty("PublicKey").GetBytesFromBase64(), publicKey);
                 Assert.AreEqual(privateKeyHash, Convert.ToHexStringLower(SHA256.HashData(privateKey)));
-                var signature = SqiSignI.Sign(privateKey, message, Convert.FromHexString(signingEntropy));
+                var signature = SqiSignI.Sign(message, privateKey, Convert.FromHexString(signingEntropy));
                 Assert.AreSequenceEqual(vector.GetProperty("Signature").GetBytesFromBase64(), signature);
             }
             finally
@@ -103,7 +103,8 @@ namespace Neo.UnitTests.Cryptography
                 {
                     var entropy = new byte[length];
                     Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GenerateKeyPair(entropy));
-                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(privateKey, [], entropy));
+                    var ex = Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign([], privateKey, entropy));
+                    Assert.AreEqual("entropy", ex.ParamName);
                 }
             }
             finally
@@ -131,7 +132,7 @@ namespace Neo.UnitTests.Cryptography
                 {
                     byte[] buffer = RandomNumberGenerator.GetBytes(size + 2);
                     var message = buffer.AsSpan(1, size);
-                    var signature = sign(privateKey, message);
+                    var signature = sign(message, privateKey);
                     Assert.AreEqual(signatureSize, signature.Length);
                     Assert.IsTrue(verify(message, publicKey, signature));
                     Assert.IsFalse(verify(buffer, publicKey, signature));
@@ -152,7 +153,7 @@ namespace Neo.UnitTests.Cryptography
             byte[][] messages = [[0], [1], [2], [3]];
             var signatures = new byte[messages.Length][];
             var keyHash = SHA256.HashData(privateKey);
-            Parallel.For(0, messages.Length, i => signatures[i] = sign(privateKey, messages[i]));
+            Parallel.For(0, messages.Length, i => signatures[i] = sign(messages[i], privateKey));
 
             Assert.AreSequenceEqual(keyHash, SHA256.HashData(privateKey));
             for (int i = 0; i < messages.Length; i++)
@@ -182,7 +183,7 @@ namespace Neo.UnitTests.Cryptography
                 Witnesses = []
             };
             byte[] data = tx.GetSignData(settings.Network);
-            var proof = sign(privateKey, data);
+            var proof = sign(data, privateKey);
             Assert.AreEqual(36, data.Length);
             Assert.IsTrue(verifyWithCryptoLib(data, publicKey, proof));
             var context = new ContractParametersContext(snapshot, tx, settings.Network);
@@ -262,7 +263,7 @@ namespace Neo.UnitTests.Cryptography
         public void SqiSignIRejectsInvalidPrivateKeys()
         {
             Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(new byte[269]));
-            Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(new byte[270], []));
+            Assert.AreEqual("privateKey", Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign([], new byte[270])).ParamName);
 
             // Change one part of a generated key at a time, leaving the other checks intact.
             var (_, privateKey) = SqiSignI.GenerateKeyPair(new byte[48]);
@@ -292,7 +293,7 @@ namespace Neo.UnitTests.Cryptography
                 {
                     corrupt(invalid);
                     Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.GetPublicKey(invalid));
-                    Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign(invalid, []));
+                    Assert.AreEqual("privateKey", Assert.ThrowsExactly<ArgumentException>(() => SqiSignI.Sign([], invalid)).ParamName);
                 }
                 finally
                 {
@@ -320,7 +321,7 @@ namespace Neo.UnitTests.Cryptography
             try
             {
                 Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.GetPublicKey(encoded));
-                Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.Sign(encoded, []));
+                Assert.AreEqual("privateKey", Assert.ThrowsExactly<ArgumentException>(() => FalconPadded1024.Sign([], encoded)).ParamName);
             }
             finally
             {
@@ -338,7 +339,7 @@ namespace Neo.UnitTests.Cryptography
                 var fields = (Asn1Sequence)info.ParsePrivateKey();
                 var body = publicKey[1..];
                 byte[] message = "Neo"u8.ToArray();
-                var signature = FalconPadded1024.Sign(privateKey, message);
+                var signature = FalconPadded1024.Sign(message, privateKey);
                 Assert.IsTrue(FalconPadded1024.Verify(message, publicKey, signature));
                 Assert.IsFalse(FalconPadded1024.Verify(message.AsSpan(1), publicKey, signature));
 
@@ -380,7 +381,7 @@ namespace Neo.UnitTests.Cryptography
                     try
                     {
                         Assert.AreSequenceEqual(embeddedKey, FalconPadded1024.GetPublicKey(encoded));
-                        Assert.ThrowsExactly<CryptographicException>(() => FalconPadded1024.Sign(encoded, "Neo"u8));
+                        Assert.ThrowsExactly<CryptographicException>(() => FalconPadded1024.Sign("Neo"u8, encoded));
                     }
                     finally
                     {
@@ -404,10 +405,10 @@ namespace Neo.UnitTests.Cryptography
             byte[] expected = Convert.FromHexString(PostQuantumOfficialKat.KatSignature);
             var (publicKey, privateKey) = UovIsPkc.GenerateKeyPair(seed);
             Assert.AreSequenceEqual(Convert.FromBase64String(PostQuantumOfficialKat.KatPublicKey), publicKey);
-            Assert.AreSequenceEqual(expected, UovIsPkc.Sign(privateKey, message, expected.AsSpan(^16)));
+            Assert.AreSequenceEqual(expected, UovIsPkc.Sign(message, privateKey, expected.AsSpan(^16)));
 
-            var first = UovIsPkc.Sign(privateKey, message);
-            var second = UovIsPkc.Sign(privateKey, message);
+            var first = UovIsPkc.Sign(message, privateKey);
+            var second = UovIsPkc.Sign(message, privateKey);
             Assert.IsFalse(first.AsSpan(^16).SequenceEqual(second.AsSpan(^16)));
         }
 
@@ -428,7 +429,7 @@ namespace Neo.UnitTests.Cryptography
             try
             {
                 privateKey[0] ^= 1;
-                Assert.ThrowsExactly<CryptographicException>(() => UovIsPkc.Sign(privateKey, "Neo"u8, new byte[16]));
+                Assert.ThrowsExactly<CryptographicException>(() => UovIsPkc.Sign("Neo"u8, privateKey, new byte[16]));
             }
             finally
             {
@@ -444,9 +445,9 @@ namespace Neo.UnitTests.Cryptography
             {
                 var key = new byte[length];
                 Assert.ThrowsExactly<ArgumentException>(() => UovIsPkc.GetPublicKey(key));
-                Assert.ThrowsExactly<ArgumentException>(() => UovIsPkc.Sign(key, []));
+                Assert.AreEqual("privateKey", Assert.ThrowsExactly<ArgumentException>(() => UovIsPkc.Sign([], key)).ParamName);
             }
-            Assert.ThrowsExactly<ArgumentException>(() => UovIsPkc.Sign(new byte[348704], [], new byte[15]));
+            Assert.AreEqual("salt", Assert.ThrowsExactly<ArgumentException>(() => UovIsPkc.Sign([], new byte[348704], new byte[15])).ParamName);
         }
     }
 }

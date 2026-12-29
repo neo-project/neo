@@ -22,7 +22,7 @@ SQIsign-I signature bytes are not a unique encoding. Bit 196 of matrix entry 0 a
 var (publicKey, privateKey) = UovIsPkc.GenerateKeyPair();
 try
 {
-    byte[] signature = UovIsPkc.Sign(privateKey, message);
+    byte[] signature = UovIsPkc.Sign(message, privateKey);
     return UovIsPkc.Verify(message, publicKey, signature);
 }
 finally

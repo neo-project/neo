@@ -86,11 +86,11 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         /// <summary>Signs the supplied message bytes with a fresh salt and returns a detached 96-byte signature.</summary>
-        public static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message)
+        public static byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey)
         {
             Span<byte> salt = stackalloc byte[SaltBytes];
             RandomNumberGenerator.Fill(salt);
-            return Sign(privateKey, message, salt);
+            return Sign(message, privateKey, salt);
         }
 
         private static void ValidatePrivateKey(ReadOnlySpan<byte> privateKey)
@@ -179,7 +179,7 @@ namespace Neo.Cryptography.PostQuantum
         }
 
         // Only reference tests supply the salt. The public entry point always generates it.
-        internal static byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> salt)
+        internal static byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> salt)
         {
             ValidatePrivateKey(privateKey);
             if (salt.Length != SaltBytes)
