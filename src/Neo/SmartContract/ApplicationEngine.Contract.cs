@@ -157,6 +157,7 @@ namespace Neo.SmartContract
             // Note (#4941): Forcing the post-Huyao path changes TestNet block 294,482,
             // tx 0x1204a7d5b1f2b87d8f5591bba40dea9af1ead129f52ac4cdd0f891ec19c7e915:
             // both paths HALT, but GasConsumed changes from 1,006,214,866 to 1,005,723,346.
+            // The state at block 405,933 matched; historical GAS still differs.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
