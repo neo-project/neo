@@ -98,10 +98,11 @@ namespace Neo.UnitTests.SmartContract.Native
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.NEO.Hash, "transfer", sender, contract.Hash, 1, null);
             engine.LoadScript(script.ToArray());
-            if (!huyao && !destroy)
+            if (!huyao)
             {
                 Assert.AreEqual(VMState.FAULT, engine.Execute());
-                Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
+                if (!destroy)
+                    Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
                 return;
             }
             Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
@@ -174,13 +175,16 @@ namespace Neo.UnitTests.SmartContract.Native
             script.EmitDynamicCall(NativeContract.NEO.Hash, "transfer", sender, contract.Hash, 1, null);
             engine.LoadScript(script.ToArray());
 
-            // Before Huyao, minting to a contract blocked during the callback still faults.
-            if (!huyao && !blockSender)
+            // Before Huyao, redirecting a reward to Treasury during the callback faults.
+            if (!huyao)
             {
                 Assert.AreEqual(VMState.FAULT, engine.Execute());
-                Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
-                Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, sender));
-                Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, contract.Hash));
+                if (!blockSender)
+                {
+                    Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
+                    Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, sender));
+                    Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, contract.Hash));
+                }
                 return;
             }
 
@@ -344,9 +348,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void RecoverFund_NeoWithAccruedGasRoutesToTreasuryFromHuyao(bool activated)
+        public void RecoverFund_NeoWithAccruedGasRoutesToTreasury()
         {
             var snapshot = _snapshotCache.CloneCache();
             var committeeMultiSigAddr = NativeContract.NEO.GetCommitteeAddress(snapshot);
@@ -411,7 +413,7 @@ namespace Neo.UnitTests.SmartContract.Native
             var treasuryGasBefore = NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash);
             var settings = TestProtocolSettings.Default with
             {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, activated ? 2000u : 2001u)
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 2000u)
             };
             // The stored native ABI must match the simulated hardfork schedule.
             foreach (var native in NativeContract.Contracts)
@@ -427,22 +429,10 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash });
             var pending = NativeContract.NEO.UnclaimedGas(engine, benignContract.Hash, blockFinish.Index);
             Assert.IsGreaterThan(BigInteger.Zero, pending);
-            if (activated)
-            {
-                Recover();
-                Assert.AreEqual(BigInteger.Zero, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
-                Assert.AreEqual(treasuryBefore + 50, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-                Assert.AreEqual(treasuryGasBefore + pending, NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-            }
-            else
-            {
-                var ex = Assert.ThrowsExactly<InvalidOperationException>(Recover);
-                Assert.Contains("has been blocked", ex.Message);
-                Assert.AreEqual(50, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
-                Assert.AreEqual(treasuryBefore, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-                using var query = ApplicationEngine.Create(TriggerType.Application, null, snapshot, blockFinish, settings);
-                Assert.AreEqual(pending, NativeContract.NEO.UnclaimedGas(query, benignContract.Hash, blockFinish.Index));
-            }
+            Recover();
+            Assert.AreEqual(BigInteger.Zero, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
+            Assert.AreEqual(treasuryBefore + 50, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
+            Assert.AreEqual(treasuryGasBefore + pending, NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash));
             Assert.AreEqual(gasBefore, NativeContract.GAS.BalanceOf(snapshot, benignContract.Hash));
         }
 

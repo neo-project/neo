@@ -111,6 +111,37 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestGetContractStateOffsetIsolation()
+        {
+            var policyHuyao = NativeContract.Policy.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Huyao, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+            var policyHuyaoOffset = policyHuyao.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset;
+            var policyIara = NativeContract.Policy.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Iara, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+            var policyIaraOffset = policyIara.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset;
+            Assert.AreNotEqual(policyHuyaoOffset, policyIaraOffset);
+            Assert.AreEqual(policyHuyaoOffset, policyHuyao.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset);
+
+            foreach (var contract in NativeContract.Contracts)
+            {
+                var stateHuyao = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Huyao, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+                var beforeJson = stateHuyao.ToJson().ToString();
+                var beforeOffsets = stateHuyao.Manifest.Abi.Methods.Select(m => m.Offset).ToArray();
+
+                var stateIara = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Iara, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+                _ = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Echidna, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+
+                Assert.AreEqual(beforeJson, stateHuyao.ToJson().ToString(), contract.Name);
+                Assert.AreSequenceEqual(beforeOffsets, stateHuyao.Manifest.Abi.Methods.Select(m => m.Offset).ToArray(), contract.Name);
+
+                var iaraMethods = stateIara.Manifest.Abi.Methods.ToDictionary(m => (m.Name, m.Parameters.Length));
+                foreach (var method in stateHuyao.Manifest.Abi.Methods)
+                {
+                    if (iaraMethods.TryGetValue((method.Name, method.Parameters.Length), out var iaraMethod))
+                        Assert.IsFalse(ReferenceEquals(method, iaraMethod), $"{contract.Name}.{method.Name}");
+                }
+            }
+        }
+
+        [TestMethod]
         public void ContractState_ReusesGeneratedScript()
         {
             var state = NativeContract.NEO.GetContractState(TestProtocolSettings.Default, _snapshotCache, 0);

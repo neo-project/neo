@@ -32,6 +32,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Neo.Extensions\Neo.Extensions.csproj" />
     <ProjectReference Include="..\..\src\Neo\Neo.csproj" />
+    <ProjectReference Include="..\PluginFixture\PluginFixture.csproj" />
   </ItemGroup>
 
 </Project>

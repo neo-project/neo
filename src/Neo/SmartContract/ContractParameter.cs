@@ -14,6 +14,7 @@ using Neo.Extensions;
 using Neo.Json;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -81,7 +82,7 @@ namespace Neo.SmartContract
                 {
                     ContractParameterType.Signature or ContractParameterType.ByteArray => Convert.FromBase64String(json["value"]!.AsString()),
                     ContractParameterType.Boolean => json["value"]!.AsBoolean(),
-                    ContractParameterType.Integer => BigInteger.Parse(json["value"]!.AsString()),
+                    ContractParameterType.Integer => ParseInteger(json["value"]!.AsString()),
                     ContractParameterType.Hash160 => UInt160.Parse(json["value"]!.AsString()),
                     ContractParameterType.Hash256 => UInt256.Parse(json["value"]!.AsString()),
                     ContractParameterType.PublicKey => ECPoint.Parse(json["value"]!.AsString(), ECCurve.Secp256r1),
@@ -92,6 +93,29 @@ namespace Neo.SmartContract
                 };
             }
             return parameter;
+        }
+
+        private static BigInteger ParseInteger(string value, bool userInput = false)
+        {
+            var input = value.AsSpan();
+            if (userInput)
+                input = input.Trim(" \t\n\v\f\r"); // Match the whitespace accepted by NumberStyles.Integer.
+
+            // Accept localized minus signs from older signing contexts and user input.
+            int signLength = input switch
+            {
+                ['\u200e', '-', '\u200e', ..] => 3,
+                ['\u061c' or '\u200e' or '\u200f', '-', ..] or ['\u200e', '\u2212', ..] => 2,
+                ['\u2212', ..] => 1,
+                _ => 0
+            };
+            if (signLength == 0)
+                return BigInteger.Parse(value, CultureInfo.InvariantCulture);
+
+            var digits = input[signLength..];
+            if (digits.IsEmpty || digits.ContainsAnyExceptInRange('0', '9'))
+                throw new FormatException("Invalid integer parameter.");
+            return -BigInteger.Parse(digits, NumberStyles.None, CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -111,7 +135,7 @@ namespace Neo.SmartContract
                     Value = string.Equals(text, bool.TrueString, StringComparison.OrdinalIgnoreCase);
                     break;
                 case ContractParameterType.Integer:
-                    Value = BigInteger.Parse(text);
+                    Value = ParseInteger(text, userInput: true);
                     break;
                 case ContractParameterType.Hash160:
                     Value = UInt160.Parse(text);
@@ -158,6 +182,10 @@ namespace Neo.SmartContract
                         json["value"] = (bool)parameter.Value;
                         break;
                     case ContractParameterType.Integer:
+                        json["value"] = parameter.Value is IFormattable formattable
+                            ? formattable.ToString(null, CultureInfo.InvariantCulture)
+                            : parameter.Value.ToString();
+                        break;
                     case ContractParameterType.Hash160:
                     case ContractParameterType.Hash256:
                     case ContractParameterType.PublicKey:
@@ -247,7 +275,9 @@ namespace Neo.SmartContract
                         return sb.ToString();
                     }
                 default:
-                    return parameter.Value.ToString()!;
+                    return parameter.Value is IFormattable formattable
+                        ? formattable.ToString(null, CultureInfo.InvariantCulture)
+                        : parameter.Value.ToString()!;
             }
         }
     }

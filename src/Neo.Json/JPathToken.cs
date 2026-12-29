@@ -9,6 +9,8 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using System.Globalization;
+
 namespace Neo.Json
 {
     sealed class JPathToken
@@ -175,13 +177,13 @@ namespace Neo.Json
                     switch (next.Type)
                     {
                         case JPathTokenType.Colon:
-                            ProcessSlice(ref objects, ref maxDepth, maxObjects, tokens, int.Parse(token.Content!));
+                            ProcessSlice(ref objects, ref maxDepth, maxObjects, tokens, int.Parse(token.Content!, CultureInfo.InvariantCulture));
                             break;
                         case JPathTokenType.Comma:
                             ProcessUnion(ref objects, ref maxDepth, maxObjects, tokens, token);
                             break;
                         case JPathTokenType.RightBracket:
-                            Descent(ref objects, ref maxDepth, maxObjects, int.Parse(token.Content!));
+                            Descent(ref objects, ref maxDepth, maxObjects, int.Parse(token.Content!, CultureInfo.InvariantCulture));
                             break;
                         default:
                             throw new FormatException($"Unexpected token {next.Type}");
@@ -231,7 +233,7 @@ namespace Neo.Json
                     var next = DequeueToken(tokens);
                     if (next.Type != JPathTokenType.RightBracket)
                         throw new FormatException($"Unexpected token {next.Type}");
-                    DescentRange(ref objects, ref maxDepth, maxObjects, start, int.Parse(token.Content!));
+                    DescentRange(ref objects, ref maxDepth, maxObjects, start, int.Parse(token.Content!, CultureInfo.InvariantCulture));
                     break;
                 case JPathTokenType.RightBracket:
                     DescentRange(ref objects, ref maxDepth, maxObjects, start, 0);
@@ -260,7 +262,7 @@ namespace Neo.Json
             switch (first.Type)
             {
                 case JPathTokenType.Number:
-                    Descent(ref objects, ref maxDepth, maxObjects, items.Select(p => int.Parse(p.Content!)).ToArray());
+                    Descent(ref objects, ref maxDepth, maxObjects, items.Select(p => int.Parse(p.Content!, CultureInfo.InvariantCulture)).ToArray());
                     break;
                 case JPathTokenType.String:
                     Descent(ref objects, ref maxDepth, maxObjects, items.Select(p => JToken.Parse($"\"{p.Content!.Trim('\'')}\"")!.GetString()).ToArray());

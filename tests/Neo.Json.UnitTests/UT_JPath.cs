@@ -169,5 +169,32 @@ namespace Neo.Json.UnitTests
             // Test with invalid script expressions (if supported)
             Assert.ThrowsExactly<FormatException>(() => _ = json.JsonPath("$.store.book[(@.length-1)]"));
         }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestJsonPathNegativeIndicesInvariantAcrossCultures()
+        {
+            string[] expressions = ["$..book[-1]", "$..book[-3:-1]", "$..book[-2:]", "$..book[-1,0]"];
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                var expected = expressions.Select(expr => json.JsonPath(expr).ToString()).ToArray();
+
+                foreach (var cultureName in new[] { "ar-SA", "fa-IR", "he-IL", "sv-SE" })
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+                    for (int i = 0; i < expressions.Length; i++)
+                    {
+                        Assert.AreEqual(expected[i], json.JsonPath(expressions[i]).ToString(),
+                            $"Mismatch for {expressions[i]} under {cultureName}");
+                    }
+                }
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
+        }
     }
 }

@@ -40,6 +40,7 @@ namespace Neo.UnitTests.IO
         [TestMethod]
         public void TestFail()
         {
+            Assert.ThrowsExactly<FormatException>(() => _ = new UInt256(new byte[UInt256.Length - 1]));
             Assert.ThrowsExactly<FormatException>(() => _ = new UInt256(new byte[UInt256.Length + 1]));
         }
 
@@ -227,6 +228,19 @@ namespace Neo.UnitTests.IO
             var shortBuffer = new byte[UInt256.Length - 1];
             Assert.ThrowsExactly<ArgumentException>(() => value.Serialize(shortBuffer.AsSpan()));
             Assert.ThrowsExactly<ArgumentException>(() => value.SafeSerialize(shortBuffer.AsSpan()));
+        }
+
+        [TestMethod]
+        public void SpanConstructorMatchesWireDeserialization()
+        {
+            byte[] data = Convert.FromHexString("00899AABBCCDDEEF00112233445566778899AABBCCDDEEFF102132435465768798");
+            MemoryReader reader = new(data.AsMemory(1));
+            var expected = new UInt256();
+            expected.Deserialize(ref reader);
+            var actual = new UInt256(data.AsSpan(1));
+
+            Assert.AreEqual(expected, actual);
+            Assert.AreSequenceEqual(data[1..], actual.GetSpan().ToArray());
         }
     }
 }

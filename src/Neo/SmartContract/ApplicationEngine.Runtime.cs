@@ -492,6 +492,12 @@ namespace Neo.SmartContract
             }
             BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
+            // Note (#4941): Removing this Huyao gate raised GasConsumed for
+            // MainNet block 4,120,004, tx
+            // 0x3f18b98e018767a14fe6c3e2c441e2ca6e287a423591ef13e023709f3bc6d445
+            // from 30,636,556 to 30,640,340, and TestNet block 2,680,075, tx
+            // 0x09bcff0cef2f9770a528ff364ef0be6ea95e4efc1206f2a87664aa803d2ac5e0
+            // from 1,289,046 to 1,289,407 (both HALT). Keep historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
@@ -558,6 +564,10 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
+            // Note (#4941): Removing this Huyao gate changed GasConsumed on
+            // TestNet at block 4,103,975, tx
+            // 0xd73b99b222151ddab5891023a705adc450c5779ab25bb225a7b8f9871ffdd16a
+            // from 4,146,591 to 4,147,284 (both FAULT). Keep historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();

@@ -24,6 +24,7 @@ using Neo.Wallets;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -327,8 +328,8 @@ namespace Neo.Network.P2P.Payloads
             json["version"] = Version;
             json["nonce"] = Nonce;
             json["sender"] = Sender.ToAddress(settings.AddressVersion);
-            json["sysfee"] = SystemFee.ToString();
-            json["netfee"] = NetworkFee.ToString();
+            json["sysfee"] = SystemFee.ToString(CultureInfo.InvariantCulture);
+            json["netfee"] = NetworkFee.ToString(CultureInfo.InvariantCulture);
             json["validuntilblock"] = ValidUntilBlock;
 
             var signers = new JArray();

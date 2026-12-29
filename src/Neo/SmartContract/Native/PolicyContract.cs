@@ -588,8 +588,18 @@ namespace Neo.SmartContract.Native
             // Its VM result and the first divergent height were not established.
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
+            {
+                // Note (#4941): MainNet's Policy-only replay forced Treasury for the
+                // blockAccount call at block 12,830,042 (tx
+                // 0xf391f093082247c4c5f898e89f8ca0f0f5d18e146840f40c8c38994bb02593f7).
+                // It later faulted in GAS.OnPersist at block 13,358,590: burning
+                // the fee for tx
+                // 0x296521118cc020ca71019a2213bbd3b4ee41818370a555bbb7a3a75283fabfa3
+                // found no GAS account for its sender. The baseline imported that
+                // block. Preserve pre-Huyao routing.
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
+            }
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
