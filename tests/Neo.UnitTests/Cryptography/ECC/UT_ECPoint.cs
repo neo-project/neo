@@ -54,16 +54,34 @@ namespace Neo.UnitTests.Cryptography.ECC
         }
 
         [TestMethod]
-        public void ToSignatureRedeemScriptHashTracksDeserializedPoint()
+        public void SharedPointRejectsDeserialization()
         {
-            var key = ECCurve.Secp256r1.G;
-            var point = -key;
-            var expected = Contract.CreateSignatureRedeemScript(key).ToScriptHash();
-            Assert.AreNotEqual(expected, point.ToSignatureRedeemScriptHash());
+            var curve = ECCurve.Secp256r1;
+            var encoded = curve.G.EncodePoint(true);
+            var point = ECPoint.DecodePoint(encoded, curve);
+            var hash = point.ToSignatureRedeemScriptHash();
+            var other = (-point).EncodePoint(true);
 
-            var reader = new MemoryReader(key.EncodePoint(true));
-            ((ISerializable)point).Deserialize(ref reader);
-            Assert.AreEqual(expected, point.ToSignatureRedeemScriptHash());
+            foreach (var target in new[] { point, curve.Infinity, -point })
+                Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(target, other));
+
+            Assert.AreSame(point, encoded.AsSerializable<ECPoint>());
+            var reader = new MemoryReader(new byte[] { 1 }.Concat(encoded).ToArray());
+            Assert.AreSame(point, reader.ReadSerializableArray<ECPoint>().Single());
+            Assert.AreSequenceEqual(encoded, point.EncodePoint(true));
+            Assert.AreEqual(hash, point.ToSignatureRedeemScriptHash());
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void EncodePointReturnsIndependentBytes(bool compressed)
+        {
+            var point = ECCurve.Secp256r1.G;
+            var expected = point.EncodePoint(compressed);
+            var bytes = point.EncodePoint(compressed);
+            bytes[0] = 0;
+            Assert.AreSequenceEqual(expected, point.EncodePoint(compressed));
         }
 
         [TestMethod]
@@ -437,17 +455,23 @@ namespace Neo.UnitTests.Cryptography.ECC
                 ECPoint.Multiply(p, k));
         }
 
+        private static void DeserializeInto(ISerializable target, byte[] input)
+        {
+            var reader = new MemoryReader(input);
+            target.Deserialize(ref reader);
+        }
+
         [TestMethod]
         public void TestDeserialize()
         {
-            var point = new ECPoint(null, null, ECCurve.Secp256k1);
-            ISerializable serializable = point;
+            var point = new ECPoint();
+            Assert.ThrowsExactly<FormatException>(() => DeserializeInto(point, [0xff]));
 
-            var input = s_uncompressed.HexToBytes();
-            var reader = new MemoryReader(input);
-            serializable.Deserialize(ref reader);
-            Assert.AreEqual(ECCurve.Secp256k1.G.X, point.X);
-            Assert.AreEqual(ECCurve.Secp256k1.G.Y, point.Y);
+            var key = ECCurve.Secp256r1.G;
+            DeserializeInto(point, key.EncodePoint(false));
+            Assert.AreEqual(key, point);
+            Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(point, (-key).EncodePoint(true)));
+            Assert.AreEqual(key, point);
         }
 
         [TestMethod]

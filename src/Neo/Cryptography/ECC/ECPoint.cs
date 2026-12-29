@@ -18,6 +18,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace Neo.Cryptography.ECC
 {
@@ -26,7 +27,9 @@ namespace Neo.Cryptography.ECC
     /// </summary>
     public class ECPoint : IComparable<ECPoint>, IEquatable<ECPoint>, ISerializable, ISerializableSpan
     {
-        internal ECFieldElement? X, Y;
+        internal ECFieldElement? X { get; private set; }
+        internal ECFieldElement? Y { get; private set; }
+        private int _initialized;
         internal ECCurve Curve { get => field ?? ECCurve.Secp256r1; private init; }
         private byte[]? _compressedPoint, _uncompressedPoint;
         private volatile byte[]? _signatureRedeemScriptHash;
@@ -47,9 +50,10 @@ namespace Neo.Cryptography.ECC
         private static ECPointCache PointCacheR1 { get; } = new(PointCacheCapacity);
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="ECPoint"/> class with the secp256r1 curve.
+        /// Creates a secp256r1 point that can be initialized once by deserialization.
         /// </summary>
-        public ECPoint() : this(null, null, ECCurve.Secp256r1) { }
+        /// <remarks>Prefer <see cref="DeserializeFrom"/> to reuse cached points.</remarks>
+        public ECPoint() { }
 
         internal ECPoint(ECFieldElement? x, ECFieldElement? y, ECCurve curve)
         {
@@ -58,6 +62,7 @@ namespace Neo.Cryptography.ECC
             X = x;
             Y = y;
             Curve = curve;
+            _initialized = 1;
         }
 
         public int CompareTo(ECPoint? other)
@@ -149,7 +154,19 @@ namespace Neo.Cryptography.ECC
 
         void ISerializable.Deserialize(ref MemoryReader reader)
         {
-            var p = DeserializeFrom(ref reader, Curve);
+            if (Interlocked.Exchange(ref _initialized, 1) != 0)
+                throw new InvalidOperationException("An initialized ECPoint cannot be deserialized again.");
+
+            ECPoint p;
+            try
+            {
+                p = DeserializeFrom(ref reader, Curve);
+            }
+            catch
+            {
+                Volatile.Write(ref _initialized, 0);
+                throw;
+            }
             X = p.X;
             Y = p.Y;
             _compressedPoint = p._compressedPoint;
@@ -179,10 +196,11 @@ namespace Neo.Cryptography.ECC
         /// </summary>
         /// <param name="commpressed">Indicates whether to encode it in a compressed format.</param>
         /// <returns>The encoded point.</returns>
-        /// <remarks>Note: The return should't be modified because it could be cached.</remarks>
-        public byte[] EncodePoint(bool commpressed)
+        public byte[] EncodePoint(bool commpressed) => GetEncodedPoint(commpressed).ToArray();
+
+        private ReadOnlySpan<byte> GetEncodedPoint(bool commpressed)
         {
-            if (IsInfinity) return new byte[1];
+            if (IsInfinity) return [0];
             byte[] data;
             if (commpressed)
             {
@@ -352,7 +370,7 @@ namespace Neo.Cryptography.ECC
 
         void ISerializable.Serialize(BinaryWriter writer)
         {
-            writer.Write(EncodePoint(true));
+            writer.Write(GetSpan());
         }
 
         /// <summary>
@@ -362,7 +380,7 @@ namespace Neo.Cryptography.ECC
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReadOnlySpan<byte> GetSpan()
         {
-            return EncodePoint(true).AsSpan();
+            return GetEncodedPoint(true);
         }
 
         /// <summary>
@@ -376,7 +394,7 @@ namespace Neo.Cryptography.ECC
 
         public override string ToString()
         {
-            return EncodePoint(true).ToHexString();
+            return GetSpan().ToHexString();
         }
 
         /// <summary>

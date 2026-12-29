@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Cryptography.ECC;
 using Neo.IO;
 using System.Runtime.CompilerServices;
 
@@ -44,6 +45,9 @@ namespace Neo.Extensions
         public static T ReadSerializable<T>(this ref MemoryReader reader)
             where T : ISerializable
         {
+            if (typeof(T) == typeof(ECPoint))
+                return (T)(object)ECPoint.DeserializeFrom(ref reader, ECCurve.Secp256r1);
+
             T obj = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
             obj.Deserialize(ref reader);
             return obj;
@@ -61,10 +65,7 @@ namespace Neo.Extensions
         {
             var array = new T[reader.ReadVarInt((ulong)max)];
             for (var i = 0; i < array.Length; i++)
-            {
-                array[i] = (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
-                array[i].Deserialize(ref reader);
-            }
+                array[i] = reader.ReadSerializable<T>();
             return array;
         }
     }
