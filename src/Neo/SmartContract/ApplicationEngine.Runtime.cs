@@ -306,8 +306,7 @@ namespace Neo.SmartContract
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
-            if (IsHardforkEnabled(Hardfork.HF_Huyao))
-                AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
+            AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
         }
 
