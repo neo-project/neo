@@ -124,6 +124,24 @@ namespace Neo.UnitTests.IO
         }
 
         [TestMethod]
+        public void TryParseAcceptsMixedCaseAndPreservesByteOrder()
+        {
+            var hex = "0XAb" + new string('0', UInt160.Length * 2 - 4) + "f1";
+
+            foreach (var input in new[] { hex, hex[2..] })
+            {
+                Assert.IsTrue(UInt160.TryParse(input, out var parsed));
+                Assert.AreEqual(UInt160.Parse(input), parsed);
+                Assert.AreEqual((byte)0xf1, parsed.GetSpan()[0]);
+                Assert.AreEqual((byte)0xab, parsed.GetSpan()[^1]);
+            }
+
+            var value = UInt160.Zero;
+            Assert.IsFalse(UInt160.TryParse(hex[..^1] + "g", out value));
+            Assert.IsNull(value);
+        }
+
+        [TestMethod]
         public void TestOperatorLarger()
         {
             Assert.IsFalse(UInt160.Zero > UInt160.Zero);

@@ -12,6 +12,7 @@
 using Neo.Extensions;
 using Neo.IO;
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -184,15 +185,14 @@ namespace Neo
             result = null;
             var data = value.AsSpan().TrimStartIgnoreCase("0x");
             if (data.Length != Length * 2) return false;
-            try
-            {
-                result = new UInt160(data.HexToBytesReversed());
-                return true;
-            }
-            catch
-            {
+
+            Span<byte> bytes = stackalloc byte[Length];
+            if (Convert.FromHexString(data, bytes, out _, out _) != OperationStatus.Done)
                 return false;
-            }
+
+            bytes.Reverse();
+            result = new UInt160(bytes);
+            return true;
         }
 
 
