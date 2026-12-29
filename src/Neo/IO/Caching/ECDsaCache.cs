@@ -17,10 +17,8 @@ namespace Neo.IO.Caching
 {
     // Callers use the cached instance after releasing the cache lock. Eviction must not
     // dispose it while it is still in use; native resources are reclaimed by finalization.
-    record ECDsaCacheItem(ECPoint Key, ECDsa Value)
-    {
-        public ECPoint Key { get; } = Key.AsSealed();
-    }
+    // Keys must be sealed before insertion so their hash codes remain stable.
+    record ECDsaCacheItem(ECPoint Key, ECDsa Value);
 
     internal class ECDsaCache : FIFOCache<ECPoint, ECDsaCacheItem>
     {

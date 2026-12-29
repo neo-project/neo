@@ -52,7 +52,7 @@ namespace Neo.Cryptography.ECC
         /// Creates an independent secp256r1 point that supports repeated deserialization.
         /// </summary>
         /// <remarks>Prefer <see cref="DeserializeFrom"/> to reuse cached points.</remarks>
-        public ECPoint() { }
+        public ECPoint() : this(null, null, ECCurve.Secp256r1) { }
 
         internal ECPoint(ECFieldElement? x, ECFieldElement? y, ECCurve curve)
         {

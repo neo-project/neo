@@ -54,22 +54,112 @@ namespace Neo.UnitTests.Cryptography.ECC
         }
 
         [TestMethod]
-        public void SharedPointRejectsDeserialization()
+        [DataRow(true)]
+        [DataRow(false)]
+        public void SharedPointsRejectDeserializationWithoutConsumingInput(bool useR1)
+        {
+            var curve = useR1 ? ECCurve.Secp256r1 : ECCurve.Secp256k1;
+            var encoded = curve.G.Twice().EncodePoint(true);
+            var point = ECPoint.DecodePoint(encoded, curve);
+            var replacement = (-curve.G).EncodePoint(false);
+            var reader = new MemoryReader(encoded);
+            Assert.AreSame(point, ECPoint.DeserializeFrom(ref reader, curve));
+            Assert.AreSame(point, ECPoint.FromBytes(encoded, curve));
+            Assert.AreSame(point, ECPoint.Parse(point.ToString(), curve));
+
+            foreach (var target in new[] { point, curve.G, curve.Infinity })
+            {
+                var before = target.EncodePoint(true);
+                AssertSealed(target, replacement);
+                AssertSealed(target, [0xff]);
+                Assert.AreSequenceEqual(before, target.EncodePoint(true));
+            }
+            Assert.AreSame(point, ECPoint.DecodePoint(encoded, curve));
+            Assert.AreEqual(curve.G.Twice(), point);
+        }
+
+        private static void AssertSealed(ISerializable target, byte[] input)
+        {
+            void Read()
+            {
+                var reader = new MemoryReader(input);
+                try
+                {
+                    target.Deserialize(ref reader);
+                }
+                finally
+                {
+                    Assert.AreEqual(0, reader.Position);
+                }
+            }
+
+            Assert.ThrowsExactly<InvalidOperationException>(Read);
+        }
+
+        [TestMethod]
+        public void GenericReadersReuseOnlyCompressedPoints()
         {
             var curve = ECCurve.Secp256r1;
             var encoded = curve.G.EncodePoint(true);
             var point = ECPoint.DecodePoint(encoded, curve);
             var hash = point.ToSignatureRedeemScriptHash();
             var other = (-point).EncodePoint(true);
-
-            foreach (var target in new[] { point, curve.G, curve.Infinity })
-                Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(target, other));
-
             Assert.AreSame(point, encoded.AsSerializable<ECPoint>());
             var reader = new MemoryReader(new byte[] { 1 }.Concat(encoded).ToArray());
             Assert.AreSame(point, reader.ReadSerializableArray<ECPoint>().Single());
+            reader = new MemoryReader(new byte[] { 1, 1 }.Concat(encoded).ToArray());
+            Assert.AreSame(point, reader.ReadNullableArray<ECPoint>().Single());
+            AssertSealed(point, other);
+
+            var copy = point.EncodePoint(false).AsSerializable<ECPoint>();
+            Assert.AreNotSame(point, copy);
+            DeserializeInto(copy, other);
+            Assert.AreEqual(-point, copy);
             Assert.AreSequenceEqual(encoded, point.EncodePoint(true));
             Assert.AreEqual(hash, point.ToSignatureRedeemScriptHash());
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void SealIsIdempotentAndAsSealedPreservesTheSource(bool useR1)
+        {
+            var curve = useR1 ? ECCurve.Secp256r1 : ECCurve.Secp256k1;
+            var source = ECPoint.DecodePoint(curve.G.EncodePoint(false), curve);
+            var snapshot = source.AsSealed();
+            Assert.AreNotSame(source, snapshot);
+            Assert.AreSame(snapshot, snapshot.AsSealed());
+            var replacement = (-curve.G).EncodePoint(true);
+            AssertSealed(snapshot, replacement);
+            DeserializeInto(source, replacement);
+            Assert.AreEqual(curve.G, snapshot);
+            Assert.AreEqual(-curve.G, source);
+
+            source.Seal();
+            source.Seal();
+            Assert.AreSame(source, source.AsSealed());
+            AssertSealed(source, curve.G.EncodePoint(true));
+            Assert.AreEqual(-curve.G, source);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void IndependentPointsRemainReusableAfterCachedAndInvalidReads(bool useR1)
+        {
+            var curve = useR1 ? ECCurve.Secp256r1 : ECCurve.Secp256k1;
+            var reader = new MemoryReader(curve.G.EncodePoint(false));
+            var point = ECPoint.DeserializeFrom(ref reader, curve);
+            var other = -curve.G;
+            DeserializeInto(point, other.EncodePoint(true));
+            var hash = point.ToSignatureRedeemScriptHash();
+            Assert.ThrowsExactly<FormatException>(() => DeserializeInto(point, [0xff]));
+            Assert.AreEqual(other, point);
+            Assert.AreEqual(hash, point.ToSignatureRedeemScriptHash());
+            DeserializeInto(point, curve.G.EncodePoint(false));
+            Assert.AreEqual(curve.G, point);
+            Assert.AreEqual(curve.G.ToSignatureRedeemScriptHash(), point.ToSignatureRedeemScriptHash());
+            Assert.AreSequenceEqual(curve.G.EncodePoint(true), point.EncodePoint(true));
         }
 
         [TestMethod]

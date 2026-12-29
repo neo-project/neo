@@ -10,10 +10,12 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Cryptography;
 using Neo.IO;
 using Neo.IO.Caching;
 using System.Security.Cryptography;
 using ECCurve = Neo.Cryptography.ECC.ECCurve;
+using ECPoint = Neo.Cryptography.ECC.ECPoint;
 
 namespace Neo.UnitTests.IO.Caching
 {
@@ -33,23 +35,26 @@ namespace Neo.UnitTests.IO.Caching
             Assert.AreEqual(1, cache.Count);
             Assert.IsTrue(cache.TryGet(point, out var found));
             Assert.AreSame(item, found);
-            Assert.AreEqual(point, found.Key);
+            Assert.AreSame(point, found.Key);
         }
 
         [TestMethod]
-        public void MutableKeyIsCopiedBeforeCaching()
+        [DataRow(true)]
+        [DataRow(false)]
+        public void CachedKeySurvivesDeserializationOfCallerPoint(bool legacy)
         {
-            using var cache = new ECDsaCache();
-            using var ecdsa = ECDsa.Create();
-            var curve = ECCurve.Secp256r1;
-            var key = Neo.Cryptography.ECC.ECPoint.DecodePoint(curve.G.EncodePoint(false), curve);
-            cache.Add(new ECDsaCacheItem(key, ecdsa));
+            ECDsa Create(ECPoint point) => legacy ? Crypto.CreateECDsaV0(point) : Crypto.CreateECDsa(point);
 
-            var reader = new MemoryReader((-curve.G).EncodePoint(true));
+            var curve = ECCurve.Secp256r1;
+            var original = ECPoint.Multiply(curve.G, legacy ? 12345 : 12346);
+            var key = ECPoint.DecodePoint(original.EncodePoint(false), curve);
+            var cached = Create(key);
+
+            var reader = new MemoryReader((-original).EncodePoint(true));
             ((ISerializable)key).Deserialize(ref reader);
-            Assert.IsTrue(cache.TryGet(curve.G, out var item));
-            Assert.AreEqual(curve.G, item.Key);
-            Assert.IsFalse(cache.Contains(key));
+            Assert.AreEqual(-original, key);
+            Assert.AreSame(cached, Create(original));
+            Assert.AreNotSame(cached, Create(key));
         }
 
         [TestMethod]
