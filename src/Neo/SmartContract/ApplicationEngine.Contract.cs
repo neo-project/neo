@@ -178,6 +178,13 @@ namespace Neo.SmartContract
             if (!(1 <= m && m <= pubKeys.Length))
                 throw new ArgumentException($"Invalid multisig parameters: m={m}, publicKeys.Count={pubKeys.Length}");
 
+            // Note (#4941): Forcing the Huyao per-key price changed TestNet block
+            // 36,170, tx 0x0a4bf6b7a83b6b66366a0ed726a8241dd2411c13322256aeaf0369fa58f89554:
+            // both paths HALT, but GasConsumed changes from 788,290 to 788,189.
+            // The state at block 73,304 matched; historical GAS still differs.
+            // MainNet block 1,394,579, tx 0xfa0f56838ac2ee726836c83f05543bd525159d707f774a1308d9692385ceaeec:
+            // both paths HALT; GasConsumed changes from 85,913,699 to 85,913,154.
+            // MainNet state at block 1,644,935 matched; historical GAS still differs.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
