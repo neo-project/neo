@@ -306,7 +306,11 @@ namespace Neo.SmartContract
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
-            AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
+            // Note (#4941): Forcing the Huyao rule price changes TestNet block
+            // 922,726, tx 0xc121d414a130bdd3d3bf4bb6444974ed8765590846f0bfd3fa0432684c7b3f4b:
+            // both paths HALT, but GasConsumed changes from 11,936,695 to 11,937,587.
+            if (IsHardforkEnabled(Hardfork.HF_Huyao))
+                AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
         }
 
