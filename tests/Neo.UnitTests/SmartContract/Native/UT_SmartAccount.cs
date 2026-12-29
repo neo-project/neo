@@ -20,6 +20,7 @@ using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Cryptography;
+using Neo.UnitTests.Extensions;
 using Neo.VM;
 using Neo.Wallets;
 using Org.BouncyCastle.Crypto;
@@ -1261,6 +1262,9 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsFalse(SmartAccount.IsValidControllerScript(new byte[SmartAccount.ControllerScriptMaxBytes + 1]));
             Assert.IsFalse(SmartAccount.IsValidControllerScript([0xff]));
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(ReadOnlyMemory<byte>.Empty, out _));
+            Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(SmartAccountTemplates.BuildCreateAccountPrefixScript([]), out _));
+            Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(
+                SmartAccountTemplates.BuildCreateAccountPrefixScript(new byte[SmartAccount.ControllerScriptMaxBytes + 1]), out _));
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix(SmartAccount.EncodeDataPush([(byte)OpCode.PUSH1]), out _));
             Assert.IsFalse(SmartAccount.TryReadCreateAccountPrefix((byte[])[.. SmartAccount.EncodeDataPush([(byte)OpCode.PUSH1]), .. new byte[SmartAccount.CreateAccountTail.Length]], out _));
 
@@ -2091,6 +2095,49 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void ProxyWitnessMustMatchTheTransactionSignerAndWitness()
+        {
+            var settings = TestProtocolSettings.Default;
+            var snapshot = CreateIaraActivatedSnapshot(1);
+            byte[] controller = [(byte)OpCode.DROP, (byte)OpCode.PUSHT, (byte)OpCode.RET];
+            UInt160 accountId = SmartAccount.GetAccountId(controller);
+            UInt160 proxy = SmartAccount.GetAccountAddress(accountId);
+            var tx = BuildProxyTx(proxy, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller), _ => [0x01]);
+            Witness witness = tx.Witnesses[0];
+
+            // Verify the same witness directly so the outer witness count check does not short-circuit the call.
+            bool Verify() => tx.VerifyWitness(settings, snapshot, proxy, witness, Gas, out _);
+            Assert.IsTrue(Verify());
+            tx.Witnesses = [];
+            Assert.IsFalse(Verify());
+            tx.Witnesses = [Witness.Empty];
+            Assert.IsFalse(Verify());
+            tx.Witnesses = [witness];
+            tx.Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.CalledByEntry }];
+            Assert.IsFalse(Verify());
+        }
+
+        [TestMethod]
+        public void OpeningRequiresAnUnoccupiedProxyAddress()
+        {
+            var snapshot = CreateIaraActivatedSnapshot(1);
+            byte[] controller = [(byte)OpCode.DROP, (byte)OpCode.PUSHT, (byte)OpCode.RET];
+            UInt160 accountId = SmartAccount.GetAccountId(controller);
+            UInt160 proxy = SmartAccount.GetAccountAddress(accountId);
+            var tx = BuildProxyTx(proxy, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller), _ => [0x01]);
+            Assert.IsTrue(tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, Gas));
+
+            var contract = TestUtils.GetContract(SmartAccount.CreateProxyScript(accountId));
+            Assert.AreEqual(proxy, contract.Hash);
+            snapshot.AddContract(proxy, contract);
+            Assert.IsFalse(tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, Gas));
+            using var engine = ExecuteTx(snapshot, tx, 2);
+            Assert.AreEqual(VMState.FAULT, engine.State);
+            Assert.Contains(SmartAccount.ErrorAccountAlreadyExists, engine.FaultException?.GetBaseException().Message ?? "");
+            Assert.IsFalse(NativeContract.SmartAccount.IsAccountInitialized(snapshot, accountId));
+        }
+
+        [TestMethod]
         public void TestProofValidation()
         {
             var settings = TestProtocolSettings.Default;
@@ -2142,26 +2189,50 @@ namespace Neo.UnitTests.SmartContract.Native
                 s.EmitPush(SmartAccount.MaxProxyArgs + 1);
                 s.Emit(OpCode.PACK);
             })));
+        }
 
-            // DUP; CAT amplification beyond Witness.MaxInvocationScript (single ByteString and Array total bytes).
-            byte[] chunk = new byte[1024];
-            Assert.IsFalse(CheckInvocation(Build(s =>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void TestProofByteLimit(bool packed)
+        {
+            var snapshot = CreateIaraActivatedSnapshot(1);
+            byte[] controller = packed
+                ? [(byte)OpCode.DROP, (byte)OpCode.DROP, (byte)OpCode.PUSHT, (byte)OpCode.RET]
+                : [(byte)OpCode.DROP, (byte)OpCode.PUSHT, (byte)OpCode.RET];
+            UInt160 accountId = SmartAccount.GetAccountId(controller);
+            UInt160 proxyAddress = SmartAccount.GetAccountAddress(accountId);
+            byte[] script = SmartAccountTemplates.BuildCreateAccountPrefixScript(controller);
+            byte[] proxy = SmartAccount.CreateProxyScript(accountId);
+
+            // Keep the script small while varying the size of the proof it produces.
+            int limit = Witness.MaxInvocationScript;
+            byte[] chunk = new byte[limit / 2 - 1];
+            foreach (int length in new[] { limit - 1, limit, limit + 1 })
             {
-                s.EmitRaw(SmartAccount.EncodeDataPush(chunk));
-                s.Emit(OpCode.DUP);
-                s.Emit(OpCode.CAT);
-                s.EmitRaw(SmartAccount.EncodeDataPush([0x01]));
-                s.Emit(OpCode.CAT);
-            })));
-            Assert.IsFalse(CheckInvocation(Build(s =>
-            {
-                s.EmitRaw(SmartAccount.EncodeDataPush([0x01]));
-                s.EmitRaw(SmartAccount.EncodeDataPush(chunk));
-                s.Emit(OpCode.DUP);
-                s.Emit(OpCode.CAT);
-                s.Emit(OpCode.PUSH2);
-                s.Emit(OpCode.PACK);
-            })));
+                using var sb = new ScriptBuilder();
+                sb.EmitRaw(SmartAccount.EncodeDataPush(chunk));
+                sb.Emit(OpCode.DUP);
+                sb.Emit(OpCode.CAT);
+                if (packed)
+                    sb.Emit(OpCode.CONVERT, [(byte)VM.Types.StackItemType.ByteString]);
+                sb.EmitRaw(SmartAccount.EncodeDataPush(new byte[length - 2 * chunk.Length]));
+                if (packed)
+                {
+                    sb.Emit(OpCode.PUSH2);
+                    sb.Emit(OpCode.PACK);
+                }
+                else
+                {
+                    sb.Emit(OpCode.CAT);
+                    sb.Emit(OpCode.CONVERT, [(byte)VM.Types.StackItemType.ByteString]);
+                }
+
+                var tx = BuildProxyTx(proxyAddress, accountId, script, _ => [0x01]);
+                tx.Witnesses[0] = new Witness { InvocationScript = sb.ToArray(), VerificationScript = proxy };
+                Assert.IsTrue(tx.Witnesses[0].InvocationScript.Length <= limit);
+                Assert.AreEqual(length <= limit, tx.VerifyWitnesses(TestProtocolSettings.Default, snapshot, Gas), $"Proof length {length}");
+            }
         }
 
         [TestMethod]
