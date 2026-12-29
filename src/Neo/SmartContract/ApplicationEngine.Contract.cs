@@ -160,6 +160,7 @@ namespace Neo.SmartContract
             // The state at block 405,933 matched; historical GAS still differs.
             // MainNet block 1,277,980, tx 0x9340934a261283bb4713f274283004b1d4409c6374a64c2707e7105030a62fe0:
             // both paths HALT; GasConsumed changes from 1,008,293,893 to 1,008,286,981.
+            // MainNet state at block 1,638,780 matched; historical GAS still differs.
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 // In the unit of datoshi, 1 datoshi = 1e-8 GAS
