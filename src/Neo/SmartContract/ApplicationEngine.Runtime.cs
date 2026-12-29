@@ -309,6 +309,8 @@ namespace Neo.SmartContract
             // Note (#4941): Forcing the Huyao rule price changes TestNet block
             // 922,726, tx 0xc121d414a130bdd3d3bf4bb6444974ed8765590846f0bfd3fa0432684c7b3f4b:
             // both paths HALT, but GasConsumed changes from 11,936,695 to 11,937,587.
+            // At block 987,482, tx 0x03f7d30abb7862d4cf7358f6b6de300534df7af108d0ccb9b8d180311b8ebb07
+            // changes from HALT to FAULT; persisted state also differs at block 993,017.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
