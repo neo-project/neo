@@ -65,7 +65,7 @@ namespace Neo.Cryptography.ECC
 
         internal void Seal() => _sealed = true;
 
-        // Preserve the caller's ownership when a shared result would alias a mutable operand.
+        // Keep mutable keys independent of the ECDSA cache.
         internal ECPoint AsSealed() => _sealed ? this : new ECPoint(X, Y, Curve) { _sealed = true };
 
         public int CompareTo(ECPoint? other)
@@ -333,8 +333,7 @@ namespace Neo.Cryptography.ECC
             var l = wnaf.Length;
 
             // Apply the Window NAF to p using the precomputed ECPoint values.
-            // The accumulator is an implementation detail, not a shared operand.
-            var q = p._sealed ? p.Curve.Infinity : new ECPoint(null, null, p.Curve);
+            var q = p.Curve.Infinity;
             for (var i = l - 1; i >= 0; i--)
             {
                 q = q.Twice();
@@ -428,7 +427,7 @@ namespace Neo.Cryptography.ECC
             var gamma = (X!.Square() * three + Curve.A) / (Y * two);
             var x3 = gamma.Square() - X! * two;
             var y3 = gamma * (X! - x3) - Y;
-            return new ECPoint(x3, y3, Curve) { _sealed = _sealed };
+            return new ECPoint(x3, y3, Curve);
         }
 
         private static sbyte[] WindowNaf(sbyte width, BigInteger k)
@@ -468,7 +467,7 @@ namespace Neo.Cryptography.ECC
 
         public static ECPoint operator -(ECPoint x)
         {
-            return new ECPoint(x.X, -x.Y!, x.Curve) { _sealed = x._sealed };
+            return new ECPoint(x.X, -x.Y!, x.Curve);
         }
 
         public static ECPoint operator *(ECPoint p, byte[] n)
@@ -486,25 +485,25 @@ namespace Neo.Cryptography.ECC
         public static ECPoint operator +(ECPoint x, ECPoint y)
         {
             if (x.IsInfinity)
-                return x._sealed ? y.AsSealed() : y;
+                return y;
             if (y.IsInfinity)
-                return y._sealed ? x.AsSealed() : x;
+                return x;
             if (x.X!.Equals(y.X))
             {
                 if (x.Y!.Equals(y.Y))
-                    return (y._sealed ? y : x).Twice();
+                    return x.Twice();
                 return x.Curve.Infinity;
             }
             var gamma = (y.Y! - x.Y!) / (y.X! - x.X!);
             var x3 = gamma.Square() - x.X! - y.X!;
             var y3 = gamma * (x.X! - x3) - x.Y!;
-            return new ECPoint(x3, y3, x.Curve) { _sealed = x._sealed || y._sealed };
+            return new ECPoint(x3, y3, x.Curve);
         }
 
         public static ECPoint operator -(ECPoint x, ECPoint y)
         {
             if (y.IsInfinity)
-                return y._sealed ? x.AsSealed() : x;
+                return x;
             return x + (-y);
         }
     }

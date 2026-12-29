@@ -62,7 +62,7 @@ namespace Neo.UnitTests.Cryptography.ECC
             var hash = point.ToSignatureRedeemScriptHash();
             var other = (-point).EncodePoint(true);
 
-            foreach (var target in new[] { point, curve.Infinity, -point })
+            foreach (var target in new[] { point, curve.G, curve.Infinity })
                 Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(target, other));
 
             Assert.AreSame(point, encoded.AsSerializable<ECPoint>());
@@ -464,27 +464,23 @@ namespace Neo.UnitTests.Cryptography.ECC
         [TestMethod]
         [DataRow(true)]
         [DataRow(false)]
-        public void DerivedPointsInheritSealingWithoutSealingIndependentOperands(bool useR1)
+        public void ArithmeticDoesNotPropagateSealing(bool useR1)
         {
             var curve = useR1 ? ECCurve.Secp256r1 : ECCurve.Secp256k1;
             var g = curve.G;
             var independent = ECPoint.DecodePoint(g.EncodePoint(false), curve);
-            var twice = independent.Twice();
-            var replacement = (-g).EncodePoint(true);
-            ECPoint[] shared =
-            [
-                g, curve.Infinity, -g, g.Twice(), ECPoint.Multiply(g, 3),
-                independent + g, g + independent, twice + g, g + twice, twice - g,
-                independent + curve.Infinity, curve.Infinity + independent, independent - curve.Infinity
-            ];
-            foreach (var target in shared)
-                Assert.ThrowsExactly<InvalidOperationException>(() => DeserializeInto(target, replacement));
+            Assert.AreSame(independent, independent + curve.Infinity);
+            Assert.AreSame(independent, curve.Infinity + independent);
+            Assert.AreSame(independent, independent - curve.Infinity);
+            Assert.AreSame(g, g + curve.Infinity);
+            Assert.AreSame(curve.Infinity, g - g);
 
-            ECPoint[] mutable = [independent, twice, -independent, independent + twice, ECPoint.Multiply(independent, 3)];
-            foreach (var target in mutable)
+            var replacement = g.EncodePoint(true);
+            ECPoint[] results = [-g, g.Twice(), g + independent, independent + g, g + g.Twice(), g - g.Twice(), ECPoint.Multiply(g, 3)];
+            foreach (var result in results)
             {
-                DeserializeInto(target, replacement);
-                Assert.AreEqual(-g, target);
+                DeserializeInto(result, replacement);
+                Assert.AreEqual(g, result);
             }
         }
 
