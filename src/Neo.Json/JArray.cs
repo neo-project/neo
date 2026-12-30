@@ -38,6 +38,11 @@ namespace Neo.Json
             _items = items.ToList();
         }
 
+        private JArray(int capacity)
+        {
+            _items = new List<JToken?>(capacity);
+        }
+
         public override JToken? this[int index]
         {
             get
@@ -125,7 +130,7 @@ namespace Neo.Json
 
         public override JToken Clone()
         {
-            var cloned = new JArray();
+            var cloned = new JArray(_items.Count);
 
             foreach (var item in _items)
             {

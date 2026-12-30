@@ -313,15 +313,60 @@ namespace Neo.Json
         /// <returns>The encoded JSON token.</returns>
         public byte[] ToByteArray(bool indented)
         {
-            using MemoryStream ms = new();
-            using Utf8JsonWriter writer = new(ms, new JsonWriterOptions
+            using var buffer = new PooledByteBufferWriter();
+            using Utf8JsonWriter writer = new(buffer, new JsonWriterOptions
             {
                 Indented = indented,
                 SkipValidation = true
             });
             Write(writer);
             writer.Flush();
-            return ms.ToArray();
+            return buffer.WrittenSpan.ToArray();
+        }
+
+        private sealed class PooledByteBufferWriter : IBufferWriter<byte>, IDisposable
+        {
+            private byte[] _buffer = ArrayPool<byte>.Shared.Rent(256);
+            private int _written;
+
+            public ReadOnlySpan<byte> WrittenSpan => _buffer.AsSpan(0, _written);
+
+            public void Advance(int count)
+            {
+                if (count < 0 || count > _buffer.Length - _written)
+                    throw new ArgumentOutOfRangeException(nameof(count));
+                _written += count;
+            }
+
+            public Memory<byte> GetMemory(int sizeHint = 0)
+            {
+                EnsureCapacity(sizeHint);
+                return _buffer.AsMemory(_written);
+            }
+
+            public Span<byte> GetSpan(int sizeHint = 0)
+            {
+                EnsureCapacity(sizeHint);
+                return _buffer.AsSpan(_written);
+            }
+
+            private void EnsureCapacity(int sizeHint)
+            {
+                if (sizeHint < 0) throw new ArgumentOutOfRangeException(nameof(sizeHint));
+                if (sizeHint < 1) sizeHint = 1;
+                if (_buffer.Length - _written >= sizeHint) return;
+
+                int minimumCapacity = checked(_written + sizeHint);
+                int capacity = _buffer.Length <= Array.MaxLength / 2
+                    ? Math.Max(_buffer.Length * 2, minimumCapacity)
+                    : minimumCapacity;
+                byte[] next = ArrayPool<byte>.Shared.Rent(capacity);
+                _buffer.AsSpan(0, _written).CopyTo(next);
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = next;
+            }
+
+            public void Dispose() => ArrayPool<byte>.Shared.Return(_buffer);
         }
 
         /// <summary>
