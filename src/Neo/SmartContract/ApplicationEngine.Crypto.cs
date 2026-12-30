@@ -80,7 +80,7 @@ namespace Neo.SmartContract
             else
                 AddFee(CheckSigPrice * n * _execFeeFactor, false);
             ECPoint[]? decodedPubkeys = null;
-            if (IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
+            if (IsHardforkEnabled(Hardfork.HF_Iara))
             {
                 // Validate all keys before signature matching can exit early.
                 decodedPubkeys = new ECPoint[n];
