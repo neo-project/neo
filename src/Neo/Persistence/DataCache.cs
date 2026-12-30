@@ -46,7 +46,7 @@ namespace Neo.Persistence
                 set
                 {
                     _item = value;
-                    _owner?.InvalidateItemsSnapshot();
+                    _owner?.InvalidateSortedSnapshot();
                 }
             }
 
@@ -58,10 +58,15 @@ namespace Neo.Persistence
                 get => _state;
                 set
                 {
+                    if (_owner is null)
+                    {
+                        _state = value;
+                        return;
+                    }
                     var wasVisible = _state is not (TrackState.Deleted or TrackState.NotFound);
                     var isVisible = value is not (TrackState.Deleted or TrackState.NotFound);
                     _state = value;
-                    if (wasVisible != isVisible) _owner?.InvalidateItemsSnapshot();
+                    if (wasVisible != isVisible) _owner.InvalidateSortedSnapshot();
                 }
             }
         }
@@ -76,74 +81,55 @@ namespace Neo.Persistence
 
         private readonly Dictionary<StorageKey, Trackable> _dictionary = [];
         private readonly HashSet<StorageKey>? _changeSet;
-        // Published arrays are never modified. Existing iterators keep both captured arrays.
-        private StorageKey[]? _sortedKeys;
-        private StorageItem?[]? _itemsSnapshot;
+        // Published arrays are never modified. Existing iterators keep their captured array.
+        private (StorageKey Key, StorageItem? Item)[]? _sortedSnapshot;
 
-        private void InvalidateItemsSnapshot() => _itemsSnapshot = null;
-
-        private void InvalidateKeysSnapshot()
+        // Mutations invalidate the view used by future iterators.
+        private void InvalidateSortedSnapshot()
         {
-            _sortedKeys = null;
-            _itemsSnapshot = null;
+            _sortedSnapshot = null;
         }
 
-        private (StorageKey[] Keys, StorageItem?[] Items) CaptureSortedSnapshot()
+        private (StorageKey Key, StorageItem? Item)[] CaptureSortedSnapshot()
         {
+            if (_sortedSnapshot is { } current) return current;
             // SnapshotCache is used sequentially during execution. Locking this copy
             // would not make the rest of DataCache or its iterators thread-safe.
-            if (_sortedKeys is not { } keys)
-            {
-                keys = [.. _dictionary.Keys];
-                Array.Sort(keys, StorageKeyComparer.Default);
-                _sortedKeys = keys;
-            }
-            if (_itemsSnapshot is not { } items)
-            {
-                items = new StorageItem?[keys.Length];
-                for (var i = 0; i < keys.Length; i++)
-                {
-                    var entry = _dictionary[keys[i]];
-                    items[i] = entry.State is TrackState.Deleted or TrackState.NotFound ? null : entry.Item;
-                }
-                _itemsSnapshot = items;
-            }
+            var rows = new (StorageKey Key, StorageItem? Item)[_dictionary.Count];
+            var index = 0;
+            foreach (var (key, entry) in _dictionary)
+                rows[index++] = (key, entry.State is TrackState.Deleted or TrackState.NotFound ? null : entry.Item);
 
-            return (keys, items);
+            Array.Sort(rows, (a, b) => StorageKeyComparer.Default.Compare(a.Key, b.Key));
+            return _sortedSnapshot = rows;
         }
 
-        private readonly struct SortedRange(StorageKey[] keys, StorageItem?[] items, int offset, bool forward)
+        private readonly struct SortedRange((StorageKey Key, StorageItem? Item)[] rows, int offset, bool forward)
         {
-            public int Count => keys.Length - offset;
+            public int Count => rows.Length - offset;
 
-            public (StorageKey Key, StorageItem? Item) this[int index]
-            {
-                get
-                {
-                    var position = forward ? offset + index : keys.Length - 1 - offset - index;
-                    return (keys[position], items[position]);
-                }
-            }
+            public (StorageKey Key, StorageItem? Item) this[int index] =>
+                rows[forward ? offset + index : rows.Length - 1 - offset - index];
         }
 
-        private static SortedRange GetRange(StorageKey[] keys, StorageItem?[] items,
+        private static SortedRange GetRange((StorageKey Key, StorageItem? Item)[] rows,
             byte[]? boundary, SeekDirection direction)
         {
             var forward = direction == SeekDirection.Forward;
-            if (boundary is null) return new SortedRange(keys, items, 0, forward);
+            if (boundary is null) return new SortedRange(rows, 0, forward);
 
             // Lower bound for forward; upper bound for backward. The latter keeps
             // the start key inclusive when iterating the same array in reverse.
             var low = 0;
-            var high = keys.Length;
+            var high = rows.Length;
             while (low < high)
             {
                 var mid = low + (high - low) / 2;
-                var order = keys[mid].Compare(StorageKeyComparer.Default, boundary);
+                var order = rows[mid].Key.Compare(StorageKeyComparer.Default, boundary);
                 if (order < 0 || (!forward && order == 0)) low = mid + 1;
                 else high = mid;
             }
-            return new SortedRange(keys, items, forward ? low : keys.Length - low, forward);
+            return new SortedRange(rows, forward ? low : rows.Length - low, forward);
         }
 
         public event OnEntryDelegate? OnRead;
@@ -175,7 +161,7 @@ namespace Neo.Persistence
                     {
                         trackable = new Trackable(GetInternal(key), TrackState.None, this);
                         _dictionary.Add(key, trackable);
-                        InvalidateKeysSnapshot();
+                        InvalidateSortedSnapshot();
                     }
                     return trackable.Item;
                 }
@@ -216,7 +202,7 @@ namespace Neo.Persistence
                 else
                 {
                     _dictionary[key] = new Trackable(value, TrackState.Added, this);
-                    InvalidateKeysSnapshot();
+                    InvalidateSortedSnapshot();
                 }
                 _changeSet?.Add(key);
             }
@@ -257,7 +243,7 @@ namespace Neo.Persistence
                         case TrackState.Deleted:
                             DeleteInternal(key);
                             _dictionary.Remove(key);
-                            InvalidateKeysSnapshot();
+                            InvalidateSortedSnapshot();
                             break;
                     }
                 }
@@ -319,7 +305,7 @@ namespace Neo.Persistence
                     if (item == null) return;
                     _dictionary.Add(key, new Trackable(item, TrackState.Deleted, this));
                     _changeSet?.Add(key);
-                    InvalidateKeysSnapshot();
+                    InvalidateSortedSnapshot();
                 }
             }
         }
@@ -519,7 +505,7 @@ namespace Neo.Persistence
                     }
                     _dictionary.Add(key, trackable);
                     _changeSet?.Add(key);
-                    InvalidateKeysSnapshot();
+                    InvalidateSortedSnapshot();
                 }
                 return trackable.Item;
             }
@@ -584,7 +570,7 @@ namespace Neo.Persistence
                         trackable = new Trackable(item, TrackState.None, this);
                     }
                     _dictionary.Add(key, trackable);
-                    InvalidateKeysSnapshot();
+                    InvalidateSortedSnapshot();
                 }
                 return trackable.Item;
             }
@@ -603,10 +589,10 @@ namespace Neo.Persistence
 
             var comparer = direction == SeekDirection.Forward ? StorageKeyComparer.Default : StorageKeyComparer.Reverse;
             var snapshot = CaptureSortedSnapshot();
-            var cached = GetRange(snapshot.Keys, snapshot.Items, keyOrPrefix, direction);
+            var cached = GetRange(snapshot, keyOrPrefix, direction);
 
             // Even keys outside the range historically required reading skipped rows through the cache.
-            var (storeSkip, remainingSkip) = snapshot.Keys.Length == 0 ? (skip, 0) : (0, skip);
+            var (storeSkip, remainingSkip) = snapshot.Length == 0 ? (skip, 0) : (0, skip);
             using var store = SeekInternal(keyOrPrefix ?? [], direction, storeSkip).GetEnumerator();
             var preceding = 0; // Number of cached entries sorted before the current store entry.
             var hasStore = MoveNextUntracked(store, cached, comparer, ref preceding);
@@ -674,7 +660,7 @@ namespace Neo.Persistence
                 var value = TryGetInternalWrapper(key);
                 if (value == null) return null;
                 _dictionary.Add(key, new Trackable(value, TrackState.None, this));
-                InvalidateKeysSnapshot();
+                InvalidateSortedSnapshot();
                 return value;
             }
         }
