@@ -384,6 +384,7 @@ namespace Neo.UnitTests.Persistence
         {
             public int? StoreSkip { get; private set; }
             public bool DisposedIterator { get; private set; }
+            public List<StorageKey> Reads { get; } = [];
 
             protected override IEnumerable<(StorageKey, StorageItem)> SeekInternal(byte[] keyOrPrefix, SeekDirection direction, int skip)
             {
@@ -391,7 +392,10 @@ namespace Neo.UnitTests.Persistence
                 try
                 {
                     foreach (var row in rows.Skip(skip))
+                    {
+                        Reads.Add(row.Item1);
                         yield return row;
+                    }
                 }
                 finally
                 {
@@ -413,15 +417,36 @@ namespace Neo.UnitTests.Persistence
         [TestMethod]
         [DataRow(true)]
         [DataRow(false)]
-        public void SeekOnlyForwardsSkipWhenNoCachedKeyIsInRange(bool inRange)
+        public void SeekOnlyForwardsSkipWhenCacheIsEmpty(bool tracked)
         {
             using var cache = new ProbeCache(_store, (s_key2, s_value2), (s_key4, s_value4), (s_key5, s_value5));
-            cache.Add(inRange ? s_key3 : s_key1, s_value3);
+            if (tracked) cache.Add(s_key3, s_value3);
             var entries = cache.Seek(s_key2.ToArray(), skip: 1);
             Assert.IsNull(cache.StoreSkip);
-            Assert.AreEqual(inRange ? s_key3 : s_key4, entries.First().Key);
-            Assert.AreEqual(inRange ? 0 : 1, cache.StoreSkip);
+            Assert.AreEqual(tracked ? s_key3 : s_key4, entries.First().Key);
+            Assert.AreEqual(tracked ? 0 : 1, cache.StoreSkip);
             Assert.IsTrue(cache.DisposedIterator);
+        }
+
+        [TestMethod]
+        [DataRow(SeekDirection.Forward)]
+        [DataRow(SeekDirection.Backward)]
+        public void ClonedSeekReadsSkippedRowsWhenTrackedKeyIsOutsideRange(SeekDirection direction)
+        {
+            var (outside, last) = direction == SeekDirection.Forward ? (s_key1, s_key3) : (s_key3, s_key1);
+            using var parent = new ProbeCache(_store, (s_key2, s_value2), (last, s_value3));
+            var clone = parent.CloneCache();
+            clone.Add(outside, s_value1);
+
+            using var iterator = clone.Seek(s_key2.ToArray(), direction, skip: 1).GetEnumerator();
+            Assert.IsEmpty(parent.Reads);
+            Assert.IsTrue(iterator.MoveNext());
+            Assert.AreEqual(last, iterator.Current.Key);
+            Assert.IsTrue(iterator.Current.Value.EqualsTo(s_value3));
+            Assert.AreEqual(0, parent.StoreSkip);
+            Assert.AreSequenceEqual(new[] { s_key2, last }, parent.Reads);
+            Assert.IsFalse(iterator.MoveNext());
+            Assert.IsTrue(parent.DisposedIterator);
         }
 
         [TestMethod]
@@ -440,6 +465,81 @@ namespace Neo.UnitTests.Persistence
             _myDataCache.Add(s_key4, s_value4);
             Assert.IsTrue(iterator.MoveNext());
             Assert.AreEqual(s_key3, iterator.Current.Key);
+            Assert.IsFalse(iterator.MoveNext());
+        }
+
+        [TestMethod]
+        [DataRow(SeekDirection.Forward, 0)]
+        [DataRow(SeekDirection.Forward, 1)]
+        [DataRow(SeekDirection.Forward, 2)]
+        [DataRow(SeekDirection.Backward, 0)]
+        [DataRow(SeekDirection.Backward, 1)]
+        [DataRow(SeekDirection.Backward, 2)]
+        public void SeekReadsPastTrackedStoreRowsBeforeReturningNextEntry(SeekDirection direction, int skip)
+        {
+            StorageKey[] keys = [s_key1, s_key2, s_key3, s_key4, s_key5];
+            if (direction == SeekDirection.Backward) Array.Reverse(keys);
+            _store.Put(keys[2].ToArray(), s_value3.ToArray());
+            using var cache = new ProbeCache(_store, [.. keys.Select(p => (p, s_value1))]);
+            cache.Add(keys[0], s_value1);
+            cache.Delete(keys[0]); // NotFound
+            cache.Add(keys[1], s_value2);
+            cache.Delete(keys[2]); // Deleted
+
+            using var iterator = cache.Seek(direction: direction, skip: skip).GetEnumerator();
+            Assert.IsEmpty(cache.Reads);
+
+            (int Key, int Reads)[] expected = [(1, 4), (3, 4), (4, 5)];
+            foreach (var (index, reads) in expected.Skip(skip))
+            {
+                Assert.IsTrue(iterator.MoveNext());
+                Assert.AreEqual(keys[index], iterator.Current.Key);
+                Assert.AreSequenceEqual(keys.Take(reads), cache.Reads);
+            }
+            Assert.IsFalse(iterator.MoveNext());
+            Assert.AreSequenceEqual(keys, cache.Reads);
+            Assert.IsTrue(cache.DisposedIterator);
+        }
+
+        [TestMethod]
+        [DataRow(false, 1)]
+        [DataRow(true, 2)]
+        public void SeekStopsReadingAndDisposesIteratorWhenDisposedEarly(bool tracked, int reads)
+        {
+            using var cache = new ProbeCache(_store, (s_key1, s_value1), (s_key2, s_value2), (s_key3, s_value3));
+            if (tracked) cache.Add(s_key1, s_value1);
+
+            using (var iterator = cache.Seek().GetEnumerator())
+            {
+                Assert.IsTrue(iterator.MoveNext());
+                Assert.AreEqual(s_key1, iterator.Current.Key);
+                Assert.IsFalse(cache.DisposedIterator);
+            }
+
+            Assert.HasCount(reads, cache.Reads);
+            Assert.IsTrue(cache.DisposedIterator);
+        }
+
+        [TestMethod]
+        [DataRow(SeekDirection.Forward)]
+        [DataRow(SeekDirection.Backward)]
+        public void ClonedSeekCopiesNextEntryBeforeReturningOverlappingEntry(SeekDirection direction)
+        {
+            var (first, second) = direction == SeekDirection.Forward ? (s_key1, s_key2) : (s_key2, s_key1);
+            _myDataCache.Add(first, new StorageItem(s_value1.Value.ToArray()));
+            _myDataCache.Add(second, new StorageItem(s_value2.Value.ToArray()));
+            var clone = _myDataCache.CloneCache();
+            clone.GetAndChange(first)!.Value = s_value3.Value;
+
+            using var iterator = clone.Seek(first.ToArray(), direction).GetEnumerator();
+            Assert.IsTrue(iterator.MoveNext());
+            Assert.AreEqual(first, iterator.Current.Key);
+            Assert.IsTrue(iterator.Current.Value.EqualsTo(s_value3));
+
+            _myDataCache.GetAndChange(second)!.Value = s_value4.Value;
+            Assert.IsTrue(iterator.MoveNext());
+            Assert.AreEqual(second, iterator.Current.Key);
+            Assert.IsTrue(iterator.Current.Value.EqualsTo(s_value2));
             Assert.IsFalse(iterator.MoveNext());
         }
 
