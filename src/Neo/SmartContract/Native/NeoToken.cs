@@ -227,11 +227,6 @@ namespace Neo.SmartContract.Native
 
         internal override ContractTask OnPersistAsync(ApplicationEngine engine)
         {
-            // Reconcile legacy registrations before committee selection without updating the ABI.
-            if (Policy.TryGetActivationHeightFromStorage(engine.SnapshotCache, Hardfork.HF_Jackalope, out var height)
-                && height == engine.PersistingBlock!.Index)
-                UnregisterBlockedCandidates(engine);
-
             // Set next committee
             if (ShouldRefreshCommittee(engine.PersistingBlock!.Index, engine.ProtocolSettings.CommitteeMembersCount))
             {
@@ -450,7 +445,7 @@ namespace Neo.SmartContract.Native
             var account = pubkey.ToSignatureRedeemScriptHash();
             if (!engine.CheckWitnessInternal(account))
                 return false;
-            if (engine.IsHardforkEnabled(Hardfork.HF_Jackalope) && Policy.IsBlocked(engine.SnapshotCache, account))
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara) && Policy.IsBlocked(engine.SnapshotCache, account))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             StorageItem item = engine.SnapshotCache.GetAndChange(key, () => new StorageItem(new CandidateState()));

@@ -208,6 +208,11 @@ namespace Neo.SmartContract.Native
                     engine.SnapshotCache.Add(key, new StorageItem(height));
                 }
             }
+
+            if (hardfork == Hardfork.HF_Iara)
+            {
+                NEO.UnregisterBlockedCandidates(engine);
+            }
             return ContractTask.CompletedTask;
         }
 
@@ -607,7 +612,7 @@ namespace Neo.SmartContract.Native
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
             }
 
-            if (engine.IsHardforkEnabled(Hardfork.HF_Jackalope))
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara))
                 NEO.UnregisterBlockedCandidates(engine, account);
 
             engine.SnapshotCache.Add(key,

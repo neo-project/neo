@@ -1266,20 +1266,21 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void BlockAccount_UnregistersCandidateWithoutCandidateWitness()
+        [DataRow(false)]
+        [DataRow(true)]
+        public void BlockAccount_UnregistersCandidateWithoutCandidateWitness(bool iara)
         {
             var snapshot = _snapshotCache.CloneCache();
             var neo = NativeContract.NEO;
             var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
-            var block = PersistBlockAfterIara(snapshot, committee, true);
-            NativeContract.Policy.Call(snapshot, committee, block, "activateHardfork", HardforkName("Jackalope"), DefaultActivationDelay);
+            var block = PersistBlockAfterIara(snapshot, committee, iara);
             var candidate = neo.GetCommittee(snapshot)[0];
             var key = neo.CreateStorageKey(33, candidate);
             snapshot.Add(key, new StorageItem(new NeoToken.CandidateState { Registered = true }));
             var account = new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() };
-            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, CreateBlock(1002), "blockAccount", account).GetBoolean());
-            Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, candidate));
-            Assert.IsFalse(snapshot.Contains(key));
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, block, "blockAccount", account).GetBoolean());
+            Assert.AreEqual(iara ? BigInteger.MinusOne : BigInteger.Zero, neo.GetCandidateVote(snapshot, candidate));
+            Assert.AreEqual(!iara, snapshot.Contains(key));
         }
 
         [TestMethod]
@@ -1292,8 +1293,6 @@ namespace Neo.UnitTests.SmartContract.Native
             var neo = NativeContract.NEO;
             var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
             var block = PersistBlockAfterIara(snapshot, committee, true);
-            NativeContract.Policy.Call(snapshot, committee, block, "activateHardfork", HardforkName("Jackalope"), DefaultActivationDelay);
-            block = CreateBlock(1002);
             var candidate = neo.GetCommittee(snapshot)[0];
             var account = candidate.ToSignatureRedeemScriptHash();
             var voter = neo.GetCommittee(snapshot)[1].ToSignatureRedeemScriptHash();
@@ -1355,23 +1354,27 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void Jackalope_ReconcilesLegacyCandidateOnceBeforeCommitteeRefresh()
+        public void Iara_ReconcilesLegacyCandidateOnceBeforeCommitteeRefresh()
         {
             var snapshot = _snapshotCache.CloneCache();
             var neo = NativeContract.NEO;
             var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
-            var before = PersistBlockAfterIara(snapshot, committee, true);
-            uint period = (uint)TestProtocolSettings.Default.CommitteeMembersCount;
-            uint height = (before.Index / period + 1) * period;
-            NativeContract.Policy.Call(snapshot, committee, before, "activateHardfork", HardforkName("Jackalope"),
-                new ContractParameter(ContractParameterType.Integer) { Value = height - before.Index });
+            var before = CreateBlock(1000);
             var candidate = neo.GetCommittee(snapshot)[0];
+            var other = neo.GetCommittee(snapshot)[1];
             var key = neo.CreateStorageKey(33, candidate);
             var arg = new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() };
             Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, before, "blockAccount", arg).GetBoolean());
             Assert.AreEqual((true, true), UT_NeoToken.Check_RegisterValidator(snapshot, candidate.EncodePoint(true), before));
             snapshot.GetAndChange(key).GetInteroperable<NeoToken.CandidateState>().Votes = 42;
+            snapshot.Add(neo.CreateStorageKey(33, other), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = 7 }));
             var counter = UT_NativeContract.Call_GetContract(snapshot, neo.Hash, before).UpdateCounter;
+
+            uint period = (uint)TestProtocolSettings.Default.CommitteeMembersCount;
+            uint height = (before.Index / period + 1) * period;
+            NativeContract.Policy.Call(snapshot, committee, before, "activateHardfork", HardforkName("Iara"),
+                new ContractParameter(ContractParameterType.Integer) { Value = height - before.Index });
+            Assert.AreEqual(new BigInteger(42), neo.GetCandidateVote(snapshot, candidate));
 
             NotifyEventArgs[] Persist(uint index)
             {
@@ -1383,9 +1386,21 @@ namespace Neo.UnitTests.SmartContract.Native
                 engine.LoadScript(script.ToArray());
                 Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
                 Assert.AreEqual(counter, UT_NativeContract.Call_GetContract(snapshot, neo.Hash, block).UpdateCounter);
-                Assert.IsFalse(engine.Notifications.Any(n => n.EventName == "Update"));
-                Assert.IsEmpty(neo.GetCandidates(snapshot));
-                using var iterator = neo.Call(snapshot, committee, block, "getAllCandidates").GetInterface<IIterator>();
+                var updates = engine.Notifications.Where(n => n.ScriptHash == NativeContract.ContractManagement.Hash && n.EventName == "Update")
+                    .Select(n => new UInt160(n.State[0].GetSpan())).ToArray();
+                Assert.DoesNotContain(neo.Hash, updates);
+                Assert.AreEqual(index == height, updates.Contains(NativeContract.Policy.Hash));
+                if (index == height)
+                {
+                    // Policy finishes initialization before NeoToken refreshes the committee.
+                    var beforePolicyUpdate = engine.Notifications.TakeWhile(n => n.EventName != "Update" || new UInt160(n.State[0].GetSpan()) != NativeContract.Policy.Hash);
+                    Assert.IsTrue(beforePolicyUpdate.Any(n => n.ScriptHash == neo.Hash && n.EventName == "CandidateStateChanged"));
+                }
+                Assert.AreEqual(other, neo.GetCandidates(snapshot).Single().PublicKey);
+                Assert.AreEqual(new BigInteger(7), neo.GetCandidateVote(snapshot, other));
+                using var query = ApplicationEngine.Create(TriggerType.Application, committee, snapshot, block, TestProtocolSettings.Default);
+                using var iterator = neo.Call(query, "getAllCandidates").GetInterface<IIterator>();
+                Assert.IsTrue(iterator.Next());
                 Assert.IsFalse(iterator.Next());
                 Assert.IsTrue(UT_NeoToken.Check_PostPersist(snapshot, block));
                 return engine.Notifications.Where(n => n.ScriptHash == neo.Hash).ToArray();
@@ -1395,11 +1410,13 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(new BigInteger(42), neo.GetCandidateVote(snapshot, candidate));
             var change = Persist(height).Single();
             Assert.AreEqual("CandidateStateChanged", change.EventName);
+            Assert.AreSequenceEqual(candidate.EncodePoint(true), change.State[0].GetSpan().ToArray());
             Assert.IsFalse(change.State[1].GetBoolean());
             Assert.AreEqual(new BigInteger(42), change.State[2].GetInteger());
             Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, candidate));
             var cached = snapshot[neo.CreateStorageKey(14)].GetInteroperable<NeoToken.CachedCommittee>();
             Assert.AreEqual(BigInteger.Zero, cached.Single(p => p.PublicKey.Equals(candidate)).Votes);
+            Assert.AreEqual(new BigInteger(7), cached.Single(p => p.PublicKey.Equals(other)).Votes);
             Assert.IsEmpty(Persist(height + 1));
             Assert.AreEqual(new BigInteger(42), snapshot[key].GetInteroperable<NeoToken.CandidateState>().Votes);
         }

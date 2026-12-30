@@ -951,22 +951,18 @@ namespace Neo.UnitTests.SmartContract.Native
             Transactions = []
         };
 
-        private DataCache ActivateJackalope()
+        private DataCache ActivateIara()
         {
             var snapshot = _snapshotCache.CloneCache();
             var committee = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
-            uint height = 1;
-            foreach (var fork in new[] { "Iara", "Jackalope" })
-            {
-                NativeContract.Policy.Call(snapshot, committee, CandidateBlock(height), "activateHardfork",
-                    new ContractParameter(ContractParameterType.String) { Value = fork },
-                    new ContractParameter(ContractParameterType.Integer) { Value = 1 });
-                var block = CandidateBlock(++height);
-                PersistCommittee(snapshot, block);
-                Assert.IsTrue(Check_PostPersist(snapshot, block));
-            }
-            Assert.IsTrue(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Jackalope, height));
-            _persistingBlock = CandidateBlock(height + 1);
+            NativeContract.Policy.Call(snapshot, committee, CandidateBlock(1), "activateHardfork",
+                new ContractParameter(ContractParameterType.String) { Value = "Iara" },
+                new ContractParameter(ContractParameterType.Integer) { Value = 1 });
+            var block = CandidateBlock(2);
+            PersistCommittee(snapshot, block);
+            Assert.IsTrue(Check_PostPersist(snapshot, block));
+            Assert.IsTrue(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Iara, block.Index));
+            _persistingBlock = CandidateBlock(block.Index + 1);
             return snapshot;
         }
 
@@ -985,7 +981,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [DataRow(false)]
         public void BlockAndRegisterInSameTransaction(bool blockFirst)
         {
-            var snapshot = ActivateJackalope();
+            var snapshot = ActivateIara();
             var key = ECCurve.Secp256r1.G;
             var account = Contract.CreateSignatureContract(key).ScriptHash;
             var witnesses = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot), account);
@@ -1008,7 +1004,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void CommitteeCannotUnregisterWithoutCandidateWitnessAndUnblockingRequiresRegistration()
         {
-            var snapshot = ActivateJackalope();
+            var snapshot = ActivateIara();
             var key = ECCurve.Secp256r1.G;
             var point = key.EncodePoint(true);
             Assert.AreEqual((true, true), Check_RegisterValidator(snapshot, point, _persistingBlock));
@@ -1030,7 +1026,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void BlockedCandidateGasPaymentFaultsAndRollsBack()
         {
-            var snapshot = ActivateJackalope();
+            var snapshot = ActivateIara();
             var key = ECCurve.Secp256r1.G;
             SetCandidateBlocked(snapshot, key);
             var payer = Contract.CreateSignatureContract(key + key).ScriptHash;
@@ -1067,7 +1063,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void BlockCandidateBeyondGetCandidatesLimit()
         {
-            var snapshot = ActivateJackalope();
+            var snapshot = ActivateIara();
             var neo = NativeContract.NEO;
             var key = ECCurve.Secp256r1.G;
             for (int i = 0; i < 257; i++, key += ECCurve.Secp256r1.G)
@@ -1087,7 +1083,7 @@ namespace Neo.UnitTests.SmartContract.Native
         [TestMethod]
         public void BlockedLeaderIsReplacedAtCommitteeRefreshAndStopsEarningRewards()
         {
-            var snapshot = ActivateJackalope();
+            var snapshot = ActivateIara();
             var settings = TestProtocolSettings.Default;
             var neo = NativeContract.NEO;
             var gas = NativeContract.GAS;
