@@ -44,16 +44,8 @@ namespace Neo.Persistence
                 get => _item;
                 set
                 {
-                    if (_owner is null)
-                    {
-                        _item = value;
-                        return;
-                    }
-                    lock (_owner._dictionary)
-                    {
-                        _item = value;
-                        _owner.InvalidateSortedSnapshot();
-                    }
+                    _item = value;
+                    _owner?.InvalidateSortedSnapshot();
                 }
             }
 
@@ -65,16 +57,8 @@ namespace Neo.Persistence
                 get => _state;
                 set
                 {
-                    if (_owner is null)
-                    {
-                        _state = value;
-                        return;
-                    }
-                    lock (_owner._dictionary)
-                    {
-                        _state = value;
-                        _owner.InvalidateSortedSnapshot();
-                    }
+                    _state = value;
+                    _owner?.InvalidateSortedSnapshot();
                 }
             }
         }
@@ -89,14 +73,12 @@ namespace Neo.Persistence
 
         private readonly Dictionary<StorageKey, Trackable> _dictionary = [];
         private readonly HashSet<StorageKey>? _changeSet;
-        // Published arrays are never modified. Existing iterators keep their captured version.
+        // Published arrays are never modified. Existing iterators keep their captured array.
         private (StorageKey Key, StorageItem? Item)[]? _sortedSnapshot;
-        private long _dictionaryVersion;
 
-        // Call only while holding _dictionary's lock, after changing keys, state, or Item.
+        // Mutations invalidate the view used by future iterators.
         private void InvalidateSortedSnapshot()
         {
-            _dictionaryVersion++;
             _sortedSnapshot = null;
         }
 
@@ -109,28 +91,16 @@ namespace Neo.Persistence
 
         private (StorageKey Key, StorageItem? Item)[] CaptureSortedSnapshot()
         {
-            (StorageKey Key, StorageItem? Item)[] rows;
-            long version;
-            lock (_dictionary)
-            {
-                if (_sortedSnapshot is { } current) return current;
-                version = _dictionaryVersion;
-                rows = new (StorageKey, StorageItem?)[_dictionary.Count];
-                var index = 0;
-                foreach (var (key, entry) in _dictionary)
-                    rows[index++] = (key, entry.State is TrackState.Deleted or TrackState.NotFound ? null : entry.Item);
-            }
+            if (_sortedSnapshot is { } current) return current;
+            // SnapshotCache is used sequentially during execution. Locking this copy
+            // would not make the rest of DataCache or its iterators thread-safe.
+            var rows = new (StorageKey Key, StorageItem? Item)[_dictionary.Count];
+            var index = 0;
+            foreach (var (key, entry) in _dictionary)
+                rows[index++] = (key, entry.State is TrackState.Deleted or TrackState.NotFound ? null : entry.Item);
 
-            // Keep the expensive sort outside the dictionary lock, as Seek does today.
             Array.Sort(rows, (a, b) => StorageKeyComparer.Default.Compare(a.Key, b.Key));
-            lock (_dictionary)
-            {
-                // A concurrent mutation does not change this iterator's captured view.
-                // It only prevents publishing the old view for future iterators.
-                if (version == _dictionaryVersion)
-                    return _sortedSnapshot ??= rows;
-            }
-            return rows;
+            return _sortedSnapshot = rows;
         }
 
         private readonly struct SortedRange((StorageKey Key, StorageItem? Item)[] rows, int offset, bool forward)
