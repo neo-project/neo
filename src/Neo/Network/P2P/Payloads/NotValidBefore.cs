@@ -17,7 +17,7 @@ using System.IO;
 
 namespace Neo.Network.P2P.Payloads
 {
-    public class NotValidBefore : TransactionAttribute
+    public class NotValidBefore : TransactionAttribute, ISerializable<NotValidBefore>
     {
         /// <summary>
         /// Indicates that the transaction is not valid before this height.

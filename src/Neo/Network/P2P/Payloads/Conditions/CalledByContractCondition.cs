@@ -13,7 +13,6 @@ using Neo.Extensions;
 using Neo.IO;
 using Neo.Json;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -22,7 +21,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class CalledByContractCondition : WitnessCondition, IEquatable<CalledByContractCondition>
+    public class CalledByContractCondition : WitnessCondition, IEquatable<CalledByContractCondition>, ISerializable<CalledByContractCondition>
     {
         /// <summary>
         /// The script hash to be checked.

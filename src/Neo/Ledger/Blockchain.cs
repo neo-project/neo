@@ -565,7 +565,7 @@ namespace Neo.Ledger
         {
             using (var snapshot = _system.GetSnapshotCache())
             {
-                var allApplicationExecuted = new List<ApplicationExecuted>();
+                var allApplicationExecuted = new List<ApplicationExecuted>(block.Transactions.Length + 2);
                 TransactionState[] transactionStates;
                 using (var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, _system.Settings, 0))
                 {
@@ -584,13 +584,14 @@ namespace Neo.Ledger
                     transactionStates = engine.GetState<TransactionState[]>()!;
                 }
 
-                var clonedSnapshot = snapshot.CloneCache();
+                DataCache? clonedSnapshot = null;
                 var persistTransactionVMState = _system.Settings.IsHardforkEnabled(Hardfork.HF_Huyao, block.Index);
                 // Apply transaction execution changes through clonedSnapshot so they can be
                 // discarded on FAULT. Persist the final VM state directly in snapshot.
                 foreach (var transactionState in transactionStates)
                 {
                     var tx = transactionState.Transaction!;
+                    clonedSnapshot ??= snapshot.CloneCache();
                     using var engine = ApplicationEngine.Create(TriggerType.Application, tx, clonedSnapshot, block, _system.Settings, tx.SystemFee);
                     engine.LoadScript(tx.Script);
                     transactionState.State = engine.Execute();
@@ -605,7 +606,7 @@ namespace Neo.Ledger
                         // A committee-signed unknown hardfork must halt the node, not just FAULT the tx.
                         if (UnknownHardforkException.IsInstance(engine.FaultException))
                             throw engine.FaultException!;
-                        clonedSnapshot = snapshot.CloneCache();
+                        clonedSnapshot = null;
                     }
 
                     var applicationExecuted = new ApplicationExecuted(engine);
@@ -722,12 +723,12 @@ namespace Neo.Ledger
             builder.Add(NativeContract.NEO.GetCommitteeAddress(snapshot));
             var validators = NativeContract.NEO.GetNextBlockValidators(snapshot, settings.ValidatorsCount);
             builder.Add(Contract.GetBFTAddress(validators));
-            builder.UnionWith(validators.Select(u => Contract.CreateSignatureRedeemScript(u).ToScriptHash()));
+            builder.UnionWith(validators.Select(u => u.ToSignatureRedeemScriptHash()));
             var stateValidators = NativeContract.RoleManagement.GetDesignatedByRole(snapshot, Role.StateValidator, currentHeight);
             if (stateValidators.Length > 0)
             {
                 builder.Add(Contract.GetBFTAddress(stateValidators));
-                builder.UnionWith(stateValidators.Select(u => Contract.CreateSignatureRedeemScript(u).ToScriptHash()));
+                builder.UnionWith(stateValidators.Select(u => u.ToSignatureRedeemScriptHash()));
             }
             return builder.ToImmutable();
         }

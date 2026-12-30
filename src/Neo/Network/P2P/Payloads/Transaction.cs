@@ -24,6 +24,7 @@ using Neo.Wallets;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -35,7 +36,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a transaction.
     /// </summary>
-    public class Transaction : IEquatable<Transaction>, IInventory, IInteroperable
+    public class Transaction : IEquatable<Transaction>, IInventory, IInteroperable, ISerializable<Transaction>
     {
         /// <summary>
         /// The maximum size of a transaction.
@@ -193,6 +194,8 @@ namespace Neo.Network.P2P.Payloads
         private static TransactionAttribute[] DeserializeAttributes(ref MemoryReader reader, int maxCount)
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
+            if (count == 0) return [];
+            if (count == 1) return [TransactionAttribute.DeserializeFrom(ref reader)];
             TransactionAttribute[] attributes = new TransactionAttribute[count];
             HashSet<TransactionAttributeType> hashset = new();
             for (int i = 0; i < count; i++)
@@ -209,6 +212,7 @@ namespace Neo.Network.P2P.Payloads
         {
             int count = (int)reader.ReadVarInt((ulong)maxCount);
             if (count == 0) throw new FormatException("Signers in Transaction is empty");
+            if (count == 1) return [reader.ReadSerializable<Signer>()];
             Signer[] signers = new Signer[count];
             HashSet<UInt160> hashset = new();
             for (int i = 0; i < count; i++)
@@ -324,8 +328,8 @@ namespace Neo.Network.P2P.Payloads
             json["version"] = Version;
             json["nonce"] = Nonce;
             json["sender"] = Sender.ToAddress(settings.AddressVersion);
-            json["sysfee"] = SystemFee.ToString();
-            json["netfee"] = NetworkFee.ToString();
+            json["sysfee"] = SystemFee.ToString(CultureInfo.InvariantCulture);
+            json["netfee"] = NetworkFee.ToString(CultureInfo.InvariantCulture);
             json["validuntilblock"] = ValidUntilBlock;
 
             var signers = new JArray();

@@ -106,12 +106,10 @@ namespace Neo.SmartContract.Native
             var list = engine.CurrentContext!.GetState<List<GasDistribution>>();
             if (list.Count == 0) return;
 
-            var huyao = engine.IsHardforkEnabled(Hardfork.HF_Huyao);
-
             foreach (var distribution in list)
             {
                 // Payment callbacks may block or destroy an account after its reward was calculated.
-                var recipient = huyao && Policy.IsBlocked(engine.SnapshotCache, distribution.Account)
+                var recipient = Policy.IsBlocked(engine.SnapshotCache, distribution.Account)
                     ? Treasury.Hash : distribution.Account;
                 await GAS.Mint(engine, recipient, distribution.Amount, callOnPayment);
             }
@@ -280,7 +278,7 @@ namespace Neo.SmartContract.Native
             var gasPerBlock = GetGasPerBlock(engine.SnapshotCache);
             var committee = GetCommitteeFromCache(engine.SnapshotCache);
             var pubkey = committee[index].PublicKey;
-            var account = Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash();
+            var account = pubkey.ToSignatureRedeemScriptHash();
             await GAS.Mint(engine, account, gasPerBlock * CommitteeRewardRatio / 100, false);
 
             // Record the cumulative reward of the voters of committee
@@ -435,7 +433,7 @@ namespace Neo.SmartContract.Native
             // 0x9ba02e5aec7f7d316e92f39d3d6008754e8577442418d6c85ba51a74a93eae16.
             // Keep the fork check for all networks while existing Testnet history is supported.
             if (!engine.IsHardforkEnabled(Hardfork.HF_Echidna) &&
-                !engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
+                !engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             // In the unit of picoGAS, 1 picoGAS = 1e-12 GAS
             engine.AddFee(GetRegisterPrice(engine.SnapshotCache), true);
@@ -444,7 +442,7 @@ namespace Neo.SmartContract.Native
 
         private bool RegisterInternal(ApplicationEngine engine, ECPoint pubkey)
         {
-            if (!engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
+            if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             StorageItem item = engine.SnapshotCache.GetAndChange(key, () => new StorageItem(new CandidateState()));
@@ -466,7 +464,7 @@ namespace Neo.SmartContract.Native
         [ContractMethod(Hardfork.HF_Echidna, /* */ CpuFee = 1 << 16, RequiredCallFlags = CallFlags.States | CallFlags.AllowNotify)]
         private bool UnregisterCandidate(ApplicationEngine engine, ECPoint pubkey)
         {
-            if (!engine.CheckWitnessInternal(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash()))
+            if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             if (engine.SnapshotCache.TryGet(key) is null) return true;
@@ -558,7 +556,6 @@ namespace Neo.SmartContract.Native
         internal (ECPoint PublicKey, BigInteger Votes)[] GetCandidates(DataCache snapshot)
         {
             return GetCandidatesInternal(snapshot)
-                .Select(p => (p.PublicKey, p.State.Votes))
                 .Take(256)
                 .ToArray();
         }
@@ -566,25 +563,37 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Gets the registered candidates iterator.
         /// </summary>
-        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="engine">The current application engine.</param>
         /// <returns>All the registered candidates.</returns>
         [ContractMethod(CpuFee = 1 << 22, RequiredCallFlags = CallFlags.ReadStates)]
-        private IIterator GetAllCandidates(IReadOnlyStore snapshot)
+        private IIterator GetAllCandidates(ApplicationEngine engine)
         {
             const FindOptions options = FindOptions.RemovePrefix | FindOptions.DeserializeValues | FindOptions.PickField1;
-            var enumerator = GetCandidatesInternal(snapshot)
-                .Select(p => (p.Key, p.Value))
+            var snapshot = engine.SnapshotCache;
+            var enumerator = snapshot.Find(CreateStorageKey(Prefix_Candidate))
+                // Leave the serialized votes for StorageIterator.Value and its byte accounting.
+                .Where(p => CandidateState.IsRegistered(p.Value) && !IsCandidateBlocked(snapshot, p.Key))
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options);
+            return new StorageIterator(enumerator, 1, options, engine);
         }
 
-        internal IEnumerable<(StorageKey Key, StorageItem Value, ECPoint PublicKey, CandidateState State)> GetCandidatesInternal(IReadOnlyStore snapshot)
+        private static bool IsCandidateBlocked(IReadOnlyStore snapshot, StorageKey key)
         {
-            var prefixKey = CreateStorageKey(Prefix_Candidate);
-            return snapshot.Find(prefixKey)
-                .Select(p => (p.Key, p.Value, PublicKey: p.Key.Key[1..].AsSerializable<ECPoint>(), State: p.Value.GetInteroperable<CandidateState>()))
-                .Where(p => p.State.Registered)
-                .Where(p => !Policy.IsBlocked(snapshot, Contract.CreateSignatureRedeemScript(p.PublicKey).ToScriptHash()));
+            // Candidate keys already contain the compressed public key after the prefix.
+            var script = Contract.CreateSignatureRedeemScript(key.Key.Span[1..]);
+            return Policy.IsBlocked(snapshot, script.ToScriptHash());
+        }
+
+        internal IEnumerable<(ECPoint PublicKey, BigInteger Votes)> GetCandidatesInternal(IReadOnlyStore snapshot)
+        {
+            foreach (var (key, value) in snapshot.Find(CreateStorageKey(Prefix_Candidate)))
+            {
+                var state = value.GetInteroperable<CandidateState>();
+                if (!state.Registered) continue;
+                var publicKey = ECPoint.DecodePoint(key.Key.Span[1..], ECCurve.Secp256r1);
+                if (Policy.IsBlocked(snapshot, publicKey.ToSignatureRedeemScriptHash())) continue;
+                yield return (publicKey, state.Votes);
+            }
         }
 
         /// <summary>
@@ -658,7 +667,6 @@ namespace Neo.SmartContract.Native
             decimal votersCount = (decimal)(BigInteger)snapshot[_votersCount];
             decimal voterTurnout = votersCount / (decimal)TotalAmount;
             var candidates = GetCandidatesInternal(snapshot)
-                .Select(p => (p.PublicKey, p.State.Votes))
                 .ToArray();
             if (voterTurnout < EffectiveVoterTurnout || candidates.Length < settings.CommitteeMembersCount)
                 return settings.StandbyCommittee.Select(p => (p, candidates.FirstOrDefault(k => k.PublicKey.Equals(p)).Votes));
@@ -734,6 +742,19 @@ namespace Neo.SmartContract.Native
         {
             public bool Registered;
             public BigInteger Votes;
+
+            internal static bool IsRegistered(StorageItem item)
+            {
+                if (item.GetCachedInteroperable<CandidateState>() is { } state)
+                    return state.Registered;
+
+                var value = item.Value;
+                // ToStackItem encodes a two-field struct with Registered first.
+                if (value.Span is [(byte)StackItemType.Struct, 2, (byte)StackItemType.Boolean, var flag, ..] && flag <= 1)
+                    return flag == 1;
+
+                return BinarySerializer.DeserializeField(value, VM.ExecutionEngineLimits.Default, 0, out _).GetBoolean();
+            }
 
             public void FromStackItem(StackItem stackItem)
             {

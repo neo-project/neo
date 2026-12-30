@@ -10,9 +10,9 @@
 // modifications are permitted.
 
 using System;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 
 namespace Neo
 {
@@ -56,13 +56,7 @@ namespace Neo
         /// <param name="value">The value of the number.</param>
         public BigDecimal(decimal value)
         {
-            Span<int> span = stackalloc int[4];
-            decimal.GetBits(value, span);
-            var buffer = MemoryMarshal.AsBytes((ReadOnlySpan<int>)span);
-            _value = new BigInteger(buffer[..12], isUnsigned: true);
-
-            if (buffer[15] != 0) _value = -_value;
-            _decimals = buffer[14];
+            (_value, _decimals) = DecomposeDecimal(value);
         }
 
         /// <summary>
@@ -72,17 +66,28 @@ namespace Neo
         /// <param name="decimals">The number of decimal places for this number.</param>
         public BigDecimal(decimal value, byte decimals)
         {
-            Span<int> span = stackalloc int[4];
-            decimal.GetBits(value, span);
-            var buffer = MemoryMarshal.AsBytes((ReadOnlySpan<int>)span);
-            _value = new BigInteger(buffer[..12], isUnsigned: true);
-            if (buffer[14] > decimals)
-                throw new ArgumentException($"Decimal value has {buffer[14]} decimal places, which exceeds the maximum allowed precision of {decimals}.", nameof(value));
-            else if (buffer[14] < decimals)
-                _value *= BigInteger.Pow(10, decimals - buffer[14]);
+            var (unscaled, scale) = DecomposeDecimal(value);
+            if (scale > decimals)
+                throw new ArgumentException($"Decimal value has {scale} decimal places, which exceeds the maximum allowed precision of {decimals}.", nameof(value));
+            if (scale < decimals)
+                unscaled *= BigInteger.Pow(10, decimals - scale);
 
-            if (buffer[15] != 0) _value = -_value;
+            _value = unscaled;
             _decimals = decimals;
+        }
+
+        private static (BigInteger Value, byte Decimals) DecomposeDecimal(decimal value)
+        {
+            Span<int> bits = stackalloc int[4];
+            decimal.GetBits(value, bits);
+            Span<byte> mantissa = stackalloc byte[12];
+            BinaryPrimitives.WriteInt32LittleEndian(mantissa, bits[0]);
+            BinaryPrimitives.WriteInt32LittleEndian(mantissa[4..], bits[1]);
+            BinaryPrimitives.WriteInt32LittleEndian(mantissa[8..], bits[2]);
+            var unscaled = new BigInteger(mantissa, isUnsigned: true);
+            if (bits[3] < 0) unscaled = -unscaled;
+            byte scale = (byte)((bits[3] >> 16) & 0xFF);
+            return (unscaled, scale);
         }
 
         /// <summary>
@@ -102,7 +107,7 @@ namespace Neo
             {
                 var divisor = BigInteger.Pow(10, _decimals - decimals);
                 value = BigInteger.DivRem(_value, divisor, out var remainder);
-                if (remainder > BigInteger.Zero)
+                if (!remainder.IsZero)
                     throw new ArgumentOutOfRangeException(nameof(decimals));
             }
             return new BigDecimal(value, decimals);

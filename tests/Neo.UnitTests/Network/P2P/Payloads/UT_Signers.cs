@@ -143,7 +143,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             {
                 Scopes = WitnessScope.WitnessRules,
                 Account = UInt160.Zero,
-                Rules = new WitnessRule[]{ new WitnessRule()
+                Rules = new WitnessRule[]{ new()
                 {
                     Action = WitnessRuleAction.Allow,
                     Condition = new AndCondition()
@@ -181,7 +181,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             {
                 Scopes = WitnessScope.WitnessRules,
                 Account = UInt160.Zero,
-                Rules = new WitnessRule[]{ new WitnessRule()
+                Rules = new WitnessRule[]{ new()
                 {
                     Action = WitnessRuleAction.Allow,
                     Condition = new OrCondition()

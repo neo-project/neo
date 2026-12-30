@@ -14,7 +14,6 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Network.P2P.Payloads.Conditions;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -26,7 +25,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// The rule used to describe the scope of the witness.
     /// </summary>
-    public class WitnessRule : IInteroperable, ISerializable, IEquatable<WitnessRule>
+    public class WitnessRule : IInteroperable, ISerializable<WitnessRule>, IEquatable<WitnessRule>
     {
         /// <summary>
         /// Indicates the action to be taken if the current context meets with the rule.

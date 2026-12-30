@@ -12,7 +12,6 @@
 using Neo.IO;
 using Neo.Json;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -21,7 +20,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class BooleanCondition : WitnessCondition, IEquatable<BooleanCondition>
+    public class BooleanCondition : WitnessCondition, IEquatable<BooleanCondition>, ISerializable<BooleanCondition>
     {
         /// <summary>
         /// The expression of the <see cref="BooleanCondition"/>.

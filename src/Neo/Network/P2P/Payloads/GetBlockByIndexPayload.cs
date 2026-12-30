@@ -18,7 +18,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to request for blocks by index.
     /// </summary>
-    public class GetBlockByIndexPayload : ISerializable
+    public class GetBlockByIndexPayload : ISerializable<GetBlockByIndexPayload>
     {
         /// <summary>
         /// The starting index of the blocks to request.

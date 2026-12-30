@@ -12,9 +12,9 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.BLS12_381;
 using Neo.Extensions;
-using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
+using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.Text;
@@ -89,6 +89,7 @@ namespace Neo.UnitTests.SmartContract.Native
         {
             _engine.SnapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
                 new StorageItem(0u));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, _engine.SnapshotCache, settings: TestProtocolSettings.Default);
             byte[] identity = new byte[96];
             identity[0] = 0xc0;
 
@@ -96,7 +97,7 @@ namespace Neo.UnitTests.SmartContract.Native
             byte[] encoded = CryptoLib.Bls12381Serialize(original);
             Assert.AreSequenceEqual(identity, encoded);
 
-            var restored = CryptoLib.Bls12381Deserialize(_engine, encoded);
+            var restored = CryptoLib.Bls12381Deserialize(iaraEngine, encoded);
             Assert.IsTrue(CryptoLib.Bls12381Equal(original, restored));
         }
 
@@ -113,6 +114,56 @@ namespace Neo.UnitTests.SmartContract.Native
             byte[] sortFlag = (byte[])identity.Clone();
             sortFlag[0] = 0xe0;
             Assert.Throws<Exception>(() => CryptoLib.Bls12381Deserialize(_engine, sortFlag));
+        }
+
+        [TestMethod]
+        public void Bls12381Deserialize_Gt_ValidatesSubgroupFromIara()
+        {
+            byte[] zero = new byte[576];
+            byte[] orderTwo = new Gt(-Fp12.One).ToArray();
+            byte[] outsideSubgroup = new Gt(Fp12.One + Fp12.One).ToArray();
+
+            // Historical blocks retain the old decoding behavior.
+            CryptoLib.Bls12381Deserialize(_engine, zero);
+            CryptoLib.Bls12381Deserialize(_engine, orderTwo);
+            CryptoLib.Bls12381Deserialize(_engine, outsideSubgroup);
+
+            _engine.SnapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
+                new StorageItem(0u));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, _engine.SnapshotCache,
+                settings: TestProtocolSettings.Default);
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, zero));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, orderTwo));
+            Assert.ThrowsExactly<FormatException>(() => CryptoLib.Bls12381Deserialize(iaraEngine, outsideSubgroup));
+
+            var identity = CryptoLib.Bls12381Deserialize(iaraEngine, Gt.Identity.ToArray());
+            Assert.IsTrue(identity.GetInterface<Gt>().IsIdentity);
+
+            G1Affine g1 = G1Affine.FromCompressed(G1);
+            G2Affine g2 = G2Affine.FromCompressed(G2);
+            byte[] pairing = Bls12.Pairing(in g1, in g2).ToArray();
+            Assert.AreSequenceEqual(pairing, CryptoLib.Bls12381Deserialize(iaraEngine, pairing).GetInterface<Gt>().ToArray());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void Bls12381Deserialize_Gt_NativeCallRespectsIara(bool iara)
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            if (iara)
+            {
+                snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, Encoding.UTF8.GetBytes("Iara")),
+                    new StorageItem(0u));
+            }
+
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", new byte[576]);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
         }
 
         [TestMethod]

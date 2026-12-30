@@ -381,5 +381,33 @@ namespace Neo.UnitTests.SmartContract
             Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
             if (iara) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
         }
+
+        [TestMethod]
+        public void GetRandom_MixesBlockNonceInLittleEndian()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var block = new Block
+            {
+                Header = new Header
+                {
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = tx.Hash,
+                    Nonce = 0x0102030405060708UL,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = [tx]
+            };
+
+            byte[] expectedNonce = tx.Hash.GetSpan()[..16].ToArray();
+            ReadOnlySpan<byte> nonceBytes = [8, 7, 6, 5, 4, 3, 2, 1];
+            for (int i = 0; i < nonceBytes.Length; i++)
+                expectedNonce[i] ^= nonceBytes[i];
+            var expected = new BigInteger(Neo.Cryptography.Helper.Murmur128(expectedNonce, TestProtocolSettings.Default.Network), isUnsigned: true);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(),
+                block, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(expected, engine.GetRandom());
+        }
     }
 }

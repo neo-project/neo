@@ -15,7 +15,6 @@ using Neo.IO;
 using Neo.Json;
 using Neo.Ledger;
 using Neo.Persistence;
-using Neo.SmartContract.Native;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,7 +25,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a block.
     /// </summary>
-    public sealed class Block : IEquatable<Block>, IInventory
+    public sealed class Block : IEquatable<Block>, IInventory, ISerializable<Block>
     {
         /// <summary>
         /// The header of the block.

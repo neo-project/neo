@@ -18,7 +18,7 @@ namespace Neo.Network.P2P.Capabilities
     /// <summary>
     /// Indicates that the node is a server.
     /// </summary>
-    public class ServerCapability : NodeCapability
+    public class ServerCapability : NodeCapability, ISerializable<ServerCapability>
     {
         /// <summary>
         /// Indicates the port that the node is listening on.

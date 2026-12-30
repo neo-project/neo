@@ -276,6 +276,10 @@ namespace Neo.SmartContract
         {
             if ((callFlags & ~CallFlags.All) != 0)
                 throw new ArgumentOutOfRangeException(nameof(callFlags), $"Invalid call flags: {callFlags}");
+            // Note (#4941): Forcing the post-Huyao byte fee changed TestNet block
+            // 2,749,471, tx 0x5a817af95a7c5ddb437c27ebed34f950d9768a383c893a459591c012af35a23e:
+            // both paths FAULT with InvalidOperationException, but GasConsumed
+            // changes from 202,959 to 203,010. Preserve historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(LoadScriptPricePerByte * script.Length * _execFeeFactor, false);
             ExecutionContextState state = CurrentContext!.GetState<ExecutionContextState>();
@@ -302,10 +306,19 @@ namespace Neo.SmartContract
             UInt160 hash = hashOrPubkey.Length switch
             {
                 20 => new UInt160(hashOrPubkey.Span),
-                33 => Contract.CreateSignatureRedeemScript(ECPoint.DecodePoint(hashOrPubkey.Span, ECCurve.Secp256r1)).ToScriptHash(),
+                33 => ECPoint.DecodePoint(hashOrPubkey.Span, ECCurve.Secp256r1).ToSignatureRedeemScriptHash(),
                 _ => throw new ArgumentException("Invalid hashOrPubkey length", nameof(hashOrPubkey))
             };
             var result = CheckWitnessInternal(hash, out var rulesCount);
+            // Note (#4941): Forcing the Huyao rule price changes TestNet block
+            // 922,726, tx 0xc121d414a130bdd3d3bf4bb6444974ed8765590846f0bfd3fa0432684c7b3f4b:
+            // both paths HALT, but GasConsumed changes from 11,936,695 to 11,937,587.
+            // At block 987,482, tx 0x03f7d30abb7862d4cf7358f6b6de300534df7af108d0ccb9b8d180311b8ebb07
+            // changes from HALT to FAULT; persisted state also differs at block 993,017.
+            // MainNet block 2,335,629, tx 0xf0042e6ad231027c5d1e15e5d6915cf229aa5cd43f12bc516d33b4bec3e94e45:
+            // GasConsumed rises from 28,628,647 to 28,632,215. At block 2,369,063,
+            // tx 0xd7072cbce75755cb6f5a2880cbfcf84a76abf4ba049161c21c5ccb25baf5a3ef
+            // changes from HALT to FAULT; state also differs at block 2,371,041.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(CheckWitnessPricePerRule * rulesCount * _execFeeFactor, false);
             return result;
@@ -403,6 +416,11 @@ namespace Neo.SmartContract
             byte[] buffer;
             // In the unit of datoshi, 1 datoshi = 1e-8 GAS
             long price;
+            // Note (#4815): MainNet block 287,877, tx
+            // 0x2a863d7b3ad12a4e84ef71912c53a6dccbb11faec8bf8f588b3d311aa8d268fb
+            // HALTs on both paths, but forcing the modern path changes GasConsumed
+            // from 7,270,720 to 7,319,776. The persisted states at block
+            // 290,070 also differ. Preserve the historical behavior.
             if (IsHardforkEnabled(Hardfork.HF_Aspidochelone))
             {
                 buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network + randomTimes++);
@@ -410,7 +428,8 @@ namespace Neo.SmartContract
             }
             else
             {
-                buffer = nonceData = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
+                buffer = Cryptography.Helper.Murmur128(nonceData, ProtocolSettings.Network);
+                buffer.AsSpan().CopyTo(nonceData);
                 price = 1 << 4;
             }
             if (!IsHardforkEnabled(Hardfork.HF_Huyao))
@@ -491,6 +510,12 @@ namespace Neo.SmartContract
             }
             BinarySerializer.Validate(state, MaxNotificationSize, Limits.MaxStackSize);
             SendNotification(CurrentScriptHash!, name, state, out var count);
+            // Note (#4941): Removing this Huyao gate raised GasConsumed for
+            // MainNet block 4,120,004, tx
+            // 0x3f18b98e018767a14fe6c3e2c441e2ca6e287a423591ef13e023709f3bc6d445
+            // from 30,636,556 to 30,640,340, and TestNet block 2,680,075, tx
+            // 0x09bcff0cef2f9770a528ff364ef0be6ea95e4efc1206f2a87664aa803d2ac5e0
+            // from 1,289,046 to 1,289,407 (both HALT). Keep historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(NotifyPricePerItem * count * _execFeeFactor, false);
         }
@@ -557,6 +582,10 @@ namespace Neo.SmartContract
                 notifications = notifications.Where(p => p.ScriptHash == hash);
             var array = notifications.ToArray();
             if (array.Length > Limits.MaxStackSize) throw new InvalidOperationException();
+            // Note (#4941): Removing this Huyao gate changed GasConsumed on
+            // TestNet at block 4,103,975, tx
+            // 0xd73b99b222151ddab5891023a705adc450c5779ab25bb225a7b8f9871ffdd16a
+            // from 4,146,591 to 4,147,284 (both FAULT). Keep historical pricing.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
                 AddFemtoGas(GetNotificationsPricePerNotification * array.Length * _execFeeFactor, false);
             Array notifyArray = new();
@@ -601,6 +630,11 @@ namespace Neo.SmartContract
         {
             var r = ReferenceCounter.Count;
             Push(Convert(GetCurrentSigners()));
+            // Note (#4941): The pre-Huyao fee is needed by MainNet block 9,050,509
+            // (tx 0xfcb17bebabf06dfae71376c434381ebb15886a428b2783c58256a5ebcdbafeec)
+            // and TestNet block 3,953,517 (tx
+            // 0xed1d5081dcef12d2c437ae8566d8040cf0a475e7e354c9acbd0f674a372106f8).
+            // Both transactions HALT with this gate but FAULT with the higher fee.
             if (IsHardforkEnabled(Hardfork.HF_Huyao))
             {
                 var price = CurrentSignersPricePerRef * (ReferenceCounter.Count - r);

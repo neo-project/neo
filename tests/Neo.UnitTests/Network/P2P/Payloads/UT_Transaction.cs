@@ -945,8 +945,7 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             }
 
             // trying global scope
-            var signers = new Signer[]{ new Signer
-                {
+            var signers = new Signer[]{ new() {
                     Account = acc.ScriptHash,
                     Scopes = WitnessScope.Global
                 } };
@@ -1268,6 +1267,36 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             Assert.IsTrue(tx2.Script.SequenceEqual([(byte)OpCode.PUSH1]));
             Assert.IsTrue(tx2.Witnesses[0].InvocationScript.Span.IsEmpty);
             Assert.IsTrue(tx2.Witnesses[0].VerificationScript.Span.IsEmpty);
+        }
+
+        [TestMethod]
+        public void Deserialize_SingleSignerWithCustomContractsAndNoAttributes()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.Signers[0].Scopes = WitnessScope.CustomContracts;
+            tx.Signers[0].AllowedContracts = [NativeContract.GAS.Hash];
+
+            var bytes = tx.ToArray();
+            var decoded = bytes.AsSerializable<Transaction>();
+
+            Assert.HasCount(1, decoded.Signers);
+            Assert.AreSequenceEqual(tx.Signers[0].AllowedContracts, decoded.Signers[0].AllowedContracts);
+            Assert.IsEmpty(decoded.Attributes);
+            Assert.AreSequenceEqual(bytes, decoded.ToArray());
+        }
+
+        [TestMethod]
+        public void Deserialize_SingleAttribute()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.Attributes = [new NotValidBefore { Height = 12345 }];
+
+            var bytes = tx.ToArray();
+            var decoded = bytes.AsSerializable<Transaction>();
+
+            Assert.HasCount(1, decoded.Attributes);
+            Assert.AreEqual(12345u, ((NotValidBefore)decoded.Attributes[0]).Height);
+            Assert.AreSequenceEqual(bytes, decoded.ToArray());
         }
 
         [TestMethod]
@@ -1889,6 +1918,30 @@ namespace Neo.UnitTests.Network.P2P.Payloads
             var settings = ProtocolSettings.Default with { Network = 844378958 };
             var result = tx.VerifyStateIndependent(settings);
             Assert.AreEqual(VerifyResult.Succeed, result);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestToJsonFeesInvariantAcrossCultures()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            tx.SystemFee = -12345;
+            tx.NetworkFee = -67890;
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                foreach (var cultureName in new[] { "sv-SE", "ar-SA", "fa-IR", "he-IL" })
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+                    var json = tx.ToJson(TestProtocolSettings.Default);
+                    Assert.AreEqual("-12345", json["sysfee"]!.GetString(), $"sysfee mismatch under {cultureName}");
+                    Assert.AreEqual("-67890", json["netfee"]!.GetString(), $"netfee mismatch under {cultureName}");
+                }
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
         }
     }
 }

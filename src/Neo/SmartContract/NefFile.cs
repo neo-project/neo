@@ -43,7 +43,7 @@ namespace Neo.SmartContract
     /// <summary>
     /// Represents the structure of NEO Executable Format.
     /// </summary>
-    public class NefFile : ISerializable
+    public class NefFile : ISerializable<NefFile>
     {
         /// <summary>
         /// NEO Executable Format 3 (NEF3)

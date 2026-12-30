@@ -19,7 +19,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to request for blocks by hash.
     /// </summary>
-    public class GetBlocksPayload : ISerializable
+    public class GetBlocksPayload : ISerializable<GetBlocksPayload>
     {
         /// <summary>
         /// The starting hash of the blocks to request.

@@ -20,7 +20,7 @@ namespace Neo.SmartContract
     /// <summary>
     /// Represents the methods that a contract will call statically.
     /// </summary>
-    public class MethodToken : ISerializable
+    public class MethodToken : ISerializable<MethodToken>
     {
         /// <summary>
         /// The hash of the contract to be called.

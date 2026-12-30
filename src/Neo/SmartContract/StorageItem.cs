@@ -25,7 +25,7 @@ namespace Neo.SmartContract
     /// Represents the values in contract storage.
     /// </summary>
     [DebuggerDisplay("{ToString()}")]
-    public sealed class StorageItem : ISerializable
+    public sealed class StorageItem : ISerializable<StorageItem>
     {
         private class SealInteroperable(StorageItem item) : IDisposable
         {
@@ -74,6 +74,14 @@ namespace Neo.SmartContract
         /// </summary>
         /// <param name="value">The byte array value of the <see cref="StorageItem"/>.</param>
         public StorageItem(byte[] value)
+        {
+            _value = value;
+        }
+
+        /// <summary>
+        /// Retains the supplied memory without copying its contents.
+        /// </summary>
+        internal StorageItem(ReadOnlyMemory<byte> value)
         {
             _value = value;
         }

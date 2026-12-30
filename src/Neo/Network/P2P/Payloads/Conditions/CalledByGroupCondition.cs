@@ -15,7 +15,6 @@ using Neo.IO;
 using Neo.Json;
 using Neo.SmartContract;
 using Neo.SmartContract.Native;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -25,7 +24,7 @@ using Array = Neo.VM.Types.Array;
 
 namespace Neo.Network.P2P.Payloads.Conditions
 {
-    public class CalledByGroupCondition : WitnessCondition, IEquatable<CalledByGroupCondition>
+    public class CalledByGroupCondition : WitnessCondition, IEquatable<CalledByGroupCondition>, ISerializable<CalledByGroupCondition>
     {
         /// <summary>
         /// The group to be checked.

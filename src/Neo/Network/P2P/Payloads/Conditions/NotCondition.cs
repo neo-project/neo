@@ -13,7 +13,6 @@ using Neo.Extensions;
 using Neo.IO;
 using Neo.Json;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -25,7 +24,7 @@ namespace Neo.Network.P2P.Payloads.Conditions
     /// <summary>
     /// Reverse another condition.
     /// </summary>
-    public class NotCondition : WitnessCondition, IEquatable<NotCondition>
+    public class NotCondition : WitnessCondition, IEquatable<NotCondition>, ISerializable<NotCondition>
     {
         /// <summary>
         /// The expression of the condition to be reversed.

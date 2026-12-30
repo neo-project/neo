@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.IO;
 using Neo.SmartContract;
+using System;
 using System.IO;
 using System.Text;
 
@@ -42,6 +43,16 @@ namespace Neo.UnitTests.Ledger
             Assert.AreEqual(2, uut.Value.Length);
             Assert.AreEqual(val[0], uut.Value.Span[0]);
             Assert.AreEqual(val[1], uut.Value.Span[1]);
+        }
+
+        [TestMethod]
+        public void Constructor_PreservesMemorySliceWithoutCopying()
+        {
+            byte[] buffer = [0, 1, 2, 3];
+            ReadOnlyMemory<byte> slice = buffer.AsMemory(1, 2);
+            var item = new StorageItem(slice);
+
+            Assert.AreEqual(slice, item.Value);
         }
 
         [TestMethod]

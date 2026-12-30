@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 
 namespace Neo.UnitTests
@@ -397,6 +398,42 @@ namespace Neo.UnitTests
                     Assert.AreEqual(i >= j, left >= right);
                 }
             }
+        }
+
+        [TestMethod]
+        public void TestDecimalConstructorBoundaries()
+        {
+            var maxMantissa = (BigInteger.One << 96) - 1;
+            var max = new BigDecimal(decimal.MaxValue);
+            Assert.AreEqual(maxMantissa, max.Value);
+            Assert.AreEqual((byte)0, max.Decimals);
+
+            var min = new BigDecimal(decimal.MinValue);
+            Assert.AreEqual(-maxMantissa, min.Value);
+            Assert.AreEqual((byte)0, min.Decimals);
+
+            var negativeZero = new BigDecimal(-0.00m);
+            Assert.AreEqual(BigInteger.Zero, negativeZero.Value);
+            Assert.AreEqual((byte)2, negativeZero.Decimals);
+
+            var negativeZeroScaled = new BigDecimal(-0.00m, 4);
+            Assert.AreEqual(BigInteger.Zero, negativeZeroScaled.Value);
+            Assert.AreEqual((byte)4, negativeZeroScaled.Decimals);
+
+            var fullBits = new decimal(-1, -1, -1, true, 28);
+            var full = new BigDecimal(fullBits);
+            Assert.AreEqual(-maxMantissa, full.Value);
+            Assert.AreEqual((byte)28, full.Decimals);
+
+            var fullScaled = new BigDecimal(fullBits, 28);
+            Assert.AreEqual(full.Value, fullScaled.Value);
+            Assert.AreEqual((byte)28, fullScaled.Decimals);
+
+            var scaled = new BigDecimal(-123456789012345678901234567.89m, 3);
+            Assert.AreEqual(BigInteger.Parse("-123456789012345678901234567890", CultureInfo.InvariantCulture), scaled.Value);
+            Assert.AreEqual((byte)3, scaled.Decimals);
+
+            Assert.ThrowsExactly<ArgumentException>(() => _ = new BigDecimal(1.234m, 2));
         }
     }
 }

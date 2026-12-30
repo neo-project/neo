@@ -13,7 +13,6 @@ using Neo.Extensions;
 using Neo.IO;
 using Neo.Json;
 using Neo.SmartContract;
-using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.IO;
@@ -26,7 +25,7 @@ namespace Neo.Network.P2P.Payloads.Conditions
     /// <summary>
     /// Represents the condition that all conditions must be met.
     /// </summary>
-    public class AndCondition : WitnessCondition, IEquatable<AndCondition>
+    public class AndCondition : WitnessCondition, IEquatable<AndCondition>, ISerializable<AndCondition>
     {
         /// <summary>
         /// The expressions of the condition.

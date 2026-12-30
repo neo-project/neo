@@ -13,8 +13,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Cryptography.ECC;
 using Neo.Wallets;
 using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -24,6 +22,18 @@ namespace Neo.UnitTests
     [TestClass]
     public class UT_ProtocolSettings
     {
+        [TestMethod]
+        public void HardforkValuesAreDenseZeroBasedStorageKeyIndices()
+        {
+            // PolicyContract indexes its storage key array by Hardfork. Revisit this mapping if #4993 changes the enum.
+            Assert.IsFalse(typeof(Hardfork).IsDefined(typeof(FlagsAttribute), false),
+                "Map hardfork flags to dense indices before using them as Policy storage key indices.");
+
+            var forks = Enum.GetValues<Hardfork>();
+            for (var i = 0; i < forks.Length; i++)
+                Assert.AreEqual((ulong)i, (ulong)forks[i], $"Expected {forks[i]} at Policy storage key index {i}.");
+        }
+
         [TestMethod]
         public void CheckFirstLetterOfAddresses()
         {

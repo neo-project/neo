@@ -52,8 +52,12 @@ namespace Neo.SmartContract.Native
                     totalNetworkFee -= (notaryAssisted.NKeys + 1) * Policy.GetAttributeFeeV1(engine.SnapshotCache, (byte)notaryAssisted.Type);
                 }
             }
+
+            if (totalNetworkFee == 0)
+                return;
+
             ECPoint[] validators = NEO.GetNextBlockValidators(engine.SnapshotCache, engine.ProtocolSettings.ValidatorsCount);
-            UInt160 primary = Contract.CreateSignatureRedeemScript(validators[engine.PersistingBlock.PrimaryIndex]).ToScriptHash();
+            UInt160 primary = validators[engine.PersistingBlock.PrimaryIndex].ToSignatureRedeemScriptHash();
             await Mint(engine, primary, totalNetworkFee, false);
         }
     }

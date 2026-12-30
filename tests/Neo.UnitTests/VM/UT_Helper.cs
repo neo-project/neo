@@ -369,8 +369,8 @@ namespace Neo.UnitTests.VMT
             ContractParameter parameter = new ContractParameter(ContractParameterType.Array);
             IList<ContractParameter> values = new List<ContractParameter>
             {
-                new ContractParameter(ContractParameterType.Integer),
-                new ContractParameter(ContractParameterType.Integer)
+                new(ContractParameterType.Integer),
+                new(ContractParameterType.Integer)
             };
             parameter.Value = values;
             sb.EmitPush(parameter);
@@ -770,6 +770,28 @@ namespace Neo.UnitTests.VMT
             map[2] = item;
             var action = () => item.ToJson();
             Assert.ThrowsExactly<InvalidOperationException>(() => _ = action());
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestToJsonNegativeIntegerInvariantAcrossCultures()
+        {
+            StackItem item = (BigInteger)(-12345);
+            const string expected = "{\"type\":\"Integer\",\"value\":\"-12345\"}";
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                foreach (var cultureName in new[] { "sv-SE", "ar-SA", "fa-IR", "he-IL" })
+                {
+                    System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+                    Assert.AreEqual(expected, item.ToJson(expected.Length).ToString(), $"Mismatch under {cultureName}");
+                    Assert.ThrowsExactly<InvalidOperationException>(() => item.ToJson(expected.Length - 1));
+                }
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
         }
     }
 }

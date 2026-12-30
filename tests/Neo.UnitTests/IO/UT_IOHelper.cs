@@ -68,7 +68,7 @@ namespace Neo.UnitTests.IO
             {
                 null,
                 UInt160.Zero,
-                new UInt160(
+                new(
                 [
                     0xAA,0x00,0x00,0x00,0x00,
                     0xBB,0x00,0x00,0x00,0x00,

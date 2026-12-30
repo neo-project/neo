@@ -15,6 +15,7 @@ using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
 using Neo.SmartContract;
+using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Native;
 using Neo.UnitTests.Extensions;
 using Neo.VM;
@@ -862,6 +863,81 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        [DataRow(false, 0)]
+        [DataRow(true, 7)]
+        public void GetAllCandidatesCountsEncodedBytesFromIara(bool iaraEnabled, int expectedBytes)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+
+            var publicKey = ECCurve.Secp256r1.G;
+            var key = NativeContract.NEO.CreateStorageKey(33, publicKey);
+            snapshot.Add(key, new StorageItem(new CandidateState { Registered = true, Votes = 42 }));
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            Assert.IsTrue(iterator.Next());
+            var candidate = (Struct)iterator.Value(out var bytes);
+            Assert.AreSequenceEqual(publicKey.EncodePoint(true), candidate[0].GetSpan().ToArray());
+            Assert.AreEqual(42, (int)candidate[1].GetInteger());
+            // Iara counts the struct header (2), registration flag (2) and votes (3).
+            Assert.AreEqual(expectedBytes, bytes);
+            Assert.IsFalse(iterator.Next());
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void GetAllCandidatesPrefersCachedRegistration(bool registered)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var state = new CandidateState { Registered = !registered, Votes = 42 };
+            var item = new StorageItem(state);
+            _ = item.Value;
+            state.Registered = registered;
+            snapshot.Add(NativeContract.NEO.CreateStorageKey(33, ECCurve.Secp256r1.G), item);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            Assert.AreEqual(registered, iterator.Next());
+        }
+
+        [TestMethod]
+        public void CandidateQueriesSkipUnregisteredAndBlockedAccounts()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var eligible = ECCurve.Secp256r1.G;
+            var blocked = eligible + eligible;
+            var unregistered = blocked + eligible;
+
+            void AddCandidate(ECPoint key, bool registered, int votes)
+            {
+                var state = new CandidateState { Registered = registered, Votes = votes };
+                var bytes = BinarySerializer.Serialize(state.ToStackItem(), ExecutionEngineLimits.Default);
+                snapshot.Add(NativeContract.NEO.CreateStorageKey(33, key), new StorageItem(bytes));
+            }
+
+            AddCandidate(eligible, true, 1234);
+            AddCandidate(blocked, true, 42);
+            AddCandidate(unregistered, false, 99);
+            var account = Contract.CreateSignatureContract(blocked).ScriptHash;
+            snapshot.Add(NativeContract.Policy.CreateStorageKey(15, account), new StorageItem());
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            Assert.IsTrue(iterator.Next());
+            var item = (Struct)iterator.Value(out _);
+            Assert.AreSequenceEqual(eligible.EncodePoint(true), item[0].GetSpan().ToArray());
+            Assert.AreEqual(1234, (int)item[1].GetInteger());
+            Assert.IsFalse(iterator.Next());
+
+            var candidate = NativeContract.NEO.GetCandidates(snapshot).Single();
+            Assert.AreEqual(eligible, candidate.PublicKey);
+            Assert.AreEqual(1234, (int)candidate.Votes);
+        }
+
+        [TestMethod]
         public void TestGetCandidates1()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
@@ -919,9 +995,9 @@ namespace Neo.UnitTests.SmartContract.Native
             cloneCache.GetAndChange(storageKey).GetInteroperable<CandidateState>().Votes = BigInteger.Zero;
 
             // Unregister candidate, remove
-            var ret = Check_UnregisterCandidate(cloneCache, point, persistingBlock);
-            Assert.IsTrue(ret.State);
-            Assert.IsTrue(ret.Result);
+            var (state, result) = Check_UnregisterCandidate(cloneCache, point, persistingBlock);
+            Assert.IsTrue(state);
+            Assert.IsTrue(result);
 
             storageKey = new KeyBuilder(NativeContract.NEO.Id, 23).Add(committee[0]);
             Assert.IsEmpty(cloneCache.Find(storageKey).ToArray());

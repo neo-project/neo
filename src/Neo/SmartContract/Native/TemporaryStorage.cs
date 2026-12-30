@@ -51,7 +51,7 @@ namespace Neo.SmartContract.Native
             _validTill = CreateStorageKey(Prefix_ValidTill);
         }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_Huyao];
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Huyao];
 
         internal override ContractTask PostPersistAsync(ApplicationEngine engine)
         {
@@ -241,9 +241,7 @@ namespace Neo.SmartContract.Native
                 .Select(kvp => (new StorageKey() { Id = kvp.Key.Id, Key = kvp.Key.Key[(1 + 4)..] }, new StorageItem(kvp.Value.Value[8..].ToArray())))
                 .GetEnumerator();
 
-            var iter = new StorageIterator(enumerator, prefix.Length, options);
-
-            return iter;
+            return new StorageIterator(enumerator, prefix.Length, options, engine);
         }
 
         /// <summary>

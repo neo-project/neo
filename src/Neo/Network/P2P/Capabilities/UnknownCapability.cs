@@ -22,7 +22,7 @@ namespace Neo.Network.P2P.Capabilities
     /// serialized. But it allows to ignore any new/unknown types for old nodes
     /// in a safe way.
     /// </summary>
-    public class UnknownCapability : NodeCapability
+    public class UnknownCapability : NodeCapability, ISerializable<UnknownCapability>
     {
         /// <summary>
         /// Indicates the maximum size of the <see cref="Data"/> field.

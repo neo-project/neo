@@ -21,7 +21,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a witness of an <see cref="IVerifiable"/> object.
     /// </summary>
-    public class Witness : ISerializable, IEquatable<Witness>
+    public class Witness : ISerializable<Witness>, IEquatable<Witness>
     {
         // The invocation and verification scripts of every witness, whether it belongs to a transaction, a
         // block header or an extensible payload, are bounded by these limits from HF_Iara. 2 KiB holds the
