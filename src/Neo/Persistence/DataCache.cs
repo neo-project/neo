@@ -30,11 +30,12 @@ namespace Neo.Persistence
         [DebuggerDisplay("{Item.ToString()}, State = {State.ToString()}")]
         public class Trackable(StorageItem item, TrackState state)
         {
-            private DataCache? _owner;
+            private readonly DataCache? _owner;
             private StorageItem _item = item;
             private TrackState _state = state;
 
-            internal void Attach(DataCache owner) => _owner = owner;
+            internal Trackable(StorageItem item, TrackState state, DataCache owner) : this(item, state)
+                => _owner = owner;
 
             /// <summary>
             /// The data of the entry.
@@ -80,13 +81,6 @@ namespace Neo.Persistence
         private void InvalidateSortedSnapshot()
         {
             _sortedSnapshot = null;
-        }
-
-        private Trackable CreateTrackable(StorageItem item, TrackState state)
-        {
-            var entry = new Trackable(item, state);
-            entry.Attach(this);
-            return entry;
         }
 
         private (StorageKey Key, StorageItem? Item)[] CaptureSortedSnapshot()
@@ -158,7 +152,7 @@ namespace Neo.Persistence
                     }
                     else
                     {
-                        trackable = CreateTrackable(GetInternal(key), TrackState.None);
+                        trackable = new Trackable(GetInternal(key), TrackState.None, this);
                         _dictionary.Add(key, trackable);
                         InvalidateSortedSnapshot();
                     }
@@ -200,7 +194,7 @@ namespace Neo.Persistence
                 }
                 else
                 {
-                    _dictionary[key] = CreateTrackable(value, TrackState.Added);
+                    _dictionary[key] = new Trackable(value, TrackState.Added, this);
                     InvalidateSortedSnapshot();
                 }
                 _changeSet?.Add(key);
@@ -302,7 +296,7 @@ namespace Neo.Persistence
                 {
                     var item = TryGetInternalWrapper(key);
                     if (item == null) return;
-                    _dictionary.Add(key, CreateTrackable(item, TrackState.Deleted));
+                    _dictionary.Add(key, new Trackable(item, TrackState.Deleted, this));
                     _changeSet?.Add(key);
                     InvalidateSortedSnapshot();
                 }
@@ -496,11 +490,11 @@ namespace Neo.Persistence
                     if (item == null)
                     {
                         if (factory == null) return null;
-                        trackable = CreateTrackable(factory(), TrackState.Added);
+                        trackable = new Trackable(factory(), TrackState.Added, this);
                     }
                     else
                     {
-                        trackable = CreateTrackable(item, TrackState.Changed);
+                        trackable = new Trackable(item, TrackState.Changed, this);
                     }
                     _dictionary.Add(key, trackable);
                     _changeSet?.Add(key);
@@ -561,12 +555,12 @@ namespace Neo.Persistence
                     var item = TryGetInternalWrapper(key);
                     if (item == null)
                     {
-                        trackable = CreateTrackable(factory(), TrackState.Added);
+                        trackable = new Trackable(factory(), TrackState.Added, this);
                         _changeSet?.Add(key);
                     }
                     else
                     {
-                        trackable = CreateTrackable(item, TrackState.None);
+                        trackable = new Trackable(item, TrackState.None, this);
                     }
                     _dictionary.Add(key, trackable);
                     InvalidateSortedSnapshot();
@@ -658,7 +652,7 @@ namespace Neo.Persistence
                 }
                 var value = TryGetInternalWrapper(key);
                 if (value == null) return null;
-                _dictionary.Add(key, CreateTrackable(value, TrackState.None));
+                _dictionary.Add(key, new Trackable(value, TrackState.None, this));
                 InvalidateSortedSnapshot();
                 return value;
             }

@@ -568,6 +568,25 @@ namespace Neo.UnitTests.Persistence
         }
 
         [TestMethod]
+        public void SeekRefreshesSharedSnapshotWhenTrackableItemIsReplaced()
+        {
+            using var cache = new StoreCache(_store, false);
+            cache.Add(s_key1, s_value1);
+            cache.Add(s_key2, s_value2);
+
+            using var existing = cache.Seek().GetEnumerator();
+            Assert.IsTrue(existing.MoveNext());
+            Assert.AreEqual(s_key1, existing.Current.Key);
+
+            var tracked = cache.GetChangeSet().Single(p => p.Key.Equals(s_key2)).Value;
+            tracked.Item = s_value3;
+
+            Assert.AreSame(s_value3, cache.Seek().Single(p => p.Key.Equals(s_key2)).Value);
+            Assert.IsTrue(existing.MoveNext());
+            Assert.AreSame(s_value2, existing.Current.Value);
+        }
+
+        [TestMethod]
         [DataRow(SeekDirection.Forward)]
         [DataRow(SeekDirection.Backward)]
         public void ClonedSeekCopiesNextEntryBeforeReturningOverlappingEntry(SeekDirection direction)
