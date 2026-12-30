@@ -527,17 +527,18 @@ namespace Neo.UnitTests.Persistence
             for (int i = 0; i < 10_000; i++)
                 cache.Add(StorageKey.Create(1, 2, i), new StorageItem([1]));
 
-            // Build the versioned snapshot before measuring repeated cursors.
-            using (var first = cache.Seek().GetEnumerator())
+            // Build the shared snapshot before measuring broad-range cursors.
+            using (var first = cache.Seek([]).GetEnumerator())
                 Assert.IsTrue(first.MoveNext());
 
             var iterators = new List<IEnumerator<(StorageKey Key, StorageItem Value)>>();
+            byte[][] starts = [[], [1]]; // Both cover every entry in this cache.
             long before = GC.GetAllocatedBytesForCurrentThread();
             try
             {
                 for (int i = 0; i < 128; i++)
                 {
-                    var iterator = cache.Seek().GetEnumerator();
+                    var iterator = cache.Seek(starts[i % starts.Length]).GetEnumerator();
                     Assert.IsTrue(iterator.MoveNext());
                     iterators.Add(iterator);
                 }
