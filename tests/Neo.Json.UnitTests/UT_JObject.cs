@@ -164,5 +164,17 @@ namespace Neo.Json.UnitTests
                 }
             }
         }
+
+        [TestMethod]
+        public void Parse_CountsValuesAndPropertyNamesBeforeAllocatingThem()
+        {
+            const string json = "{\"a\":[1,2],\"b\":true}";
+            // Object, two keys, array, two numbers, and boolean: seven items.
+            Assert.AreEqual(json, JToken.Parse(json, 10, JsonNumberChecks.None, 7).ToString());
+            Assert.ThrowsExactly<FormatException>(() =>
+                JToken.Parse(json, 10, JsonNumberChecks.None, 6));
+            Assert.ThrowsExactly<FormatException>(() =>
+                JToken.Parse("null", 10, JsonNumberChecks.None, 0));
+        }
     }
 }

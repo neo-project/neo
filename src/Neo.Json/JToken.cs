@@ -144,6 +144,17 @@ namespace Neo.Json
         /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
         /// <returns>The parsed JSON token.</returns>
         public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks)
+            => Parse(value, max_nest, checks, uint.MaxValue);
+
+        /// <summary>
+        /// Parses a JSON token with a budget for values and object property names.
+        /// </summary>
+        /// <param name="value">The byte array that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <param name="maxItems">The maximum number of values and property names to parse.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks, uint maxItems)
         {
             var reader = new Utf8JsonReader(value, new JsonReaderOptions
             {
@@ -153,7 +164,7 @@ namespace Neo.Json
             });
             try
             {
-                var json = Read(ref reader, checks);
+                var json = Read(ref reader, checks, ref maxItems);
                 if (reader.Read()) throw new FormatException("Read json token failed");
                 return json;
             }
@@ -186,16 +197,34 @@ namespace Neo.Json
             return Parse(StrictUTF8.GetBytes(value), max_nest, checks);
         }
 
-        private static JToken? Read(ref Utf8JsonReader reader, JsonNumberChecks checks, bool skipReading = false)
+        /// <summary>
+        /// Parses a JSON string with a budget for values and object property names.
+        /// </summary>
+        /// <param name="value">The string that contains the JSON token.</param>
+        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
+        /// <param name="maxItems">The maximum number of values and property names to parse.</param>
+        /// <returns>The parsed JSON token.</returns>
+        public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks, uint maxItems)
+            => Parse(StrictUTF8.GetBytes(value), max_nest, checks, maxItems);
+
+        private static void ConsumeItem(ref uint maxItems)
+        {
+            if (maxItems == 0) throw new FormatException("Max stack size reached");
+            maxItems--;
+        }
+
+        private static JToken? Read(ref Utf8JsonReader reader, JsonNumberChecks checks, ref uint maxItems, bool skipReading = false)
         {
             if (!skipReading && !reader.Read()) throw new FormatException("Read json token failed");
+            ConsumeItem(ref maxItems);
             return reader.TokenType switch
             {
                 JsonTokenType.False => false,
                 JsonTokenType.Null => Null,
                 JsonTokenType.Number => ReadNumber(ref reader, checks),
-                JsonTokenType.StartArray => ReadArray(ref reader, checks),
-                JsonTokenType.StartObject => ReadObject(ref reader, checks),
+                JsonTokenType.StartArray => ReadArray(ref reader, checks, ref maxItems),
+                JsonTokenType.StartObject => ReadObject(ref reader, checks, ref maxItems),
                 JsonTokenType.String => ReadString(ref reader),
                 JsonTokenType.True => true,
                 _ => throw new FormatException($"Unexpected token {reader.TokenType}"),
@@ -253,7 +282,7 @@ namespace Neo.Json
             return false;
         }
 
-        private static JArray ReadArray(ref Utf8JsonReader reader, JsonNumberChecks checks)
+        private static JArray ReadArray(ref Utf8JsonReader reader, JsonNumberChecks checks, ref uint maxItems)
         {
             var array = new JArray();
             while (reader.Read())
@@ -263,14 +292,14 @@ namespace Neo.Json
                     case JsonTokenType.EndArray:
                         return array;
                     default:
-                        array.Add(Read(ref reader, checks, skipReading: true));
+                        array.Add(Read(ref reader, checks, ref maxItems, skipReading: true));
                         break;
                 }
             }
             throw new FormatException("Unterminated array");
         }
 
-        private static JObject ReadObject(ref Utf8JsonReader reader, JsonNumberChecks checks)
+        private static JObject ReadObject(ref Utf8JsonReader reader, JsonNumberChecks checks, ref uint maxItems)
         {
             JObject obj = new();
             while (reader.Read())
@@ -280,11 +309,12 @@ namespace Neo.Json
                     case JsonTokenType.EndObject:
                         return obj;
                     case JsonTokenType.PropertyName:
+                        ConsumeItem(ref maxItems);
                         var name = ReadString(ref reader);
                         if (obj.Properties.ContainsKey(name))
                             throw new FormatException($"Duplicate property name: {name}");
 
-                        var value = Read(ref reader, checks);
+                        var value = Read(ref reader, checks, ref maxItems);
                         obj.Properties.Add(name, value);
                         break;
                     default:

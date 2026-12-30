@@ -13,7 +13,6 @@ using Neo.Json;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -31,6 +30,20 @@ namespace Neo.SmartContract
     /// </summary>
     public static class JsonSerializer
     {
+        private enum WorkKind : byte
+        {
+            Item,
+            PropertyName,
+            EndArray,
+            EndObject
+        }
+
+        private readonly struct WorkItem(WorkKind kind, StackItem item)
+        {
+            public readonly WorkKind Kind = kind;
+            public readonly StackItem Item = item;
+        }
+
         /// <summary>
         /// Serializes a <see cref="StackItem"/> to JSON, optionally rejecting cyclic compound references.
         /// </summary>
@@ -39,6 +52,18 @@ namespace Neo.SmartContract
         /// <param name="rejectCycles">Whether to reject cycles in arrays, structs and maps. Shared references are allowed.</param>
         /// <returns>A byte array containing the JSON output.</returns>
         public static byte[] SerializeToByteArray(StackItem item, uint maxSize, bool rejectCycles = true)
+            => SerializeToByteArray(item, maxSize, uint.MaxValue, rejectCycles);
+
+        /// <summary>
+        /// Serializes a <see cref="StackItem"/> to JSON within byte and visited-item limits.
+        /// Shared references count once for each visit.
+        /// </summary>
+        /// <param name="item">The item to convert.</param>
+        /// <param name="maxSize">The maximum size of the JSON output.</param>
+        /// <param name="maxItems">The maximum number of visited items, including map property names.</param>
+        /// <param name="rejectCycles">Whether to reject cyclic compound references.</param>
+        /// <returns>A byte array containing the JSON output.</returns>
+        public static byte[] SerializeToByteArray(StackItem item, uint maxSize, uint maxItems, bool rejectCycles = true)
         {
             using MemoryStream ms = new();
             using Utf8JsonWriter writer = new(ms, new JsonWriterOptions
@@ -46,73 +71,88 @@ namespace Neo.SmartContract
                 Indented = false,
                 SkipValidation = false
             });
-            Stack stack = new();
+            Stack<WorkItem> stack = new();
             HashSet<CompoundType>? activePath = rejectCycles
                 ? new(ReferenceEqualityComparer.Instance) : null;
-            stack.Push(item);
-            while (stack.Count > 0)
+            stack.Push(new(WorkKind.Item, item));
+            while (stack.TryPop(out var work))
             {
-                switch (stack.Pop())
+                switch (work.Kind)
                 {
-                    case Array array:
-                        if (activePath is not null && !activePath.Add(array))
-                            throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
-                        writer.WriteStartArray();
-                        if (activePath is not null) stack.Push(array);
-                        stack.Push(JsonTokenType.EndArray);
-                        for (int i = array.Count - 1; i >= 0; i--)
-                            stack.Push(array[i]);
-                        break;
-                    case JsonTokenType.EndArray:
+                    case WorkKind.EndArray:
                         writer.WriteEndArray();
-                        if (activePath is not null) activePath.Remove((CompoundType)stack.Pop()!);
+                        activePath?.Remove((CompoundType)work.Item);
                         break;
-                    case StackItem buffer when buffer is ByteString || buffer is Buffer:
-                        writer.WriteStringValue(buffer.GetString());
-                        break;
-                    case Integer num:
-                        {
-                            var integer = num.GetInteger();
-                            if (integer > JNumber.MAX_SAFE_INTEGER || integer < JNumber.MIN_SAFE_INTEGER)
-                                throw new InvalidOperationException();
-                            writer.WriteNumberValue((double)integer);
-                            break;
-                        }
-                    case Boolean boolean:
-                        writer.WriteBooleanValue(boolean.GetBoolean());
-                        break;
-                    case Map map:
-                        if (activePath is not null && !activePath.Add(map))
-                            throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
-                        writer.WriteStartObject();
-                        if (activePath is not null) stack.Push(map);
-                        stack.Push(JsonTokenType.EndObject);
-                        foreach (var pair in map.Reverse())
-                        {
-                            if (!(pair.Key is ByteString)) throw new FormatException("Key is not a ByteString");
-                            stack.Push(pair.Value);
-                            stack.Push(pair.Key);
-                            stack.Push(JsonTokenType.PropertyName);
-                        }
-                        break;
-                    case JsonTokenType.EndObject:
+                    case WorkKind.EndObject:
                         writer.WriteEndObject();
-                        if (activePath is not null) activePath.Remove((CompoundType)stack.Pop()!);
+                        activePath?.Remove((CompoundType)work.Item);
                         break;
-                    case JsonTokenType.PropertyName:
-                        writer.WritePropertyName(((StackItem)stack.Pop()!).GetString()!);
+                    case WorkKind.PropertyName:
+                        ConsumeItem(ref maxItems);
+                        writer.WritePropertyName(work.Item.GetString()!);
                         break;
-                    case Null _:
-                        writer.WriteNullValue();
+                    case WorkKind.Item:
+                        switch (work.Item)
+                        {
+                            case Array array:
+                                if (activePath is not null && !activePath.Add(array))
+                                    throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
+                                ConsumeItem(ref maxItems);
+                                writer.WriteStartArray();
+                                stack.Push(new(WorkKind.EndArray, array));
+                                for (int i = array.Count - 1; i >= 0; i--)
+                                    stack.Push(new(WorkKind.Item, array[i]));
+                                break;
+                            case StackItem buffer when buffer is ByteString || buffer is Buffer:
+                                ConsumeItem(ref maxItems);
+                                writer.WriteStringValue(buffer.GetString());
+                                break;
+                            case Integer num:
+                                {
+                                    ConsumeItem(ref maxItems);
+                                    var integer = num.GetInteger();
+                                    if (integer > JNumber.MAX_SAFE_INTEGER || integer < JNumber.MIN_SAFE_INTEGER)
+                                        throw new InvalidOperationException();
+                                    writer.WriteNumberValue((double)integer);
+                                    break;
+                                }
+                            case Boolean boolean:
+                                ConsumeItem(ref maxItems);
+                                writer.WriteBooleanValue(boolean.GetBoolean());
+                                break;
+                            case Map map:
+                                if (activePath is not null && !activePath.Add(map))
+                                    throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
+                                ConsumeItem(ref maxItems);
+                                writer.WriteStartObject();
+                                stack.Push(new(WorkKind.EndObject, map));
+                                foreach (var pair in map.Reverse())
+                                {
+                                    if (pair.Key is not ByteString) throw new FormatException("Key is not a ByteString");
+                                    stack.Push(new(WorkKind.Item, pair.Value));
+                                    stack.Push(new(WorkKind.PropertyName, pair.Key));
+                                }
+                                break;
+                            case Null _:
+                                ConsumeItem(ref maxItems);
+                                writer.WriteNullValue();
+                                break;
+                            default:
+                                throw new InvalidOperationException("Invalid StackItemType");
+                        }
                         break;
-                    default:
-                        throw new InvalidOperationException("Invalid StackItemType");
                 }
                 if (ms.Position + writer.BytesPending > maxSize) throw new InvalidOperationException();
             }
             writer.Flush();
             if (ms.Position > maxSize) throw new InvalidOperationException();
             return ms.ToArray();
+        }
+
+        private static void ConsumeItem(ref uint maxItems)
+        {
+            if (maxItems == 0) throw new FormatException("Max stack size reached");
+            maxItems--;
         }
 
         /// <summary>
