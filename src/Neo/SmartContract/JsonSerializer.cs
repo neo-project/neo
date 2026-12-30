@@ -47,15 +47,14 @@ namespace Neo.SmartContract
                 SkipValidation = false
             });
             Stack stack = new();
-            HashSet<CompoundType>? activePath = rejectCycles
-                ? new(ReferenceEqualityComparer.Instance) : null;
+            HashSet<CompoundType>? activePath = null;
             stack.Push(item);
             while (stack.Count > 0)
             {
                 switch (stack.Pop())
                 {
                     case Array array:
-                        if (activePath is not null && !activePath.Add(array))
+                        if (rejectCycles && !(activePath ??= new(ReferenceEqualityComparer.Instance)).Add(array))
                             throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
                         writer.WriteStartArray();
                         if (activePath is not null) stack.Push(array);
@@ -82,7 +81,7 @@ namespace Neo.SmartContract
                         writer.WriteBooleanValue(boolean.GetBoolean());
                         break;
                     case Map map:
-                        if (activePath is not null && !activePath.Add(map))
+                        if (rejectCycles && !(activePath ??= new(ReferenceEqualityComparer.Instance)).Add(map))
                             throw new NotSupportedException("Cyclic compound references cannot be serialized to JSON.");
                         writer.WriteStartObject();
                         if (activePath is not null) stack.Push(map);
