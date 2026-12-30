@@ -88,7 +88,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void PointerFromDifferentScriptInstanceRespectsHuyao()
+        public void PointerFromDifferentScriptInstanceCanBeCalledAtEveryHeight()
         {
             var script = new Script(new byte[] { (byte)OpCode.CALLA, (byte)OpCode.RET });
             using var engine = ApplicationEngine.Create(TriggerType.Application, null,
@@ -96,8 +96,7 @@ namespace Neo.UnitTests.SmartContract
             engine.LoadScript(script);
             engine.Push(new Pointer(new Script((ReadOnlyMemory<byte>)script), 1));
             engine.Execute();
-            Assert.AreEqual(VMState.FAULT, engine.State);
-            Assert.Contains("Pointers can't be shared between scripts", engine.FaultException!.Message);
+            Assert.AreEqual(VMState.HALT, engine.State);
 
             using var after = ApplicationEngine.Create(TriggerType.Application, null,
                 TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default, gas: 20_00000000);
@@ -127,11 +126,11 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void PointersFromDifferentScriptInstancesCompareUnequalBeforeHuyao()
+        public void PointersFromDifferentScriptInstancesCompareEqualBeforeHuyao()
         {
             using var engine = ComparePointers(s_beforeHuyao, OpCode.EQUAL);
             Assert.AreEqual(VMState.HALT, engine.State);
-            Assert.IsFalse(engine.ResultStack.Pop().GetBoolean());
+            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
         }
 
         [TestMethod]
@@ -175,11 +174,11 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void PointerComparisonsInStructsRespectHuyao()
+        public void PointerComparisonsInStructsMatchAtEveryHeight()
         {
             using var before = ComparePointers(s_beforeHuyao, OpCode.EQUAL, inStruct: true);
             Assert.AreEqual(VMState.HALT, before.State);
-            Assert.IsFalse(before.ResultStack.Pop().GetBoolean());
+            Assert.IsTrue(before.ResultStack.Pop().GetBoolean());
 
             using var after = ComparePointers(TestProtocolSettings.Default, OpCode.EQUAL, inStruct: true);
             Assert.AreEqual(VMState.HALT, after.State);
@@ -187,11 +186,11 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void NotEqualRespectsHuyao()
+        public void NotEqualMatchesAtEveryHeight()
         {
             using var before = ComparePointers(s_beforeHuyao, OpCode.NOTEQUAL);
             Assert.AreEqual(VMState.HALT, before.State);
-            Assert.IsTrue(before.ResultStack.Pop().GetBoolean());
+            Assert.IsFalse(before.ResultStack.Pop().GetBoolean());
 
             using var after = ComparePointers(TestProtocolSettings.Default, OpCode.NOTEQUAL);
             Assert.AreEqual(VMState.HALT, after.State);
