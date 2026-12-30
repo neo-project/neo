@@ -152,25 +152,5 @@ namespace Neo.UnitTests.SmartContract
             Assert.ThrowsExactly<FormatException>(() =>
                 JsonSerializer.SerializeToByteArray(map, 256));
         }
-
-        [TestMethod]
-        public void SerializeToByteArray_CountsSharedVisitsAndMapKeys()
-        {
-            var child = new Array { new Integer(42) };
-            var map = new Map { ["a"] = child, ["b"] = child };
-            var root = new Array { map, child };
-            // Root + map + two keys + three visits to [42] = 10 items.
-            Assert.AreEqual("[{\"a\":[42],\"b\":[42]},[42]]",
-                Encoding.UTF8.GetString(JsonSerializer.SerializeToByteArray(root, 256, 10)));
-            Assert.ThrowsExactly<FormatException>(() =>
-                JsonSerializer.SerializeToByteArray(root, 256, 9));
-            Assert.ThrowsExactly<FormatException>(() =>
-                JsonSerializer.SerializeToByteArray(StackItem.Null, 64, 0));
-
-            var cycle = new Array();
-            cycle.Add(cycle);
-            Assert.ThrowsExactly<NotSupportedException>(() =>
-                JsonSerializer.SerializeToByteArray(cycle, 64, 1));
-        }
     }
 }

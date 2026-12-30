@@ -603,7 +603,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void JsonSerializeSharedExpansionPreservesHistoricalResults()
+        public void JsonSerializeSharedExpansionKeepsResultsAcrossIara()
         {
             using var script = new ScriptBuilder();
             for (int i = 0; i < 256; i++) script.Emit(OpCode.PUSH0);
@@ -620,17 +620,18 @@ namespace Neo.UnitTests.SmartContract.Native
             script.EmitSysCall(ApplicationEngine.System_Contract_Call);
             var scriptBytes = script.ToArray();
 
+            byte[] oldJson;
             var oldSnapshot = TestBlockchain.GetTestSnapshotCache();
             using (var oldEngine = ApplicationEngine.Create(TriggerType.Application, null, oldSnapshot, settings: TestProtocolSettings.Default))
             {
                 Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
                 oldEngine.LoadScript(scriptBytes);
                 Assert.AreEqual(VMState.HALT, oldEngine.Execute());
-                var json = oldEngine.ResultStack.Pop<ByteString>().GetSpan().ToArray();
-                Assert.AreEqual(130_557, json.Length);
+                oldJson = oldEngine.ResultStack.Pop<ByteString>().GetSpan().ToArray();
+                Assert.AreEqual(130_557, oldJson.Length);
 
                 using var decodeScript = new ScriptBuilder();
-                decodeScript.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
+                decodeScript.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", oldJson);
                 using var decoder = ApplicationEngine.Create(TriggerType.Application, null, oldSnapshot, settings: TestProtocolSettings.Default);
                 decoder.LoadScript(decodeScript.ToArray());
                 Assert.AreEqual(VMState.FAULT, decoder.Execute());
@@ -642,8 +643,8 @@ namespace Neo.UnitTests.SmartContract.Native
             using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, iaraSnapshot, settings: TestProtocolSettings.Default);
             Assert.IsTrue(iaraEngine.IsHardforkEnabled(Hardfork.HF_Iara));
             iaraEngine.LoadScript(scriptBytes);
-            Assert.AreEqual(VMState.FAULT, iaraEngine.Execute());
-            Assert.AreEqual("Max stack size reached", iaraEngine.FaultException.GetBaseException().Message);
+            Assert.AreEqual(VMState.HALT, iaraEngine.Execute());
+            Assert.AreSequenceEqual(oldJson, iaraEngine.ResultStack.Pop<ByteString>().GetSpan().ToArray());
         }
 
         [TestMethod]

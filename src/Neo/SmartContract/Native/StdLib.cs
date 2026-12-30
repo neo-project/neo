@@ -49,12 +49,7 @@ namespace Neo.SmartContract.Native
         {
             // Always reject cycles: the previous serializer also faulted on them, but only after
             // filling the output buffer up to MaxItemSize and consuming excessive memory.
-            // Before Iara, shared references could expand beyond MaxStackSize and still HALT.
-            // Preserve those historical results during block replay.
-            var maxItems = engine.IsHardforkEnabled(Hardfork.HF_Iara)
-                ? engine.Limits.MaxStackSize
-                : uint.MaxValue;
-            return JsonSerializer.SerializeToByteArray(item, engine.Limits.MaxItemSize, maxItems, true);
+            return JsonSerializer.SerializeToByteArray(item, engine.Limits.MaxItemSize, true);
         }
 
         [ContractMethod(CpuFee = 1 << 14)]
