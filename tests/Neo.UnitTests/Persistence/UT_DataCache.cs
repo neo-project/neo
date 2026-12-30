@@ -521,6 +521,53 @@ namespace Neo.UnitTests.Persistence
         }
 
         [TestMethod]
+        public void SeekSharesSnapshotAcrossRetainedIterators()
+        {
+            using var cache = new StoreCache(_store, false);
+            for (int i = 0; i < 10_000; i++)
+                cache.Add(StorageKey.Create(1, 2, i), new StorageItem([1]));
+
+            // Build the versioned snapshot before measuring repeated cursors.
+            using (var first = cache.Seek().GetEnumerator())
+                Assert.IsTrue(first.MoveNext());
+
+            var iterators = new List<IEnumerator<(StorageKey Key, StorageItem Value)>>();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                for (int i = 0; i < 128; i++)
+                {
+                    var iterator = cache.Seek().GetEnumerator();
+                    Assert.IsTrue(iterator.MoveNext());
+                    iterators.Add(iterator);
+                }
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.IsTrue(allocated < 2_000_000,
+                    $"Retained iterators allocated {allocated:N0} bytes.");
+            }
+            finally
+            {
+                foreach (var iterator in iterators) iterator.Dispose();
+            }
+        }
+
+        [TestMethod]
+        public void SeekInvalidatesSharedSnapshotAfterDirectTrackableMutation()
+        {
+            using var cache = new StoreCache(_store, false);
+            cache.Add(s_key1, s_value1);
+            Assert.AreEqual(s_value1, cache.Seek().Single().Value);
+
+            var tracked = cache.GetChangeSet().Single().Value;
+            tracked.State = TrackState.Deleted;
+            Assert.IsEmpty(cache.Seek());
+
+            tracked.Item = s_value2;
+            tracked.State = TrackState.Added;
+            Assert.AreEqual(s_value2, cache.Seek().Single().Value);
+        }
+
+        [TestMethod]
         [DataRow(SeekDirection.Forward)]
         [DataRow(SeekDirection.Backward)]
         public void ClonedSeekCopiesNextEntryBeforeReturningOverlappingEntry(SeekDirection direction)
