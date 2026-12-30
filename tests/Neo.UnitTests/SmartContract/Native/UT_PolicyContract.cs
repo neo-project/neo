@@ -1304,12 +1304,16 @@ namespace Neo.UnitTests.SmartContract.Native
             snapshot.GetAndChange(neo.CreateStorageKey(1)).Set(selfVote ? 12 : 7);
             snapshot.Add(neo.CreateStorageKey(20, voter), new StorageItem(new NeoToken.NeoAccountState
             {
-                Balance = 7, BalanceHeight = block.Index, VoteTo = candidate
+                Balance = 7,
+                BalanceHeight = block.Index,
+                VoteTo = candidate
             }));
             if (selfVote)
                 snapshot.Add(neo.CreateStorageKey(20, account), new StorageItem(new NeoToken.NeoAccountState
                 {
-                    Balance = 5, BalanceHeight = block.Index, VoteTo = candidate
+                    Balance = 5,
+                    BalanceHeight = block.Index,
+                    VoteTo = candidate
                 }));
 
             var arg = new ContractParameter(ContractParameterType.Hash160) { Value = account };
