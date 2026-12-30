@@ -46,21 +46,24 @@ namespace Neo.UnitTests.SmartContract.Iterators
             Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
 
             var pending = snapshot.PendingSeekSnapshotEntries;
+            var before = engine.FeeConsumed;
             using (var first = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot))
             {
-                var before = engine.FeeConsumed;
-                Assert.IsTrue(first.Next());
                 Assert.AreEqual(iaraEnabled ? ExpectedSnapshotFee(engine, pending) : 0, engine.FeeConsumed - before);
+                before = engine.FeeConsumed;
+                Assert.IsTrue(first.Next());
+                Assert.AreEqual(before, engine.FeeConsumed);
             }
 
+            before = engine.FeeConsumed;
             using (var shared = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot))
             {
-                var before = engine.FeeConsumed;
+                Assert.AreEqual(before, engine.FeeConsumed);
                 Assert.IsTrue(shared.Next());
                 Assert.AreEqual(before, engine.FeeConsumed);
             }
 
-            // Creation is lazy: a mutation after creating the iterator changes the work charged by Next.
+            // A mutation after construction makes the first Next build and charge another view.
             using var afterMutation = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot);
             snapshot.Add(StorageKey.Create(123, 2, 2), new StorageItem([2]));
             pending = snapshot.PendingSeekSnapshotEntries;
@@ -92,8 +95,10 @@ namespace Neo.UnitTests.SmartContract.Iterators
             var pending = outer.PendingSeekSnapshotEntries;
             Assert.IsGreaterThan(inner.PendingSeekSnapshotEntries, outer.PendingSeekSnapshotEntries);
             using (var iterator = new StorageIterator(outer.Seek().GetEnumerator(), 0, FindOptions.None, engine, outer))
+            {
+                Assert.AreEqual(0, outer.PendingSeekSnapshotEntries);
                 Assert.IsTrue(iterator.Next());
-            Assert.AreEqual(0, outer.PendingSeekSnapshotEntries);
+            }
             Assert.IsGreaterThan(0, engine.FeeConsumed);
 
             var feeBefore = engine.FeeConsumed;

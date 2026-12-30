@@ -150,7 +150,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void Find_ChargesNewSeekSnapshotOnlyOnceFromIara()
+        public void Find_ChargesNewSeekSnapshotAtCreationFromIara()
         {
             _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0u));
             var context = new StorageContext { Id = 123 };
@@ -159,10 +159,12 @@ namespace Neo.UnitTests.SmartContract
                 settings: TestProtocolSettings.Default, gas: 10_00000000);
             Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
 
-            using var first = engine.Find(context, [], FindOptions.None);
             var before = engine.FeeConsumed;
-            Assert.IsTrue(first.Next());
+            using var first = engine.Find(context, [], FindOptions.None);
             Assert.IsGreaterThan(before, engine.FeeConsumed);
+            before = engine.FeeConsumed;
+            Assert.IsTrue(first.Next());
+            Assert.AreEqual(before, engine.FeeConsumed);
 
             using var second = engine.Find(context, [], FindOptions.None);
             before = engine.FeeConsumed;

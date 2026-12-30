@@ -85,8 +85,13 @@ namespace Neo.Persistence
         private (StorageKey Key, StorageItem? Item)[]? _sortedSnapshot;
 
         // Seek materializes every tracked entry, including hidden and out-of-range keys.
-        // Read this before the first MoveNext so the engine can charge before allocation.
+        // Read this before preparing the view so the engine can charge before allocation.
         internal virtual long PendingSeekSnapshotEntries => _sortedSnapshot is null ? _dictionary.Count : 0;
+
+        internal virtual void PrepareSeekSnapshot()
+        {
+            _ = CaptureSortedSnapshot();
+        }
 
         // Mutations invalidate the view used by future iterators.
         private void InvalidateSortedSnapshot()

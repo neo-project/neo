@@ -51,6 +51,8 @@ namespace Neo.SmartContract.Iterators
             {
                 this.engine = engine;
                 this.snapshotCache = snapshotCache;
+                // Account for and build the cache view even if Next is never called.
+                ChargeAndPrepareSeekSnapshot();
             }
         }
 
@@ -63,11 +65,17 @@ namespace Neo.SmartContract.Iterators
         {
             if (!seekCharged && snapshotCache is not null)
             {
-                // Seek is lazy: charge the current cache layers before MoveNext allocates them.
-                engine!.ChargeSeekSnapshot(snapshotCache.PendingSeekSnapshotEntries);
+                // A mutation since construction may require a new view on first MoveNext.
+                ChargeAndPrepareSeekSnapshot();
                 seekCharged = true;
             }
             return enumerator.MoveNext();
+        }
+
+        private void ChargeAndPrepareSeekSnapshot()
+        {
+            engine!.ChargeSeekSnapshot(snapshotCache!.PendingSeekSnapshotEntries);
+            snapshotCache.PrepareSeekSnapshot();
         }
 
         public StackItem Value(out int bytesDeserialized)
