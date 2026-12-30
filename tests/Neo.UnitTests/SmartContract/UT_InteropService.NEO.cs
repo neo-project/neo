@@ -114,6 +114,18 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void TestCrypto_CheckMultiSig_ValidatesAllKeysWithoutSnapshot()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var key = new KeyPair(Enumerable.Repeat((byte)0x01, 32).ToArray());
+            var signature = Crypto.Sign(tx.GetSignData(TestProtocolSettings.Default.Network), key);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, null, settings: TestProtocolSettings.Default);
+
+            Assert.ThrowsExactly<FormatException>(() => _ = engine.CheckMultisig(
+                [key.PublicKey.EncodePoint(true), new byte[] { 0xff }], [signature]));
+        }
+
+        [TestMethod]
         public void TestContract_Create()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();
