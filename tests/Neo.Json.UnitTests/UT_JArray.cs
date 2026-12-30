@@ -450,5 +450,26 @@ namespace Neo.Json.UnitTests
             Assert.AreEqual("alice", jArray[1]["name"].AsString());
             Assert.AreEqual("bob", jArray[2]["name"].AsString());
         }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void LargeArrayByteEncodingAndClone(bool indented)
+        {
+            var array = new JArray();
+            for (int i = 0; i < 2048; i++) array.Add(new JNumber(i));
+
+            var clone = (JArray)array.Clone();
+            Assert.AreNotSame(array, clone);
+            Assert.HasCount(array.Count, clone);
+
+            var expected = System.Text.Encoding.UTF8.GetBytes(array.ToString(indented));
+            var bytes = array.ToByteArray(indented);
+            Assert.AreSequenceEqual(expected, bytes);
+            Assert.AreSequenceEqual(expected, clone.ToByteArray(indented));
+
+            bytes[0] = 0;
+            Assert.AreSequenceEqual(expected, array.ToByteArray(indented));
+        }
     }
 }
