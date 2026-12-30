@@ -937,6 +937,208 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(1234, (int)candidate.Votes);
         }
 
+        private static Block CandidateBlock(uint index) => new()
+        {
+            Header = new Header
+            {
+                Index = index,
+                Timestamp = index * 1000UL,
+                Witness = Witness.Empty,
+                MerkleRoot = UInt256.Zero,
+                NextConsensus = UInt160.Zero,
+                PrevHash = UInt256.Zero
+            },
+            Transactions = []
+        };
+
+        private DataCache ActivateJackalope()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var committee = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
+            uint height = 1;
+            foreach (var fork in new[] { "Iara", "Jackalope" })
+            {
+                NativeContract.Policy.Call(snapshot, committee, CandidateBlock(height), "activateHardfork",
+                    new ContractParameter(ContractParameterType.String) { Value = fork },
+                    new ContractParameter(ContractParameterType.Integer) { Value = 1 });
+                var block = CandidateBlock(++height);
+                PersistCommittee(snapshot, block);
+                Assert.IsTrue(Check_PostPersist(snapshot, block));
+            }
+            Assert.IsTrue(PolicyContract.IsHardforkEnabled(TestProtocolSettings.Default, snapshot, Hardfork.HF_Jackalope, height));
+            _persistingBlock = CandidateBlock(height + 1);
+            return snapshot;
+        }
+
+        private void SetCandidateBlocked(DataCache snapshot, ECPoint key, bool blocked = true)
+        {
+            var account = Contract.CreateSignatureContract(key).ScriptHash;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
+            var result = NativeContract.Policy.Call(snapshot, committee, _persistingBlock, blocked ? "blockAccount" : "unblockAccount",
+                new ContractParameter(ContractParameterType.Hash160) { Value = account });
+            Assert.IsTrue(result.GetBoolean());
+            Assert.AreEqual(blocked, NativeContract.Policy.IsBlocked(snapshot, account));
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public void BlockAndRegisterInSameTransaction(bool blockFirst)
+        {
+            var snapshot = ActivateJackalope();
+            var key = ECCurve.Secp256r1.G;
+            var account = Contract.CreateSignatureContract(key).ScriptHash;
+            var witnesses = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot), account);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, witnesses, snapshot, _persistingBlock,
+                TestProtocolSettings.Default, gas: 1100_00000000);
+            using var script = new ScriptBuilder();
+            if (blockFirst) script.EmitDynamicCall(NativeContract.Policy.Hash, "blockAccount", account);
+            script.EmitDynamicCall(NativeContract.NEO.Hash, "registerCandidate", key.EncodePoint(true));
+            if (!blockFirst) script.EmitDynamicCall(NativeContract.Policy.Hash, "blockAccount", account);
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+            Assert.AreEqual(2, engine.ResultStack.Count);
+            Assert.AreEqual(!blockFirst, engine.ResultStack.Pop().GetBoolean());
+            Assert.IsTrue(engine.ResultStack.Pop().GetBoolean());
+            Assert.IsTrue(NativeContract.Policy.IsBlocked(snapshot, account));
+            Assert.IsFalse(snapshot.Contains(NativeContract.NEO.CreateStorageKey(33, key)));
+        }
+
+        [TestMethod]
+        public void CommitteeCannotUnregisterWithoutCandidateWitnessAndUnblockingRequiresRegistration()
+        {
+            var snapshot = ActivateJackalope();
+            var key = ECCurve.Secp256r1.G;
+            var point = key.EncodePoint(true);
+            Assert.AreEqual((true, true), Check_RegisterValidator(snapshot, point, _persistingBlock));
+            var committee = new Nep17NativeContractExtensions.ManualWitness(NativeContract.NEO.GetCommitteeAddress(snapshot));
+            var result = NativeContract.NEO.Call(snapshot, committee, _persistingBlock, "unregisterCandidate",
+                new ContractParameter(ContractParameterType.PublicKey) { Value = key });
+            Assert.IsFalse(result.GetBoolean());
+            Assert.AreEqual(BigInteger.Zero, NativeContract.NEO.GetCandidateVote(snapshot, key));
+
+            SetCandidateBlocked(snapshot, key);
+            Assert.AreEqual(BigInteger.MinusOne, NativeContract.NEO.GetCandidateVote(snapshot, key));
+            SetCandidateBlocked(snapshot, key, false);
+            Assert.AreEqual(BigInteger.MinusOne, NativeContract.NEO.GetCandidateVote(snapshot, key));
+            Assert.IsEmpty(NativeContract.NEO.GetCandidates(snapshot));
+            Assert.AreEqual((true, true), Check_RegisterValidator(snapshot, point, _persistingBlock));
+            Assert.AreEqual(key, NativeContract.NEO.GetCandidates(snapshot).Single().PublicKey);
+        }
+
+        [TestMethod]
+        public void BlockedCandidateGasPaymentFaultsAndRollsBack()
+        {
+            var snapshot = ActivateJackalope();
+            var key = ECCurve.Secp256r1.G;
+            SetCandidateBlocked(snapshot, key);
+            var payer = Contract.CreateSignatureContract(key + key).ScriptHash;
+            var price = NativeContract.NEO.GetRegisterPrice(snapshot);
+            snapshot.Add(new KeyBuilder(NativeContract.GAS.Id, 20).Add(payer), new StorageItem(new AccountState { Balance = price }));
+            var supply = NativeContract.GAS.TotalSupply(snapshot);
+            var witnesses = new Nep17NativeContractExtensions.ManualWitness(payer, Contract.CreateSignatureContract(key).ScriptHash);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, witnesses, snapshot, _persistingBlock, TestProtocolSettings.Default);
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.GAS.Hash, "transfer", payer, NativeContract.NEO.Hash, price, key.EncodePoint(true));
+            engine.LoadScript(script.ToArray());
+
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.Contains("Failed to register candidate", engine.FaultException.ToString());
+            Assert.AreEqual(new BigInteger(price), NativeContract.GAS.BalanceOf(snapshot, payer));
+            Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, NativeContract.NEO.Hash));
+            Assert.AreEqual(supply, NativeContract.GAS.TotalSupply(snapshot));
+            Assert.IsFalse(snapshot.Contains(NativeContract.NEO.CreateStorageKey(33, key)));
+        }
+
+        private ECPoint[] ReadAllCandidates(DataCache snapshot)
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, _persistingBlock, TestProtocolSettings.Default);
+            using var iterator = NativeContract.NEO.Call(engine, "getAllCandidates").GetInterface<IIterator>();
+            var keys = new List<ECPoint>();
+            while (iterator.Next())
+            {
+                var item = (Struct)iterator.Value(out _);
+                keys.Add(ECPoint.DecodePoint(item[0].GetSpan(), ECCurve.Secp256r1));
+            }
+            return keys.ToArray();
+        }
+
+        [TestMethod]
+        public void BlockCandidateBeyondGetCandidatesLimit()
+        {
+            var snapshot = ActivateJackalope();
+            var neo = NativeContract.NEO;
+            var key = ECCurve.Secp256r1.G;
+            for (int i = 0; i < 257; i++, key += ECCurve.Secp256r1.G)
+                snapshot.Add(neo.CreateStorageKey(33, key), new StorageItem(new CandidateState { Registered = true }));
+
+            var all = ReadAllCandidates(snapshot);
+            Assert.AreEqual(257, all.Length);
+            var firstPage = all[..256];
+            Assert.AreSequenceEqual(firstPage, neo.GetCandidates(snapshot).Select(p => p.PublicKey).ToArray());
+            SetCandidateBlocked(snapshot, all[256]);
+            Assert.IsFalse(snapshot.Contains(neo.CreateStorageKey(33, all[256])));
+            Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, all[256]));
+            Assert.AreSequenceEqual(firstPage, ReadAllCandidates(snapshot));
+            Assert.AreSequenceEqual(firstPage, neo.GetCandidates(snapshot).Select(p => p.PublicKey).ToArray());
+        }
+
+        [TestMethod]
+        public void BlockedLeaderIsReplacedAtCommitteeRefreshAndStopsEarningRewards()
+        {
+            var snapshot = ActivateJackalope();
+            var settings = TestProtocolSettings.Default;
+            var neo = NativeContract.NEO;
+            var gas = NativeContract.GAS;
+            var period = (uint)settings.CommitteeMembersCount;
+            var ranked = new ECPoint[settings.CommitteeMembersCount + 1];
+            var key = ECCurve.Secp256r1.G;
+            int turnout = 0;
+            for (int i = 0; i < ranked.Length; i++, key += ECCurve.Secp256r1.G)
+            {
+                ranked[i] = key;
+                int votes = 2_000_000 - i;
+                turnout += votes;
+                snapshot.Add(neo.CreateStorageKey(33, key), new StorageItem(new CandidateState { Registered = true, Votes = votes }));
+            }
+            snapshot.GetAndChange(neo.CreateStorageKey(1))!.Set(turnout);
+            var leader = ranked[0];
+            var account = Contract.CreateSignatureContract(leader).ScriptHash;
+            var successor = Contract.CreateSignatureContract(ranked[1]).ScriptHash;
+            Assert.IsFalse(settings.StandbyCommittee.Contains(leader));
+            var first = CandidateBlock(period);
+            PersistCommittee(snapshot, first);
+            Assert.AreSequenceEqual(ranked[..^1].Order().ToArray(), neo.GetCommittee(snapshot));
+            var validators = ranked[..settings.ValidatorsCount].Order().ToArray();
+            Assert.AreSequenceEqual(validators, neo.GetNextBlockValidators(snapshot, settings.ValidatorsCount));
+            Assert.IsTrue(Check_PostPersist(snapshot, first));
+            var bonus = neo.GetGasPerBlock(snapshot) / 10;
+            Assert.AreEqual(bonus, gas.BalanceOf(snapshot, account));
+            var rewardKey = neo.CreateStorageKey(23, leader);
+            var reward = (BigInteger)snapshot[rewardKey];
+            Assert.IsGreaterThan(BigInteger.Zero, reward);
+
+            _persistingBlock = CandidateBlock(period + 1);
+            SetCandidateBlocked(snapshot, leader);
+            Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, leader));
+            Assert.IsEmpty(PersistCommittee(snapshot, CandidateBlock(period + 2)));
+            Assert.AreSequenceEqual(ranked[..^1].Order().ToArray(), neo.GetCommittee(snapshot));
+            Assert.AreSequenceEqual(validators, neo.GetNextBlockValidators(snapshot, settings.ValidatorsCount));
+            var nextValidators = ranked.Skip(1).Take(settings.ValidatorsCount).Order().ToArray();
+            Assert.AreSequenceEqual(nextValidators, neo.ComputeNextBlockValidators(snapshot, settings));
+
+            var next = CandidateBlock(2 * period);
+            PersistCommittee(snapshot, next);
+            Assert.AreSequenceEqual(ranked[1..].Order().ToArray(), neo.GetCommittee(snapshot));
+            Assert.AreSequenceEqual(nextValidators, neo.GetNextBlockValidators(snapshot, settings.ValidatorsCount));
+            var previousBalance = gas.BalanceOf(snapshot, successor);
+            Assert.IsTrue(Check_PostPersist(snapshot, next));
+            Assert.AreEqual(previousBalance + bonus, gas.BalanceOf(snapshot, successor));
+            Assert.AreEqual(bonus, gas.BalanceOf(snapshot, account));
+            Assert.AreEqual(reward, (BigInteger)snapshot[rewardKey]);
+        }
+
         [TestMethod]
         public void TestGetCandidates1()
         {

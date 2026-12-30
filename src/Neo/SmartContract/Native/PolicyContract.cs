@@ -607,6 +607,9 @@ namespace Neo.SmartContract.Native
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
             }
 
+            if (engine.IsHardforkEnabled(Hardfork.HF_Jackalope))
+                NEO.UnregisterBlockedCandidates(engine, account);
+
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
                 engine.IsHardforkEnabled(Hardfork.HF_Faun) ? new StorageItem(engine.GetTime())
