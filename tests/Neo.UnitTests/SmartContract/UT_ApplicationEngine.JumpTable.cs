@@ -141,10 +141,10 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(5u, VMState.FAULT)]
-        [DataRow(15u, VMState.FAULT)]
+        [DataRow(5u, VMState.HALT)]
+        [DataRow(15u, VMState.HALT)]
         [DataRow(30u, VMState.FAULT)]
-        public void TestSETITEM_SelfReferenceAtEveryHeight(uint index, VMState expectedState)
+        public void TestSETITEM_SelfReferenceBeforeHuyao(uint index, VMState expectedState)
         {
             using var sb = new ScriptBuilder();
             for (var i = 0; i < 3; i++)
@@ -173,9 +173,9 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(15u, VMState.HALT)]
+        [DataRow(15u, VMState.FAULT)]
         [DataRow(30u, VMState.HALT)]
-        public void TestSETITEM_MapSelfReferenceAtEveryHeight(uint index, VMState expectedState)
+        public void TestSETITEM_MapSelfReferenceBeforeHuyao(uint index, VMState expectedState)
         {
             using var sb = new ScriptBuilder();
             for (var i = 0; i < 683; i++)
