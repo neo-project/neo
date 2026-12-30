@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
+using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -1419,6 +1420,41 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.AreEqual(new BigInteger(7), cached.Single(p => p.PublicKey.Equals(other)).Votes);
             Assert.IsEmpty(Persist(height + 1));
             Assert.AreEqual(new BigInteger(42), snapshot[key].GetInteroperable<NeoToken.CandidateState>().Votes);
+        }
+
+        [TestMethod]
+        public void Iara_UnregistersMultipleBlockedCandidatesDuringEnumeration()
+        {
+            var neo = NativeContract.NEO;
+            var parent = _snapshotCache.CloneCache();
+            var snapshot = parent.CloneCache();
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var keys = neo.GetCommittee(snapshot).Take(4)
+                .OrderBy(p => p.EncodePoint(true), ByteArrayComparer.Default).ToArray();
+            var (first, unblocked, voted, last) = (keys[0], keys[1], keys[2], keys[3]);
+            StorageKey Key(ECPoint candidate) => neo.CreateStorageKey(33, candidate);
+            NeoToken.CandidateState State(ECPoint candidate) => snapshot[Key(candidate)].GetInteroperable<NeoToken.CandidateState>();
+            void Register(DataCache cache, ECPoint candidate, int votes) =>
+                cache.Add(Key(candidate), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = votes }));
+
+            // Interleave two cache layers so the enumeration has to merge them.
+            Register(parent, first, 0);
+            Register(snapshot, unblocked, 7);
+            Register(parent, voted, 42);
+            Register(snapshot, last, 0);
+            foreach (var candidate in new[] { first, voted, last })
+                Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, CreateBlock(1000), "blockAccount",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() }).GetBoolean());
+            Assert.IsTrue(keys.All(p => State(p).Registered));
+
+            PersistBlockAfterIara(snapshot, committee, true);
+
+            Assert.IsFalse(snapshot.Contains(Key(first)));
+            Assert.IsFalse(snapshot.Contains(Key(last)));
+            Assert.IsFalse(State(voted).Registered);
+            Assert.AreEqual(new BigInteger(42), State(voted).Votes);
+            Assert.IsTrue(State(unblocked).Registered);
+            Assert.AreEqual(new BigInteger(7), State(unblocked).Votes);
         }
 
         private static Block PersistBlockAfterIara(DataCache snapshot, IVerifiable witness, bool iara)

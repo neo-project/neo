@@ -480,8 +480,7 @@ namespace Neo.SmartContract.Native
                 .Where(p => CandidateState.IsRegistered(p.Value) && (account is null
                     ? IsCandidateBlocked(snapshot, p.Key)
                     : GetCandidateAccount(p.Key) == account))
-                .Select(p => ECPoint.DecodePoint(p.Key.Key.Span[1..], ECCurve.Secp256r1))
-                .ToArray();
+                .Select(p => ECPoint.DecodePoint(p.Key.Key.Span[1..], ECCurve.Secp256r1));
             foreach (var candidate in matches)
                 UnregisterInternal(engine, candidate);
         }
