@@ -18,6 +18,9 @@ namespace Neo.Persistence
     {
         private readonly DataCache _innerCache = innerCache;
 
+        internal override long PendingSeekSnapshotEntries =>
+            base.PendingSeekSnapshotEntries + _innerCache.PendingSeekSnapshotEntries;
+
         protected override void AddInternal(StorageKey key, StorageItem value)
         {
             _innerCache.Add(key, value.Clone());

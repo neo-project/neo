@@ -9,6 +9,7 @@
 // Redistribution and use in source and binary forms with or without
 // modifications are permitted.
 
+using Neo.Persistence;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
@@ -24,6 +25,9 @@ namespace Neo.SmartContract.Iterators
         private readonly FindOptions options;
         private readonly int fieldIndex;
         private readonly bool deserializeField;
+        private readonly ApplicationEngine? engine;
+        private readonly DataCache? snapshotCache;
+        private bool seekCharged;
 
         public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options)
         {
@@ -39,10 +43,15 @@ namespace Neo.SmartContract.Iterators
         }
 
         public StorageIterator(IEnumerator<(StorageKey, StorageItem)> enumerator, int prefixLength, FindOptions options,
-            ApplicationEngine engine) : this(enumerator, prefixLength, options)
+            ApplicationEngine engine, DataCache? snapshotCache = null) : this(enumerator, prefixLength, options)
         {
             // Stopping early changes both malformed-value handling and the Iterator.Value fee.
             deserializeField = fieldIndex >= 0 && engine.IsHardforkEnabled(Hardfork.HF_Iara);
+            if (snapshotCache is not null && engine.IsHardforkEnabled(Hardfork.HF_Iara))
+            {
+                this.engine = engine;
+                this.snapshotCache = snapshotCache;
+            }
         }
 
         public void Dispose()
@@ -52,6 +61,12 @@ namespace Neo.SmartContract.Iterators
 
         public bool Next()
         {
+            if (!seekCharged && snapshotCache is not null)
+            {
+                // Seek is lazy: charge the current cache layers before MoveNext allocates them.
+                engine!.ChargeSeekSnapshot(snapshotCache.PendingSeekSnapshotEntries);
+                seekCharged = true;
+            }
             return enumerator.MoveNext();
         }
 

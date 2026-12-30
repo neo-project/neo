@@ -84,6 +84,10 @@ namespace Neo.Persistence
         // Published arrays are never modified. Existing iterators keep their captured array.
         private (StorageKey Key, StorageItem? Item)[]? _sortedSnapshot;
 
+        // Seek materializes every tracked entry, including hidden and out-of-range keys.
+        // Read this before the first MoveNext so the engine can charge before allocation.
+        internal virtual long PendingSeekSnapshotEntries => _sortedSnapshot is null ? _dictionary.Count : 0;
+
         // Mutations invalidate the view used by future iterators.
         private void InvalidateSortedSnapshot()
         {

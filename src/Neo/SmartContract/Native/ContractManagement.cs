@@ -221,8 +221,14 @@ namespace Neo.SmartContract.Native
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
         /// <returns>Iterator with hashes of all deployed contracts.</returns>
-        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
         public IIterator GetContractHashes(IReadOnlyStore snapshot)
+            => CreateContractHashIterator(snapshot, null);
+
+        [ContractMethod(CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
+        private IIterator GetContractHashes(ApplicationEngine engine)
+            => CreateContractHashIterator(engine.SnapshotCache, engine);
+
+        private IIterator CreateContractHashIterator(IReadOnlyStore snapshot, ApplicationEngine? engine)
         {
             const FindOptions options = FindOptions.RemovePrefix;
             var prefixKey = CreateStorageKey(Prefix_ContractHash);
@@ -231,7 +237,9 @@ namespace Neo.SmartContract.Native
                 .Where(p => p.Id >= 0)
                 .Select(p => (p.Key, p.Value))
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options);
+            return engine is not null && snapshot is DataCache cache
+                ? new StorageIterator(enumerator, 1, options, engine, cache)
+                : new StorageIterator(enumerator, 1, options);
         }
 
         /// <summary>

@@ -218,7 +218,8 @@ namespace Neo.SmartContract
             var direction = ValidateFindOptions(options);
             ValidateStorageKeyLength(prefix.Length, "Prefix", nameof(prefix));
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
-            return new StorageIterator(SnapshotCache.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options, this);
+            var snapshot = SnapshotCache;
+            return new StorageIterator(snapshot.Find(prefixKey, direction).GetEnumerator(), prefix.Length, options, this, snapshot);
         }
 
         /// <summary>
@@ -240,8 +241,9 @@ namespace Neo.SmartContract
                 ValidateStorageKeyLength((long)prefix.Length + start.Length, "Combined prefix and start", nameof(start));
             var prefixKey = StorageKey.CreateSearchPrefix(context.Id, prefix);
             byte[] startKey = [.. prefixKey, .. start];
-            var entries = SnapshotCache.Seek(startKey, direction).TakeWhile(p => p.Key.StartsWith(prefixKey));
-            return new StorageIterator(entries.GetEnumerator(), prefix.Length, options, this);
+            var snapshot = SnapshotCache;
+            var entries = snapshot.Seek(startKey, direction).TakeWhile(p => p.Key.StartsWith(prefixKey));
+            return new StorageIterator(entries.GetEnumerator(), prefix.Length, options, this, snapshot);
         }
 
         /// <summary>

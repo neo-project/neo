@@ -10,11 +10,29 @@
 // modifications are permitted.
 
 using Neo.SmartContract.Iterators;
+using System;
+using System.Numerics;
 
 namespace Neo.SmartContract
 {
     partial class ApplicationEngine
     {
+        // Price per tracked cache entry materialized by Seek since Iara, in 1e-11 GAS units.
+        internal const long SeekSnapshotPricePerEntry = 10_000;
+        // Limit cumulative materialized array entries per execution, independent of paid GAS.
+        internal const long MaxSeekSnapshotEntries = 1_000_000;
+        private long _seekSnapshotEntriesCharged;
+
+        internal void ChargeSeekSnapshot(long entries)
+        {
+            if (!IsHardforkEnabled(Hardfork.HF_Iara) || entries == 0) return;
+            if (entries < 0 || entries > MaxSeekSnapshotEntries - _seekSnapshotEntriesCharged)
+                throw new InvalidOperationException("Seek snapshot entry limit exceeded.");
+
+            AddFemtoGas((BigInteger)entries * SeekSnapshotPricePerEntry * _execFeeFactor, false);
+            _seekSnapshotEntriesCharged += entries;
+        }
+
         /// <summary>
         /// The <see cref="InteropDescriptor"/> of System.Iterator.Next.
         /// Advances the iterator to the next element of the collection.
