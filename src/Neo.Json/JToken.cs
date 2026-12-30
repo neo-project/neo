@@ -12,6 +12,7 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using static Neo.Json.Utility;
 
@@ -208,6 +209,7 @@ namespace Neo.Json
         public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks, uint maxItems)
             => Parse(StrictUTF8.GetBytes(value), max_nest, checks, maxItems);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ConsumeItem(ref uint maxItems)
         {
             if (maxItems == 0) throw new FormatException("Max stack size reached");
