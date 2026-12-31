@@ -18,10 +18,8 @@ using Neo.VM;
 using Neo.VM.Types;
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Numerics;
-using System.Security.Cryptography;
 using Boolean = Neo.VM.Types.Boolean;
 using VMArray = Neo.VM.Types.Array;
 
@@ -38,18 +36,15 @@ namespace Neo.SmartContract.Native
         private const string CoreHashHex = "0x398dc3f0227d7efac5533ed5ce9937390c158084";
 
         internal const int ControllerScriptMaxBytes = ApplicationEngine.MaxStorageValueSizeFromIara;
-        private const int MaxControllerVerifyDepth = 1;
 
         internal const int ProxyScriptLength = 60;
         internal const int MaxProxyArgs = byte.MaxValue;
-        private const int SigningDigestSize = 32;
 
         // Native storage prefix.
         private const byte PrefixVerificationScript = 0x52;
 
         // Core ABI method and event names.
         private const string MethodCreateAccount = "createAccount";
-        private const string MethodGetSigningDigest = "getSigningDigest";
         private const string MethodVerify = "verify";
 
         private const string EventAccountCreated = "AccountCreated";
@@ -62,10 +57,7 @@ namespace Neo.SmartContract.Native
         internal const string ErrorScriptInvalid = "SA_VERIFICATION_SCRIPT_INVALID";
         internal const string ErrorScriptUnchanged = "SA_VERIFICATION_SCRIPT_UNCHANGED";
         internal const string ErrorUnauthorized = "SA_UNAUTHORIZED";
-        internal const string ErrorSigningContextInvalid = "SA_SIGNING_CONTEXT_INVALID";
 
-        private static ReadOnlySpan<byte> TxDomainPrefix => "NeoSA/Tx"u8;
-        private const byte TxDomainVersion = 0x01;
         private const byte PushData1 = (byte)OpCode.PUSHDATA1;
         private const byte PushData2 = (byte)OpCode.PUSHDATA2;
         private const byte PushData4 = (byte)OpCode.PUSHDATA4;
@@ -74,9 +66,11 @@ namespace Neo.SmartContract.Native
 
         private static readonly byte[] s_proxyTail = BuildCallTail(2, CallFlags.ReadOnly, MethodVerify);
         internal static readonly byte[] CreateAccountTail = BuildCallTail(1, CallFlags.All, MethodCreateAccount);
-        internal static readonly byte[] GetSigningDigestCall = BuildCallTail(0, CallFlags.ReadOnly, MethodGetSigningDigest);
 
-        private sealed class ControllerVerifyStack : Stack<UInt160>;
+        private sealed class ControllerVerification
+        {
+            public bool IsActive { get; set; }
+        }
 
         [ContractEvent(0, EventAccountCreated,
             "accountId", ContractParameterType.Hash160,
@@ -266,33 +260,18 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
-        /// Returns the canonical 32-byte transaction digest for the active controller verification execution:
-        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)</c>.
-        /// </summary>
-        [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadStates)]
-        private byte[] GetSigningDigest(ApplicationEngine engine)
-        {
-            if (engine.GetState<ControllerVerifyStack>() is not { Count: > 0 } stack || engine.ScriptContainer is not Transaction tx)
-                throw new InvalidOperationException(ErrorSigningContextInvalid);
-            UInt160 accountId = stack.Peek();
-            return ComputeSigningDigest(
-                engine.ProtocolSettings.Network, Hash, accountId, tx.Hash.GetSpan());
-        }
-
-        /// <summary>
         /// Executes a SmartAccount controller verification script on the current verification engine
-        /// with <see cref="CallFlags.ReadOnly"/>, enforcing nesting depth bounds and single Boolean
+        /// with <see cref="CallFlags.ReadOnly"/>, rejecting nested verification and requiring a single Boolean
         /// <see langword="true"/> return.
         /// </summary>
         internal async ContractTask<bool> VerifyControllerScriptAsync(
             ApplicationEngine engine,
-            UInt160 accountId,
             ReadOnlyMemory<byte> scriptBytes,
             ReadOnlyMemory<byte>[] args,
             bool strictMode = true)
         {
-            ControllerVerifyStack stack = engine.GetState(() => new ControllerVerifyStack());
-            if (stack.Count >= MaxControllerVerifyDepth)
+            var verification = engine.GetState(static () => new ControllerVerification());
+            if (verification.IsActive)
                 return false;
             if (scriptBytes.IsEmpty || scriptBytes.Length > ControllerScriptMaxBytes)
                 return false;
@@ -318,7 +297,7 @@ namespace Neo.SmartContract.Native
                 return false;
             }
 
-            stack.Push(accountId);
+            verification.IsActive = true;
             try
             {
                 StackItem? result = await task;
@@ -326,7 +305,7 @@ namespace Neo.SmartContract.Native
             }
             finally
             {
-                stack.Pop();
+                verification.IsActive = false;
             }
         }
 
@@ -336,11 +315,10 @@ namespace Neo.SmartContract.Native
         [ContractMethod(CpuFee = BaseCpuFee, RequiredCallFlags = CallFlags.ReadOnly)]
         private async ContractTask<bool> Verify(ApplicationEngine engine, UInt160 accountId, StackItem? proof)
         {
-            int depth = engine.GetState<ControllerVerifyStack>()?.Count ?? 0;
             if (engine.Trigger != TriggerType.Verification
                 || engine.ScriptContainer is not Transaction tx
                 || accountId is null || accountId == UInt160.Zero
-                || depth >= MaxControllerVerifyDepth)
+                || engine.GetState<ControllerVerification>()?.IsActive == true)
                 return false;
 
             UInt160 proxyAddress = GetAccountAddress(accountId);
@@ -359,7 +337,7 @@ namespace Neo.SmartContract.Native
                 return false;
 
             if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> storedScript))
-                return await VerifyControllerScriptAsync(engine, accountId, storedScript, controllerArgs, strictMode: false);
+                return await VerifyControllerScriptAsync(engine, storedScript, controllerArgs, strictMode: false);
 
             // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
             if (IsAccountInitialized(engine.SnapshotCache, accountId))
@@ -370,7 +348,7 @@ namespace Neo.SmartContract.Native
                 || initialScript.Span.ToScriptHash() != accountId)
                 return false;
 
-            return await VerifyControllerScriptAsync(engine, accountId, initialScript, controllerArgs, strictMode: true);
+            return await VerifyControllerScriptAsync(engine, initialScript, controllerArgs, strictMode: true);
         }
 
         private static byte[] BuildCallTail(int argCount, CallFlags flags, string method)
@@ -546,24 +524,6 @@ namespace Neo.SmartContract.Native
                 return false;
             initialVerificationScript = candidate;
             return true;
-        }
-
-        /// <summary>
-        /// Computes the canonical 32-byte transaction signing digest:
-        /// <c>SHA256("NeoSA/Tx" || 0x01 || LE32(network) || core20 || accountId20 || txHash32)</c>.
-        /// </summary>
-        public static byte[] ComputeSigningDigest(uint networkMagic, UInt160 coreHash, UInt160 accountId, ReadOnlySpan<byte> txHash32)
-        {
-            if (txHash32.Length != SigningDigestSize)
-                throw new ArgumentException("Transaction hash must be 32 bytes.", nameof(txHash32));
-            Span<byte> preimage = stackalloc byte[8 + 1 + 4 + 20 + 20 + 32];
-            TxDomainPrefix.CopyTo(preimage[..8]);
-            preimage[8] = TxDomainVersion;
-            BinaryPrimitives.WriteUInt32LittleEndian(preimage.Slice(9, 4), networkMagic);
-            coreHash.GetSpan().CopyTo(preimage.Slice(13, 20));
-            accountId.GetSpan().CopyTo(preimage.Slice(33, 20));
-            txHash32.CopyTo(preimage.Slice(53, 32));
-            return SHA256.HashData(preimage);
         }
     }
 }
