@@ -1080,6 +1080,54 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(signedSpendTx.VerifyWitness(settings, snapshot, proxyAddress, signedSpendTx.Witnesses[0], estimatedNetFee, out long verifyFee));
             long expectedNetFee = verifyFee + signedSpendTx.Size * NativeContract.Policy.GetFeePerByte(snapshot);
             Assert.AreEqual(expectedNetFee, estimatedNetFee);
+
+            // The signed transaction has enough fee for the extra bytes. Only the witness count differs.
+            var extraWitnessTx = WithFees(signedSpendTx, signedSpendTx.SystemFee, signedSpendTx.NetworkFee);
+            extraWitnessTx.Witnesses = [signedSpendTx.Witnesses[0], Witness.Empty];
+            Assert.AreEqual(VerifyResult.Succeed, signedSpendTx.Verify(settings, snapshot, new(), []));
+            Assert.IsFalse(extraWitnessTx.VerifyWitnesses(settings, snapshot, Gas));
+            Assert.AreEqual(VerifyResult.Invalid, extraWitnessTx.Verify(settings, snapshot, new(), []));
+
+            // A wallet can supply the proxy script before it is attached to the witness.
+            Witness dummy = dummySpendTx.Witnesses[0];
+            dummySpendTx.Witnesses = [new Witness { InvocationScript = dummy.InvocationScript }];
+            Assert.AreEqual(expectedNetFee, dummySpendTx.CalculateNetworkFee(snapshot, settings,
+                hash => hash == proxyAddress ? dummy.VerificationScript.ToArray() : null));
+            Assert.IsFalse(dummySpendTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            // A trailing standard signer needs no witness during fee estimation.
+            byte[] standard = Contract.CreateSignatureRedeemScript(kp.PublicKey);
+            dummySpendTx.Signers = [dummySpendTx.Signers[0], new Signer { Account = standard.ToScriptHash() }];
+            byte[] GetScript(UInt160 hash) => hash == proxyAddress ? dummy.VerificationScript.ToArray() : standard;
+            long partialFee = dummySpendTx.CalculateNetworkFee(snapshot, settings, GetScript);
+            Assert.IsFalse(dummySpendTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            dummySpendTx.Witnesses = [dummySpendTx.Witnesses[0], Witness.Empty];
+            Assert.AreEqual(partialFee, dummySpendTx.CalculateNetworkFee(snapshot, settings, GetScript));
+            Assert.IsFalse(dummySpendTx.VerifyWitnesses(settings, snapshot, Gas));
+
+            dummySpendTx.NetworkFee = partialFee;
+            byte[] signature = SmartAccount.EncodeDataPush(Crypto.Sign(dummySpendTx.GetSignData(settings.Network), kp.PrivateKey, ECCurve.Secp256r1));
+            dummySpendTx.Witnesses =
+            [
+                new Witness { InvocationScript = signature, VerificationScript = dummy.VerificationScript },
+                new Witness { InvocationScript = signature, VerificationScript = standard }
+            ];
+            Assert.AreEqual(dummySpendTx.CalculateNetworkFee(snapshot, settings), partialFee);
+            Assert.IsTrue(dummySpendTx.VerifyWitnesses(settings, snapshot, Gas));
+            Assert.AreEqual(VerifyResult.Succeed, dummySpendTx.Verify(settings, snapshot, new(), []));
+
+            var partialTx = WithFees(dummySpendTx, dummySpendTx.SystemFee, dummySpendTx.NetworkFee);
+            partialTx.Witnesses = [dummySpendTx.Witnesses[0]];
+            Assert.AreEqual(partialFee, partialTx.CalculateNetworkFee(snapshot, settings, GetScript));
+            Assert.AreEqual(VerifyResult.Invalid, partialTx.VerifyStateDependent(settings, snapshot, new(), []));
+            partialTx.Witnesses = [partialTx.Witnesses[0], Witness.Empty];
+            Assert.AreEqual(partialFee, partialTx.CalculateNetworkFee(snapshot, settings, GetScript));
+            Assert.AreEqual(VerifyResult.Invalid, partialTx.VerifyStateDependent(settings, snapshot, new(), []));
+
+            dummySpendTx.Witnesses = [dummySpendTx.Witnesses[1], dummySpendTx.Witnesses[0]];
+            Assert.IsFalse(dummySpendTx.VerifyWitnesses(settings, snapshot, Gas));
+            Assert.AreEqual(VerifyResult.Invalid, dummySpendTx.Verify(settings, snapshot, new(), []));
         }
 
         private static Transaction WithFees(Transaction template, long sysFee, long netFee) => new()
@@ -2087,7 +2135,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        public void ProxyWitnessMustMatchTheTransactionSignerAndWitness()
+        public void ProxyWitnessMustMatchTheSignerAtTheSameIndex()
         {
             var settings = TestProtocolSettings.Default;
             var snapshot = CreateIaraActivatedSnapshot(1);
@@ -2096,17 +2144,29 @@ namespace Neo.UnitTests.SmartContract.Native
             UInt160 proxy = SmartAccount.GetAccountAddress(accountId);
             var tx = BuildProxyTx(proxy, accountId, SmartAccountTemplates.BuildCreateAccountPrefixScript(controller), _ => [0x01]);
             Witness witness = tx.Witnesses[0];
+            MintGas(snapshot, proxy, 20 * Gas);
 
-            // Verify the same witness directly so the outer witness count check does not short-circuit the call.
-            bool Verify() => tx.VerifyWitness(settings, snapshot, proxy, witness, Gas, out _);
-            Assert.IsTrue(Verify());
+            Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, Gas));
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(settings, snapshot, new(), []));
+            tx.Witnesses = [new Witness
+            {
+                InvocationScript = SmartAccount.EncodeDataPush([0x02]),
+                VerificationScript = witness.VerificationScript
+            }];
+            Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, Gas));
+            tx.Witnesses = [witness, Witness.Empty];
+            Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, Gas));
             tx.Witnesses = [];
-            Assert.IsFalse(Verify());
+            Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, Gas));
             tx.Witnesses = [Witness.Empty];
-            Assert.IsFalse(Verify());
-            tx.Witnesses = [witness];
-            tx.Signers = [new Signer { Account = UInt160.Zero, Scopes = WitnessScope.CalledByEntry }];
-            Assert.IsFalse(Verify());
+            Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, Gas));
+
+            var other = new Witness { VerificationScript = new byte[] { (byte)OpCode.PUSHT } };
+            tx.Signers = [new Signer { Account = other.ScriptHash }, tx.Signers[0]];
+            tx.Witnesses = [other, witness];
+            Assert.IsTrue(tx.VerifyWitnesses(settings, snapshot, Gas));
+            tx.Witnesses = [witness, other];
+            Assert.IsFalse(tx.VerifyWitnesses(settings, snapshot, Gas));
         }
 
         [TestMethod]

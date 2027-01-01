@@ -112,19 +112,6 @@ namespace Neo.SmartContract.Native
             return true;
         }
 
-        private static bool HasProxyWitness(Transaction tx, UInt160 proxyAddress, UInt160 expectedAccountId)
-        {
-            if (tx.Signers is null || tx.Witnesses is null || tx.Signers.Length != tx.Witnesses.Length)
-                return false;
-            for (int i = 0; i < tx.Signers.Length; i++)
-            {
-                if (tx.Signers[i].Account != proxyAddress) continue;
-                return IsProxyVerificationScript(tx.Witnesses[i].VerificationScript.Span, out UInt160 witnessId)
-                    && witnessId == expectedAccountId;
-            }
-            return false;
-        }
-
         private static bool TryExtractProofArgs(StackItem? proof, out ReadOnlyMemory<byte>[] args)
         {
             args = [];
@@ -330,25 +317,24 @@ namespace Neo.SmartContract.Native
             if (callingContext is null || callingContext.EvaluationStack.Count != 0)
                 return false;
 
-            if (!HasProxyWitness(tx, proxyAddress, accountId))
-                return false;
-
             if (!TryExtractProofArgs(proof, out ReadOnlyMemory<byte>[] controllerArgs))
                 return false;
 
-            if (TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> storedScript))
-                return await VerifyControllerScriptAsync(engine, storedScript, controllerArgs, strictMode: false);
+            bool opening = !TryGetStoredAccount(engine.SnapshotCache, accountId, out ReadOnlyMemory<byte> controllerScript);
+            if (opening)
+            {
+                if (IsAccountInitialized(engine.SnapshotCache, accountId))
+                    return false;
+                if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
+                    return false;
+                if (!TryReadCreateAccountPrefix(tx.Script, out controllerScript)
+                    || controllerScript.Span.ToScriptHash() != accountId)
+                    return false;
+            }
 
-            // Uninitialized account: allow canonical createAccount(initialVerificationScript) opening prefix.
-            if (IsAccountInitialized(engine.SnapshotCache, accountId))
-                return false;
-            if (NativeContract.ContractManagement.GetContract(engine.SnapshotCache, proxyAddress) is not null)
-                return false;
-            if (!TryReadCreateAccountPrefix(tx.Script, out ReadOnlyMemory<byte> initialScript)
-                || initialScript.Span.ToScriptHash() != accountId)
-                return false;
-
-            return await VerifyControllerScriptAsync(engine, initialScript, controllerArgs, strictMode: true);
+            // Meter the controller for partial wallet estimates before requiring a complete witness set.
+            return await VerifyControllerScriptAsync(engine, controllerScript, controllerArgs, strictMode: opening)
+                && tx.Witnesses?.Length == tx.Signers.Length;
         }
 
         private static byte[] BuildCallTail(int argCount, CallFlags flags, string method)
