@@ -379,7 +379,7 @@ namespace Neo.SmartContract.Native
                 _ = new Script(scriptBytes.ToArray(), true);
                 return true;
             }
-            catch (BadScriptException)
+            catch (Exception)
             {
                 return false;
             }
