@@ -993,6 +993,33 @@ namespace Neo.UnitTests.Network.P2P.Payloads
         }
 
         [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void VerifyStateDependentRequiresOneWitnessPerSigner(bool extra)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache();
+            var script = new byte[] { (byte)OpCode.PUSH1 };
+            var account = script.ToScriptHash();
+            var witness = new Witness { VerificationScript = script };
+            var tx = new Transaction
+            {
+                Attributes = [],
+                NetworkFee = 1_000_000,
+                Script = script,
+                Signers = [new Signer { Account = account }],
+                ValidUntilBlock = NativeContract.Ledger.CurrentIndex(snapshot) + 1,
+                Witnesses = [witness]
+            };
+            var balance = snapshot.GetAndChange(NativeContract.GAS.CreateStorageKey(20, account),
+                () => new StorageItem(new AccountState()));
+            balance.GetInteroperable<AccountState>().Balance = tx.NetworkFee;
+
+            Assert.AreEqual(VerifyResult.Succeed, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+            tx.Witnesses = extra ? [witness, Witness.Empty] : [];
+            Assert.AreEqual(VerifyResult.Invalid, tx.VerifyStateDependent(TestProtocolSettings.Default, snapshot, new(), []));
+        }
+
+        [TestMethod]
         public void Transaction_WitnessOverTheLegacyLimit_IsRejectedBeforeIara()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

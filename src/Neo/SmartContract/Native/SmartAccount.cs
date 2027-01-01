@@ -332,9 +332,7 @@ namespace Neo.SmartContract.Native
                     return false;
             }
 
-            // Meter the controller for partial wallet estimates before requiring a complete witness set.
-            return await VerifyControllerScriptAsync(engine, controllerScript, controllerArgs, strictMode: opening)
-                && tx.Witnesses?.Length == tx.Signers.Length;
+            return await VerifyControllerScriptAsync(engine, controllerScript, controllerArgs, strictMode: opening);
         }
 
         private static byte[] BuildCallTail(int argCount, CallFlags flags, string method)
