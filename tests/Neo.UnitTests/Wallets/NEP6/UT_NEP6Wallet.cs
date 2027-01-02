@@ -20,6 +20,7 @@ using Neo.Wallets.NEP6;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -460,6 +461,87 @@ namespace Neo.UnitTests.Wallets.NEP6
             uut.Save();
             result = uut.Contains(testScriptHash);
             Assert.IsTrue(result);
+        }
+
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void TestSavePreservesWalletAndAccountMetadata(bool contractFirst, bool omitKey)
+        {
+            const string address = "NNpWz5uVRAjH8E4Cfoi641RetsFYuvWwuc";
+            const string script = "DBQBUyLCQwkaYsk6raENswfLmVzA3BLAFQwGdmVyaWZ5DBSEgBUMOTeZztU+U8X6fn0i8MONOUFifVtS";
+            var settings = TestProtocolSettings.Default;
+            var watch = new JObject
+            {
+                ["address"] = testScriptHash.ToAddress(settings.AddressVersion),
+                ["label"] = "watch",
+                ["isDefault"] = false,
+                ["lock"] = true,
+                ["key"] = null,
+                ["contract"] = null,
+                ["extra"] = new JObject { ["source"] = "import" }
+            };
+            var account = new JObject
+            {
+                ["address"] = address,
+                ["label"] = "original",
+                ["isDefault"] = true,
+                ["lock"] = false,
+                ["contract"] = new JObject
+                {
+                    ["script"] = script,
+                    ["parameters"] = new JArray(new JObject { ["name"] = "proof", ["type"] = "ByteArray" }),
+                    ["deployed"] = false
+                },
+                ["extra"] = new JObject { ["tags"] = new JArray("external") }
+            };
+            if (!omitKey) account["key"] = null;
+
+            var json = uut.ToJson();
+            json["accounts"] = contractFirst ? new JArray(account, watch) : new JArray(watch, account);
+            json["extra"] = new JObject { ["display"] = new JObject { ["unit"] = "GAS" } };
+            File.WriteAllText(wPath, json.ToString());
+
+            var wallet = new NEP6Wallet(wPath, "123", settings);
+            var scriptBytes = Convert.FromBase64String(script);
+            var hash = scriptBytes.ToScriptHash();
+            wallet.GetAccount(hash).Label = "changed";
+            wallet.Save();
+
+            var accounts = (JArray)JToken.Parse(File.ReadAllBytes(wPath))["accounts"];
+            Assert.HasCount(2, accounts);
+            var saved = accounts.Cast<JObject>().Single(a => a["address"].GetString() == address);
+            Assert.IsTrue(saved.ContainsProperty("key"));
+            Assert.IsNull(saved["key"]);
+
+            var reopened = new NEP6Wallet(wPath, "123", settings);
+            Assert.AreEqual("GAS", reopened.ToJson()["extra"]["display"]["unit"].GetString());
+
+            var observer = (NEP6Account)reopened.GetAccount(testScriptHash);
+            Assert.AreEqual("watch", observer.Label);
+            Assert.IsFalse(observer.IsDefault);
+            Assert.IsTrue(observer.Lock);
+            Assert.IsTrue(observer.WatchOnly);
+            Assert.IsFalse(observer.HasKey);
+            Assert.IsNull(observer.GetKey());
+            Assert.AreEqual("import", observer.Extra["source"].GetString());
+
+            var restored = (NEP6Account)reopened.GetAccount(hash);
+            Assert.AreEqual("changed", restored.Label);
+            Assert.IsTrue(restored.IsDefault);
+            Assert.IsFalse(restored.Lock);
+            Assert.IsFalse(restored.WatchOnly);
+            Assert.IsFalse(restored.HasKey);
+            Assert.IsNull(restored.GetKey());
+            Assert.AreEqual("external", ((JArray)restored.Extra["tags"]).Single().GetString());
+
+            var contract = (NEP6Contract)restored.Contract;
+            Assert.AreSequenceEqual(scriptBytes, contract.Script);
+            Assert.AreEqual("proof", contract.ParameterNames.Single());
+            Assert.AreEqual(ContractParameterType.ByteArray, contract.ParameterList.Single());
+            Assert.IsFalse(contract.Deployed);
         }
 
         [TestMethod]
