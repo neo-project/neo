@@ -11,6 +11,7 @@
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Moq;
+using Neo.Cryptography.ECC;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -1263,6 +1264,223 @@ namespace Neo.UnitTests.SmartContract.Native
             Assert.IsTrue(NativeContract.Policy.IsBlocked(snapshot, account));
             Assert.IsNull(Unblock(CallFlags.States | CallFlags.AllowNotify));
             Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, account));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void BlockAccount_UnregistersCandidateWithoutCandidateWitness(bool iara)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var neo = NativeContract.NEO;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var block = PersistBlockAfterIara(snapshot, committee, iara);
+            var candidate = neo.GetCommittee(snapshot)[0];
+            var key = neo.CreateStorageKey(33, candidate);
+            snapshot.Add(key, new StorageItem(new NeoToken.CandidateState { Registered = true }));
+            var account = new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() };
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, block, "blockAccount", account).GetBoolean());
+            Assert.AreEqual(iara ? BigInteger.MinusOne : BigInteger.Zero, neo.GetCandidateVote(snapshot, candidate));
+            Assert.AreEqual(!iara, snapshot.Contains(key));
+        }
+
+        [TestMethod]
+        public void BlockAccount_UnregistersCandidateVotingForAnotherCandidate()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var neo = NativeContract.NEO;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var block = PersistBlockAfterIara(snapshot, committee, true);
+            var candidate = neo.GetCommittee(snapshot)[0];
+            var other = neo.GetCommittee(snapshot)[1];
+            var account = candidate.ToSignatureRedeemScriptHash();
+            snapshot.Add(neo.CreateStorageKey(33, candidate), new StorageItem(new NeoToken.CandidateState { Registered = true }));
+            snapshot.Add(neo.CreateStorageKey(33, other), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = 5 }));
+            snapshot.GetAndChange(neo.CreateStorageKey(1)).Set(5);
+            snapshot.Add(neo.CreateStorageKey(20, account), new StorageItem(new NeoToken.NeoAccountState
+            {
+                Balance = 5,
+                BalanceHeight = block.Index,
+                VoteTo = other
+            }));
+
+            var arg = new ContractParameter(ContractParameterType.Hash160) { Value = account };
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, block, "blockAccount", arg).GetBoolean());
+            Assert.IsFalse(snapshot.Contains(neo.CreateStorageKey(33, candidate)));
+            Assert.AreEqual(BigInteger.Zero, neo.GetCandidateVote(snapshot, other));
+            Assert.IsNull(neo.GetAccountState(snapshot, account).VoteTo);
+        }
+
+        [TestMethod]
+        [DataRow(true, true)]
+        [DataRow(true, false)]
+        [DataRow(false, false)]
+        public void BlockAccount_PreservesThirdPartyVotes(bool registered, bool selfVote)
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var neo = NativeContract.NEO;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var block = PersistBlockAfterIara(snapshot, committee, true);
+            var candidate = neo.GetCommittee(snapshot)[0];
+            var account = candidate.ToSignatureRedeemScriptHash();
+            var voter = neo.GetCommittee(snapshot)[1].ToSignatureRedeemScriptHash();
+            var key = neo.CreateStorageKey(33, candidate);
+            var rewardKey = neo.CreateStorageKey(23, candidate);
+            snapshot.Add(key, new StorageItem(new NeoToken.CandidateState { Registered = registered, Votes = selfVote ? 12 : 7 }));
+            snapshot.Add(rewardKey, new StorageItem(BigInteger.One));
+            snapshot.GetAndChange(neo.CreateStorageKey(1)).Set(selfVote ? 12 : 7);
+            snapshot.Add(neo.CreateStorageKey(20, voter), new StorageItem(new NeoToken.NeoAccountState
+            {
+                Balance = 7,
+                BalanceHeight = block.Index,
+                VoteTo = candidate
+            }));
+            if (selfVote)
+                snapshot.Add(neo.CreateStorageKey(20, account), new StorageItem(new NeoToken.NeoAccountState
+                {
+                    Balance = 5,
+                    BalanceHeight = block.Index,
+                    VoteTo = candidate
+                }));
+
+            var arg = new ContractParameter(ContractParameterType.Hash160) { Value = account };
+            using var engine = ApplicationEngine.Create(TriggerType.Application, committee, snapshot, block, TestProtocolSettings.Default);
+            Assert.IsTrue(NativeContract.Policy.Call(engine, "blockAccount", arg).GetBoolean());
+            var events = engine.Notifications.ToArray();
+            Assert.HasCount(1 + (registered ? 1 : 0) + (selfVote ? 1 : 0), events);
+            if (selfVote)
+            {
+                Assert.AreEqual(neo.Hash, events[0].ScriptHash);
+                Assert.AreEqual("Vote", events[0].EventName);
+                Assert.AreEqual(account, new UInt160(events[0].State[0].GetSpan()));
+                Assert.AreSequenceEqual(candidate.EncodePoint(true), events[0].State[1].GetSpan().ToArray());
+                Assert.IsTrue(events[0].State[2].IsNull);
+                Assert.AreEqual(new BigInteger(5), events[0].State[3].GetInteger());
+                Assert.IsNull(neo.GetAccountState(snapshot, account).VoteTo);
+            }
+            if (registered)
+            {
+                Assert.AreEqual(neo.Hash, events[^2].ScriptHash);
+                Assert.AreEqual("CandidateStateChanged", events[^2].EventName);
+                Assert.AreSequenceEqual(candidate.EncodePoint(true), events[^2].State[0].GetSpan().ToArray());
+                Assert.IsFalse(events[^2].State[1].GetBoolean());
+                Assert.AreEqual(new BigInteger(7), events[^2].State[2].GetInteger());
+            }
+            Assert.AreEqual(NativeContract.Policy.Hash, events[^1].ScriptHash);
+            Assert.AreEqual("AccountBlocked", events[^1].EventName);
+            Assert.AreEqual(account, new UInt160(events[^1].State[0].GetSpan()));
+            using var repeat = ApplicationEngine.Create(TriggerType.Application, committee, snapshot, block, TestProtocolSettings.Default);
+            Assert.IsFalse(NativeContract.Policy.Call(repeat, "blockAccount", arg).GetBoolean());
+            Assert.IsEmpty(repeat.Notifications);
+            Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, candidate));
+            Assert.AreEqual(new BigInteger(7), snapshot[key].GetInteroperable<NeoToken.CandidateState>().Votes);
+            Assert.AreEqual(new BigInteger(7), (BigInteger)snapshot[neo.CreateStorageKey(1)]);
+            Assert.IsTrue(snapshot.Contains(rewardKey));
+            Assert.AreEqual((true, true), UT_NeoToken.Check_Vote(snapshot, voter.ToArray(), null, true, block));
+            Assert.IsFalse(snapshot.Contains(key));
+            Assert.IsFalse(snapshot.Contains(rewardKey));
+        }
+
+        [TestMethod]
+        public void Iara_ReconcilesLegacyCandidateOnceBeforeCommitteeRefresh()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var neo = NativeContract.NEO;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var before = CreateBlock(1000);
+            var candidate = neo.GetCommittee(snapshot)[0];
+            var other = neo.GetCommittee(snapshot)[1];
+            var key = neo.CreateStorageKey(33, candidate);
+            var arg = new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() };
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, before, "blockAccount", arg).GetBoolean());
+            Assert.AreEqual((true, true), UT_NeoToken.Check_RegisterValidator(snapshot, candidate.EncodePoint(true), before));
+            snapshot.GetAndChange(key).GetInteroperable<NeoToken.CandidateState>().Votes = 42;
+            snapshot.Add(neo.CreateStorageKey(33, other), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = 7 }));
+            var counter = UT_NativeContract.Call_GetContract(snapshot, neo.Hash, before).UpdateCounter;
+
+            uint period = (uint)TestProtocolSettings.Default.CommitteeMembersCount;
+            uint height = (before.Index / period + 1) * period;
+            NativeContract.Policy.Call(snapshot, committee, before, "activateHardfork", HardforkName("Iara"),
+                new ContractParameter(ContractParameterType.Integer) { Value = height - before.Index });
+            Assert.AreEqual(new BigInteger(42), neo.GetCandidateVote(snapshot, candidate));
+
+            NotifyEventArgs[] Persist(uint index)
+            {
+                var block = CreateBlock(index);
+                block.Header.Witness = Witness.Empty;
+                using var engine = ApplicationEngine.Create(TriggerType.OnPersist, null, snapshot, block, TestProtocolSettings.Default);
+                using var script = new ScriptBuilder();
+                script.EmitSysCall(ApplicationEngine.System_Contract_NativeOnPersist);
+                engine.LoadScript(script.ToArray());
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                Assert.AreEqual(counter, UT_NativeContract.Call_GetContract(snapshot, neo.Hash, block).UpdateCounter);
+                var updates = engine.Notifications.Where(n => n.ScriptHash == NativeContract.ContractManagement.Hash && n.EventName == "Update")
+                    .Select(n => new UInt160(n.State[0].GetSpan())).ToArray();
+                Assert.DoesNotContain(neo.Hash, updates);
+                Assert.AreEqual(index == height, updates.Contains(NativeContract.Policy.Hash));
+                if (index == height)
+                {
+                    // Policy finishes initialization before NeoToken refreshes the committee.
+                    var beforePolicyUpdate = engine.Notifications.TakeWhile(n => n.EventName != "Update" || new UInt160(n.State[0].GetSpan()) != NativeContract.Policy.Hash);
+                    Assert.IsTrue(beforePolicyUpdate.Any(n => n.ScriptHash == neo.Hash && n.EventName == "CandidateStateChanged"));
+                }
+                Assert.AreEqual(other, neo.GetCandidates(snapshot).Single().PublicKey);
+                Assert.AreEqual(new BigInteger(7), neo.GetCandidateVote(snapshot, other));
+                using var query = ApplicationEngine.Create(TriggerType.Application, committee, snapshot, block, TestProtocolSettings.Default);
+                using var iterator = neo.Call(query, "getAllCandidates").GetInterface<IIterator>();
+                Assert.IsTrue(iterator.Next());
+                Assert.IsFalse(iterator.Next());
+                Assert.IsTrue(UT_NeoToken.Check_PostPersist(snapshot, block));
+                return engine.Notifications.Where(n => n.ScriptHash == neo.Hash).ToArray();
+            }
+
+            Assert.IsEmpty(Persist(height - 1));
+            Assert.AreEqual(new BigInteger(42), neo.GetCandidateVote(snapshot, candidate));
+            var change = Persist(height).Single();
+            Assert.AreEqual("CandidateStateChanged", change.EventName);
+            Assert.AreSequenceEqual(candidate.EncodePoint(true), change.State[0].GetSpan().ToArray());
+            Assert.IsFalse(change.State[1].GetBoolean());
+            Assert.AreEqual(new BigInteger(42), change.State[2].GetInteger());
+            Assert.AreEqual(BigInteger.MinusOne, neo.GetCandidateVote(snapshot, candidate));
+            var cached = snapshot[neo.CreateStorageKey(14)].GetInteroperable<NeoToken.CachedCommittee>();
+            Assert.AreEqual(BigInteger.Zero, cached.Single(p => p.PublicKey.Equals(candidate)).Votes);
+            Assert.AreEqual(new BigInteger(7), cached.Single(p => p.PublicKey.Equals(other)).Votes);
+            Assert.IsEmpty(Persist(height + 1));
+            Assert.AreEqual(new BigInteger(42), snapshot[key].GetInteroperable<NeoToken.CandidateState>().Votes);
+        }
+
+        [TestMethod]
+        public void Iara_UnregistersMultipleBlockedCandidatesDuringEnumeration()
+        {
+            var neo = NativeContract.NEO;
+            var parent = _snapshotCache.CloneCache();
+            var snapshot = parent.CloneCache();
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var keys = neo.GetCommittee(snapshot).Take(4)
+                .OrderBy(p => p.EncodePoint(true), ByteArrayComparer.Default).ToArray();
+            var (first, unblocked, voted, last) = (keys[0], keys[1], keys[2], keys[3]);
+            StorageKey Key(ECPoint candidate) => neo.CreateStorageKey(33, candidate);
+            NeoToken.CandidateState State(ECPoint candidate) => snapshot[Key(candidate)].GetInteroperable<NeoToken.CandidateState>();
+            void Register(DataCache cache, ECPoint candidate, int votes) =>
+                cache.Add(Key(candidate), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = votes }));
+
+            // Interleave two cache layers so the enumeration has to merge them.
+            Register(parent, first, 0);
+            Register(snapshot, unblocked, 7);
+            Register(parent, voted, 42);
+            Register(snapshot, last, 0);
+            foreach (var candidate in new[] { first, voted, last })
+                Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, CreateBlock(1000), "blockAccount",
+                    new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() }).GetBoolean());
+
+            PersistBlockAfterIara(snapshot, committee, true);
+
+            Assert.IsFalse(snapshot.Contains(Key(first)));
+            Assert.IsFalse(snapshot.Contains(Key(last)));
+            Assert.IsFalse(State(voted).Registered);
+            Assert.AreEqual(new BigInteger(42), State(voted).Votes);
+            Assert.IsTrue(State(unblocked).Registered);
+            Assert.AreEqual(new BigInteger(7), State(unblocked).Votes);
         }
 
         private static Block PersistBlockAfterIara(DataCache snapshot, IVerifiable witness, bool iara)

@@ -442,7 +442,10 @@ namespace Neo.SmartContract.Native
 
         private bool RegisterInternal(ApplicationEngine engine, ECPoint pubkey)
         {
-            if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
+            var account = pubkey.ToSignatureRedeemScriptHash();
+            if (!engine.CheckWitnessInternal(account))
+                return false;
+            if (engine.IsHardforkEnabled(Hardfork.HF_Iara) && Policy.IsBlocked(engine.SnapshotCache, account))
                 return false;
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             StorageItem item = engine.SnapshotCache.GetAndChange(key, () => new StorageItem(new CandidateState()));
@@ -466,6 +469,25 @@ namespace Neo.SmartContract.Native
         {
             if (!engine.CheckWitnessInternal(pubkey.ToSignatureRedeemScriptHash()))
                 return false;
+
+            return UnregisterInternal(engine, pubkey);
+        }
+
+        internal void UnregisterBlockedCandidates(ApplicationEngine engine, UInt160? account = null)
+        {
+            var snapshot = engine.SnapshotCache;
+            foreach (var (key, value) in snapshot.Find(CreateStorageKey(Prefix_Candidate)))
+            {
+                if (!CandidateState.IsRegistered(value)) continue;
+                if (account is null ? !IsCandidateBlocked(snapshot, key) : GetCandidateAccount(key) != account) continue;
+
+                UnregisterInternal(engine, ECPoint.DecodePoint(key.Key.Span[1..], ECCurve.Secp256r1));
+                if (account is not null) return;
+            }
+        }
+
+        private bool UnregisterInternal(ApplicationEngine engine, ECPoint pubkey)
+        {
             StorageKey key = CreateStorageKey(Prefix_Candidate, pubkey);
             if (engine.SnapshotCache.TryGet(key) is null) return true;
             StorageItem item = engine.SnapshotCache.GetAndChange(key)!;
@@ -577,11 +599,14 @@ namespace Neo.SmartContract.Native
             return new StorageIterator(enumerator, 1, options, engine);
         }
 
-        private static bool IsCandidateBlocked(IReadOnlyStore snapshot, StorageKey key)
+        private static bool IsCandidateBlocked(IReadOnlyStore snapshot, StorageKey key) =>
+            Policy.IsBlocked(snapshot, GetCandidateAccount(key));
+
+        private static UInt160 GetCandidateAccount(StorageKey key)
         {
             // Candidate keys already contain the compressed public key after the prefix.
             var script = Contract.CreateSignatureRedeemScript(key.Key.Span[1..]);
-            return Policy.IsBlocked(snapshot, script.ToScriptHash());
+            return script.ToScriptHash();
         }
 
         internal IEnumerable<(ECPoint PublicKey, BigInteger Votes)> GetCandidatesInternal(IReadOnlyStore snapshot)
