@@ -18,6 +18,7 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 using Array = System.Array;
@@ -287,13 +288,20 @@ namespace Neo.UnitTests.SmartContract
             const long gas = 100_000_000;
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, gas: gas);
-            var feeConsumedField = typeof(ApplicationEngine).GetField("_feeConsumed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            feeConsumedField.SetValue(engine, BigInteger.Parse("92233720368547758080000000000000"));
+            var fee = ((BigInteger)long.MaxValue + 1) * ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(fee, false));
+            Assert.AreEqual("Insufficient GAS.", exception.Message);
 
-            Assert.AreEqual(gas, engine.FeeConsumed);
+            Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
 
             var executed = new Blockchain.ApplicationExecuted(engine);
-            Assert.AreEqual(gas, executed.GasConsumed);
+            Assert.AreEqual(ApplicationEngine.MaxGas + 1, executed.GasConsumed);
+
+            // Repeated charges after saturation keep throwing without overflow.
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
         }
 
         [TestMethod]
@@ -324,9 +332,24 @@ namespace Neo.UnitTests.SmartContract
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFee(excessFee, false));
             Assert.AreEqual("Insufficient GAS.", exception.Message);
 
-            var feeConsumedField = typeof(ApplicationEngine).GetField("_feeConsumed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            Assert.AreEqual(excessFee * ApplicationEngine.OpcodePriceMultiplier, (BigInteger)feeConsumedField.GetValue(engine)!);
             Assert.AreEqual(gas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            // The excess was exactly one picoGAS. Complete the datoshi, then cross the rounding boundary.
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFee(ApplicationEngine.FeeFactor - 1, false));
+            Assert.AreEqual(gas + 1, engine.FeeConsumed);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(gas + 2, engine.FeeConsumed);
+        }
+
+        private ApplicationEngine CreateFeeEngine(bool huyao, long gas)
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0u : uint.MaxValue)
+            };
+            // Use a pre-Iara snapshot so legacy budgets can exceed MaxGas.
+            return ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(), _system.GenesisBlock, settings, gas);
         }
 
         [TestMethod]
@@ -339,21 +362,286 @@ namespace Neo.UnitTests.SmartContract
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public void Iara_CapsGasBudgetAndFaultsOnExcess(bool iara)
+        public void InstructionFees_MaxGasBudgetExactAndExcess(bool huyao)
+        {
+            using var engine = CreateFeeEngine(huyao, ApplicationEngine.MaxGas);
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            // NOP costs one execution fee factor on both sides of Huyao.
+            var nopCost = engine.ExecFeePicoFactor * ApplicationEngine.OpcodePriceMultiplier;
+            engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit - nopCost, false);
+
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(ApplicationEngine.MaxGas, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual("Insufficient GAS.", exception.Message);
+            Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        public void AddFemtoGas_SaturatesOnUInt64OverflowAndWideBigInteger()
+        {
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+
+            using (var engine = CreateFeeEngine(true, ApplicationEngine.MaxGas))
+            {
+                engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit, false);
+                Assert.AreEqual(ApplicationEngine.MaxGas, engine.FeeConsumed);
+                Assert.AreEqual(0L, engine.GasLeft);
+
+                var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(ulong.MaxValue, false));
+                Assert.AreEqual("Insufficient GAS.", exception.Message);
+                Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+                Assert.AreEqual(0L, engine.GasLeft);
+
+                Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(ulong.MaxValue, false));
+                Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+                Assert.AreEqual(0L, engine.GasLeft);
+            }
+
+            using (var engine = CreateFeeEngine(true, 100))
+            {
+                var exception = Assert.ThrowsExactly<InvalidOperationException>(
+                    () => engine.AddFemtoGas((BigInteger)ulong.MaxValue + 1, false));
+                Assert.AreEqual("Insufficient GAS.", exception.Message);
+                Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+                Assert.AreEqual(0L, engine.GasLeft);
+            }
+        }
+
+        [TestMethod]
+        public void AddFemtoGas_ZeroBudgetAllowsZeroChargeAndRejectsPositive()
+        {
+            using var engine = CreateFeeEngine(true, 0);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            engine.AddFemtoGas(0, false);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual("Insufficient GAS.", exception.Message);
+            Assert.AreEqual(1L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(-1L)]
+        [DataRow(long.MinValue)]
+        public void AddFemtoGas_NegativeBudgetAlwaysFaults(long gas)
+        {
+            using var engine = CreateFeeEngine(true, gas);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            var exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(0, false));
+            Assert.AreEqual("Insufficient GAS.", exception.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+
+            exception = Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual("Insufficient GAS.", exception.Message);
+            Assert.AreEqual(1L, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(false, false)]
+        [DataRow(false, true)]
+        [DataRow(true, false)]
+        [DataRow(true, true)]
+        public void InstructionFees_RespectExactBudget(bool huyao, bool excess)
+        {
+            const long gas = 31;
+            using var engine = CreateFeeEngine(huyao, gas);
+            engine.AddFee(1, true);
+            if (excess) engine.AddFemtoGas(1, false);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(excess ? VMState.FAULT : VMState.HALT, engine.Execute());
+            Assert.AreEqual(excess ? gas + 1 : gas, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        [DataRow((long)uint.MaxValue)]
+        [DataRow((long)uint.MaxValue + 1)]
+        [DataRow(1L << 35)]
+        public void InstructionFees_LargeOpCodePriceIsChargedExactly(long price)
+        {
+            // uint.MaxValue is the largest price the ulong product accepts; larger prices fall back to AddFee.
+            const byte nop = (byte)OpCode.NOP;
+            long original = ApplicationEngine.OpCodePriceTable[nop];
+            using var engine = CreateFeeEngine(false, ApplicationEngine.MaxGas);
+            // The price is read when the instruction executes, not when the engine is created.
+            ApplicationEngine.OpCodePriceTable[nop] = price;
+            try
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                Assert.AreEqual(VMState.HALT, engine.Execute());
+            }
+            finally
+            {
+                ApplicationEngine.OpCodePriceTable[nop] = original;
+            }
+
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var total = (BigInteger)price * engine.ExecFeePicoFactor * ApplicationEngine.OpcodePriceMultiplier;
+            var expected = (long)((total + unit - 1) / unit);
+            Assert.AreEqual(expected, engine.FeeConsumed);
+            Assert.AreEqual(ApplicationEngine.MaxGas - expected, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public void InstructionFees_NegativeOpCodePriceStillFaults()
+        {
+            const byte nop = (byte)OpCode.NOP;
+            long original = ApplicationEngine.OpCodePriceTable[nop];
+            using var engine = CreateFeeEngine(false, 100);
+            ApplicationEngine.OpCodePriceTable[nop] = -1;
+            try
+            {
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+                Assert.AreEqual(VMState.FAULT, engine.Execute());
+            }
+            finally
+            {
+                ApplicationEngine.OpCodePriceTable[nop] = original;
+            }
+
+            Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(100L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(0, VMState.HALT)]
+        [DataRow(-1, VMState.FAULT)]
+        public void InstructionFees_NonPositiveExecFeeFactorSkipsFastPath(int storedFactor, VMState expected)
+        {
+            // Policy rejects a non-positive execution fee factor, so write it to storage directly.
+            var snapshot = _snapshotCache.CloneCache();
+            snapshot.GetAndChange(StorageKey.Create(NativeContract.Policy.Id, 18))!.Set(storedFactor);
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, uint.MaxValue)
+            };
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot, settings: settings, gas: 100);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP, (byte)OpCode.NOP });
+            Assert.AreEqual(expected, engine.Execute());
+            if (expected == VMState.FAULT)
+                Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException!.Message);
+            else
+                Assert.IsNull(engine.FaultException);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(100L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        public void InstructionFees_NegativeDynamicPriceStillFaults()
         {
             var snapshot = _snapshotCache.CloneCache();
-            if (iara)
-                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            var prices = new DynamicPriceTable(new Dictionary<OpCode, DynamicPriceTable.PriceFunc>
+            {
+                [OpCode.NOP] = _ => -1
+            });
+            using var engine = new CustomPriceEngine(snapshot, prices);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<InvalidOperationException>(engine.FaultException);
+            Assert.AreEqual("AddFemtoGas can't be negative.", engine.FaultException.Message);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+            Assert.AreEqual(ApplicationEngine.TestModeGas, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(null, true)]
+        [DataRow(2u, false)]
+        [DataRow(1u, true)]
+        [DataRow(0u, true)]
+        public void GasBudgetAcrossIaraAndWithoutSnapshot(uint? activationOffset, bool capped)
+        {
+            var snapshot = activationOffset.HasValue ? _snapshotCache.CloneCache() : null;
+            if (snapshot is not null)
+            {
+                var activation = NativeContract.Ledger.CurrentIndex(snapshot) + activationOffset.Value;
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(activation));
+            }
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot,
                 settings: TestProtocolSettings.Default, gas: ApplicationEngine.MaxGas + 1000);
-            Assert.AreEqual(iara ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
+            Assert.AreEqual(capped ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
 
             var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
             engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit, false);
+            Assert.AreEqual(ApplicationEngine.MaxGas, engine.FeeConsumed);
+            Assert.AreEqual(capped ? 0L : 1000L, engine.GasLeft);
+
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
-            Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
-            if (iara) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
+            Assert.AreEqual(capped ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (capped) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
+            // A NOP costs 30 datoshi. Only the capped engine saturates on this charge.
+            Assert.AreEqual(ApplicationEngine.MaxGas + (capped ? 1 : 30), engine.FeeConsumed);
+            Assert.AreEqual(capped ? 0L : 970L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void LegacyBudgetPreservesChargesBeyondUInt64(bool huyao)
+        {
+            const long gas = ApplicationEngine.MaxGas + 1000;
+            using var engine = CreateFeeEngine(huyao, gas);
+            var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
+            engine.AddFemtoGas(ulong.MaxValue, false);
+            Assert.AreEqual(ApplicationEngine.MaxGas + 1, engine.FeeConsumed);
+            Assert.AreEqual(999L, engine.GasLeft);
+
+            var nopCost = engine.ExecFeePicoFactor * ApplicationEngine.OpcodePriceMultiplier;
+            engine.AddFemtoGas(gas * unit - ulong.MaxValue - nopCost, false);
+            engine.LoadScript(new byte[] { (byte)OpCode.NOP });
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreEqual(gas, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(gas + 1, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+        }
+
+        [TestMethod]
+        public void LegacyBudgetAcceptsSingleWideCharge()
+        {
+            using var engine = CreateFeeEngine(true, long.MaxValue);
+            engine.AddFee(long.MaxValue, true);
+            Assert.AreEqual(long.MaxValue, engine.FeeConsumed);
+            Assert.AreEqual(0L, engine.GasLeft);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.AddFemtoGas(1, false));
+            Assert.AreEqual(long.MaxValue, engine.FeeConsumed);
+        }
+
+        [TestMethod]
+        public void OpcodeV1PriceChecksOperandsAndUnsignedProduct()
+        {
+            var prices = new DynamicPriceTable(new Dictionary<OpCode, DynamicPriceTable.PriceFunc>
+            {
+                [OpCode.NOP] = _ => -1,
+                [OpCode.PUSH0] = _ => 0,
+                [OpCode.PUSH1] = _ => 2,
+                [OpCode.PUSH2] = _ => 4
+            });
+            using var engine = new CustomPriceEngine(_snapshotCache.CloneCache(), prices);
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.GetOpcodeV1Price(-1, OpCode.PUSH0, default));
+            Assert.ThrowsExactly<InvalidOperationException>(() => engine.GetOpcodeV1Price(0, OpCode.NOP, default));
+            Assert.AreEqual(1UL << 63, engine.GetOpcodeV1Price(1L << 62, OpCode.PUSH1, default));
+            Assert.ThrowsExactly<OverflowException>(() => engine.OpcodeV1(1L << 62, OpCode.PUSH1, default));
+            // A signed multiplication would wrap 2^64 + 4 to a positive price.
+            Assert.ThrowsExactly<OverflowException>(() => engine.GetOpcodeV1Price((1L << 62) + 1, OpCode.PUSH2, default));
         }
 
         [TestMethod]
