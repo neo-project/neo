@@ -19,7 +19,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Sent to detect whether the connection has been disconnected.
     /// </summary>
-    public class PingPayload : ISerializable
+    public class PingPayload : ISerializable<PingPayload>
     {
         /// <summary>
         /// The latest block index.

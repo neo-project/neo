@@ -304,7 +304,7 @@ namespace Neo.Wallets
         /// <returns>The account with the specified public key.</returns>
         public WalletAccount? GetAccount(ECPoint pubkey)
         {
-            return GetAccount(Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash());
+            return GetAccount(pubkey.ToSignatureRedeemScriptHash());
         }
 
         /// <summary>
@@ -432,7 +432,7 @@ namespace Neo.Wallets
             Array.Clear(derivedhalf2, 0, derivedhalf2.Length);
 
             ECPoint pubkey = ECCurve.Secp256r1.G * prikey;
-            UInt160 script_hash = Contract.CreateSignatureRedeemScript(pubkey).ToScriptHash();
+            UInt160 script_hash = pubkey.ToSignatureRedeemScriptHash();
             string address = script_hash.ToAddress(version);
             if (!Encoding.ASCII.GetBytes(address).Sha256().Sha256().AsSpan(0, 4).SequenceEqual(addresshash))
                 throw new FormatException("The address hash in NEP-2 key is not valid");

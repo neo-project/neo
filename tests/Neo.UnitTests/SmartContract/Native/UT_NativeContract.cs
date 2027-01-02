@@ -111,12 +111,145 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestGetContractStateOffsetIsolation()
+        {
+            var policyHuyao = NativeContract.Policy.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Huyao, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+            var policyHuyaoOffset = policyHuyao.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset;
+            var policyIara = NativeContract.Policy.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Iara, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+            var policyIaraOffset = policyIara.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset;
+            Assert.AreNotEqual(policyHuyaoOffset, policyIaraOffset);
+            Assert.AreEqual(policyHuyaoOffset, policyHuyao.Manifest.Abi.GetMethod("isBlocked", 1)!.Offset);
+
+            foreach (var contract in NativeContract.Contracts)
+            {
+                var stateHuyao = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Huyao, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+                var beforeJson = stateHuyao.ToJson().ToString();
+                var beforeOffsets = stateHuyao.Manifest.Abi.Methods.Select(m => m.Offset).ToArray();
+
+                var stateIara = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Iara, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+                _ = contract.GetContractState(static (_, _, hf, _) => hf <= Hardfork.HF_Echidna, TestProtocolSettings.Default, _snapshotCache, uint.MaxValue);
+
+                Assert.AreEqual(beforeJson, stateHuyao.ToJson().ToString(), contract.Name);
+                Assert.AreSequenceEqual(beforeOffsets, stateHuyao.Manifest.Abi.Methods.Select(m => m.Offset).ToArray(), contract.Name);
+
+                var iaraMethods = stateIara.Manifest.Abi.Methods.ToDictionary(m => (m.Name, m.Parameters.Length));
+                foreach (var method in stateHuyao.Manifest.Abi.Methods)
+                {
+                    if (iaraMethods.TryGetValue((method.Name, method.Parameters.Length), out var iaraMethod))
+                        Assert.IsFalse(ReferenceEquals(method, iaraMethod), $"{contract.Name}.{method.Name}");
+                }
+            }
+        }
+
+        [TestMethod]
         public void ContractState_ReusesGeneratedScript()
         {
             var state = NativeContract.NEO.GetContractState(TestProtocolSettings.Default, _snapshotCache, 0);
             Assert.AreSame(state.Nef.Script, state.Script);
             using var engine = new ExecutionEngine();
             Assert.AreSame(state.Script, engine.LoadScript(state.Script).Script);
+        }
+
+        [TestMethod]
+        public void Activations_ReuseImmutableSetsAndPreserveFirstEntry()
+        {
+            foreach (var contract in NativeContract.Contracts)
+            {
+                var activations = contract.Activations;
+                Assert.AreSame(activations, contract.Activations, contract.Name);
+                Assert.AreEqual(activations.FirstOrDefault(), contract.ActiveIn, contract.Name);
+            }
+        }
+
+        [TestMethod]
+        public void IsInitializeBlock_CryptoLibReturnsMethodHardforksEvenAtGenesis()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Faun, 10)
+                    .SetItem(Hardfork.HF_Gorgon, 20)
+                    .SetItem(Hardfork.HF_Huyao, 20)
+            };
+            var crypto = NativeContract.CryptoLib;
+            Assert.IsNull(crypto.ActiveIn);
+            Assert.IsTrue(crypto.IsActive(settings, _snapshotCache, 0));
+
+            // Method changes take precedence over the empty genesis initialization.
+            Assert.IsTrue(crypto.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Cockatrice, Hardfork.HF_Echidna }, genesis);
+
+            // Faun does not change CryptoLib. The contract stays active without reinitializing.
+            Assert.IsTrue(crypto.IsActive(settings, _snapshotCache, 10));
+            Assert.IsFalse(crypto.IsInitializeBlock(settings, _snapshotCache, 10, out var unrelated));
+            Assert.IsNull(unrelated);
+
+            Assert.IsTrue(crypto.IsInitializeBlock(settings, _snapshotCache, 20, out var updates));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Gorgon, Hardfork.HF_Huyao }, updates);
+            Assert.IsFalse(crypto.IsInitializeBlock(settings, _snapshotCache, 21, out var ordinary));
+            Assert.IsNull(ordinary);
+        }
+
+        [TestMethod]
+        public void IsInitializeBlock_DistinguishesContractActivationFromLaterUpdates()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Echidna, 10)
+                    .SetItem(Hardfork.HF_Faun, 20)
+                    .SetItem(Hardfork.HF_Gorgon, 30)
+                    .SetItem(Hardfork.HF_Huyao, 40)
+            };
+
+            AssertActivation(NativeContract.Notary, Hardfork.HF_Echidna, 10);
+            AssertActivation(NativeContract.Treasury, Hardfork.HF_Faun, 20);
+            AssertActivation(NativeContract.TemporaryStorage, Hardfork.HF_Huyao, 40);
+
+            Assert.IsNull(NativeContract.Oracle.ActiveIn);
+            foreach (var contract in new NativeContract[] { NativeContract.Oracle, NativeContract.Notary })
+            {
+                Assert.IsTrue(contract.IsActive(settings, _snapshotCache, 19), contract.Name);
+                Assert.IsTrue(contract.IsInitializeBlock(settings, _snapshotCache, 20, out var updates), contract.Name);
+                Assert.AreSequenceEqual(new[] { Hardfork.HF_Faun }, updates, contract.Name);
+            }
+
+            void AssertActivation(NativeContract contract, Hardfork fork, uint height)
+            {
+                Assert.AreEqual(fork, contract.ActiveIn, contract.Name);
+                Assert.IsFalse(contract.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis), contract.Name);
+                Assert.IsNull(genesis, contract.Name);
+                Assert.IsFalse(contract.IsActive(settings, _snapshotCache, height - 1), contract.Name);
+                Assert.IsTrue(contract.IsActive(settings, _snapshotCache, height), contract.Name);
+                Assert.IsTrue(contract.IsInitializeBlock(settings, _snapshotCache, height, out var activations), contract.Name);
+                Assert.AreSequenceEqual(new[] { fork }, activations, contract.Name);
+            }
+        }
+
+        [TestMethod]
+        public void IsInitializeBlock_PreservesSimultaneousActivations()
+        {
+            var settings = TestProtocolSettings.Default with
+            {
+                Hardforks = TestProtocolSettings.Default.Hardforks
+                    .SetItem(Hardfork.HF_Echidna, 10)
+                    .SetItem(Hardfork.HF_Faun, 10)
+                    .SetItem(Hardfork.HF_Gorgon, 20)
+                    .SetItem(Hardfork.HF_Huyao, 30)
+            };
+
+            var oracle = NativeContract.Oracle;
+            Assert.IsTrue(oracle.IsActive(settings, _snapshotCache, 0));
+            Assert.IsTrue(oracle.IsInitializeBlock(settings, _snapshotCache, 0, out var genesis));
+            Assert.IsEmpty(genesis);
+
+            var notary = NativeContract.Notary;
+            Assert.IsFalse(notary.IsActive(settings, _snapshotCache, 9));
+            Assert.IsTrue(notary.IsActive(settings, _snapshotCache, 10));
+            Assert.IsTrue(notary.IsInitializeBlock(settings, _snapshotCache, 10, out var hardforks));
+            Assert.AreSequenceEqual(new[] { Hardfork.HF_Echidna, Hardfork.HF_Faun }, hardforks);
+            Assert.IsFalse(notary.IsInitializeBlock(settings, _snapshotCache, 11, out hardforks));
+            Assert.IsNull(hardforks);
         }
 
         [TestMethod]

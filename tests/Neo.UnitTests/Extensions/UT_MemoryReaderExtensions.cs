@@ -20,6 +20,29 @@ namespace Neo.UnitTests.Extensions
     public class UT_MemoryReaderExtensions
     {
         [TestMethod]
+        public void GenericReadersUseCustomFactory()
+        {
+            var reader = new MemoryReader(new byte[] { 42, 1, 42, 2, 0, 1, 42 });
+            Assert.AreSame(SharedValue.Instance, reader.ReadSerializable<SharedValue>());
+            Assert.AreSame(SharedValue.Instance, reader.ReadSerializableArray<SharedValue>()[0]);
+            var nullable = reader.ReadNullableArray<SharedValue>();
+            Assert.IsNull(nullable[0]);
+            Assert.AreSame(SharedValue.Instance, nullable[1]);
+        }
+
+        private sealed class SharedValue : ISerializable<SharedValue>
+        {
+            public static readonly SharedValue Instance = new();
+            public int Size => 1;
+
+            public static SharedValue DeserializeFrom(ref MemoryReader reader)
+                => reader.ReadByte() == 42 ? Instance : throw new System.FormatException();
+
+            public void Deserialize(ref MemoryReader reader) => throw new System.NotSupportedException();
+            public void Serialize(BinaryWriter writer) => writer.Write((byte)42);
+        }
+
+        [TestMethod]
         public void ReadSerializableArray_Empty()
         {
             using var ms = new MemoryStream();

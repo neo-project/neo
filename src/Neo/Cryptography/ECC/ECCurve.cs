@@ -51,7 +51,9 @@ namespace Neo.Cryptography.ECC
             this.B = new ECFieldElement(B, this);
             this.N = N;
             Infinity = new ECPoint(null, null, this);
+            Infinity.Seal();
             this.G = ECPoint.DecodePoint(G, this);
+            this.G.Seal();
             BouncyCastleCurve = Org.BouncyCastle.Asn1.Sec.SecNamedCurves.GetByName(curveName);
             BouncyCastleDomainParams = new ECDomainParameters(BouncyCastleCurve.Curve, BouncyCastleCurve.G, BouncyCastleCurve.N, BouncyCastleCurve.H);
             _hashCode = HashCode.Combine(Q.GetHashCode(), A.GetHashCode(), B.GetHashCode(), N.GetHashCode(), G.Murmur32((uint)G.Length), curveName);

@@ -19,6 +19,7 @@ using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -92,7 +93,16 @@ namespace Neo.SmartContract
         private readonly BigInteger _execFeeFactor;
         // In the unit of datoshi, 1 datoshi = 1e-8 GAS
         internal readonly uint StoragePrice;
-        private byte[] nonceData;
+        private NonceBuffer nonceData;
+
+        // InlineArray repeats the single byte field 16 times inside the engine.
+        // This avoids a separate byte[] allocation even when GetRandom is never called.
+        [InlineArray(16)]
+        private struct NonceBuffer
+        {
+            private byte _element0;
+        }
+
         /// <summary>
         /// Charges VM instruction price prior to opcode execution. Applied before Huyao hardfork.
         /// </summary>
@@ -264,18 +274,16 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
-            if (snapshotCache is not null)
-            {
-                bool iara = ReferenceEquals(Limits, ExecutionEngineLimits.Default);
-                _hardforkChecks.Record(Hardfork.HF_Iara, iara);
-                if (iara) gas = Math.Min(gas, MaxGas);
-            }
+            if (IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
+                gas = Math.Min(gas, MaxGas);
             _gas = gas;
             if (gas > 0)
                 _feeLimit = gas > MaxGas ? ulong.MaxValue : (ulong)gas * FemtoGasPerDatoshi;
             Diagnostic = diagnostic;
             DynamicPriceTable = dynamicPriceTable ?? DefaultDynamicPriceTable;
-            nonceData = container is Transaction tx ? tx.Hash.GetSpan()[..16].ToArray() : new byte[16];
+            // Without a transaction, all 16 bytes remain zero until the block nonce is mixed in.
+            if (container is Transaction tx)
+                tx.Hash.GetSpan()[..16].CopyTo(nonceData);
 
             if (snapshotCache is null || persistingIndex == 0)
             {
@@ -323,8 +331,8 @@ namespace Neo.SmartContract
 
             if (persistingBlock is not null)
             {
-                ref ulong nonce = ref Unsafe.As<byte, ulong>(ref nonceData[0]);
-                nonce ^= persistingBlock.Nonce;
+                ulong nonce = BinaryPrimitives.ReadUInt64LittleEndian(nonceData) ^ persistingBlock.Nonce;
+                BinaryPrimitives.WriteUInt64LittleEndian(nonceData, nonce);
             }
             diagnostic?.Initialized(this);
         }
@@ -545,8 +553,7 @@ namespace Neo.SmartContract
 
         private void AddLargeFee(BigInteger gas)
         {
-            // Saturate ordinary budgets. Only oversized pre-Iara and snapshotless budgets
-            // need exact accounting once the running total reaches ulong.MaxValue.
+            // Only pre-Iara snapshots can have a budget above MaxGas.
             var previous = _feeConsumed;
             _feeConsumed = ulong.MaxValue;
             if (_gas <= MaxGas) ThrowInsufficientGas();
@@ -1078,6 +1085,9 @@ namespace Neo.SmartContract
             states ??= new Dictionary<Type, object>();
             states[typeof(T)] = state;
         }
+
+        private bool IsHardforkEnabled(Hardfork hardfork, bool enabledWithoutSnapshot)
+            => originalSnapshotCache is null ? enabledWithoutSnapshot : IsHardforkEnabled(hardfork);
 
         public bool IsHardforkEnabled(Hardfork hardfork)
         {

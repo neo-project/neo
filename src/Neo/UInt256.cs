@@ -12,6 +12,7 @@
 using Neo.Extensions;
 using Neo.IO;
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -24,7 +25,7 @@ namespace Neo
     /// Represents a 256-bit unsigned integer.
     /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 32)]
-    public class UInt256 : IComparable, IComparable<UInt256>, IEquatable<UInt256>, ISerializable, ISerializableSpan
+    public class UInt256 : IComparable, IComparable<UInt256>, IEquatable<UInt256>, ISerializable<UInt256>, ISerializableSpan
     {
         /// <summary>
         /// The length of <see cref="UInt256"/> values.
@@ -52,13 +53,19 @@ namespace Neo
         /// Initializes a new instance of the <see cref="UInt256"/> class.
         /// </summary>
         /// <param name="value">The value of the <see cref="UInt256"/>.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public UInt256(ReadOnlySpan<byte> value)
         {
             if (value.Length != Length)
                 throw new FormatException($"Invalid UInt256 length: expected {Length} bytes, but got {value.Length} bytes. UInt256 values must be exactly 32 bytes long.");
 
-            var span = MemoryMarshal.CreateSpan(ref Unsafe.As<ulong, byte>(ref _value1), Length);
-            value.CopyTo(span);
+            const int IxValue2 = sizeof(ulong);
+            const int IxValue3 = sizeof(ulong) * 2;
+            const int IxValue4 = sizeof(ulong) * 3;
+            _value1 = BinaryPrimitives.ReadUInt64LittleEndian(value);
+            _value2 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue2));
+            _value3 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue3));
+            _value4 = BinaryPrimitives.ReadUInt64LittleEndian(value.Slice(IxValue4));
         }
 
         public int CompareTo(object? obj)
@@ -189,15 +196,14 @@ namespace Neo
             result = null;
             var data = value.AsSpan().TrimStartIgnoreCase("0x");
             if (data.Length != Length * 2) return false;
-            try
-            {
-                result = new UInt256(data.HexToBytesReversed());
-                return true;
-            }
-            catch
-            {
+
+            Span<byte> bytes = stackalloc byte[Length];
+            if (Convert.FromHexString(data, bytes, out _, out _) != OperationStatus.Done)
                 return false;
-            }
+
+            bytes.Reverse();
+            result = new UInt256(bytes);
+            return true;
         }
 
         /// <summary>

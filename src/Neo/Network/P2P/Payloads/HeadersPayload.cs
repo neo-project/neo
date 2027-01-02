@@ -19,7 +19,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// This message is sent to respond to <see cref="MessageCommand.GetHeaders"/> messages.
     /// </summary>
-    public class HeadersPayload : ISerializable
+    public class HeadersPayload : ISerializable<HeadersPayload>
     {
         /// <summary>
         /// Indicates the maximum number of headers sent each time.

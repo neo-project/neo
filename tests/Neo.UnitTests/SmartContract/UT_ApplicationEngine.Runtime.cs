@@ -348,7 +348,15 @@ namespace Neo.UnitTests.SmartContract
             {
                 Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, huyao ? 0u : uint.MaxValue)
             };
-            return ApplicationEngine.Create(TriggerType.Application, null, null, _system.GenesisBlock, settings, gas);
+            // Use a pre-Iara snapshot so legacy budgets can exceed MaxGas.
+            return ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(), _system.GenesisBlock, settings, gas);
+        }
+
+        [TestMethod]
+        public void Iara_CapsGasBudgetWithoutSnapshot()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null, gas: ApplicationEngine.MaxGas + 1);
+            Assert.AreEqual(ApplicationEngine.MaxGas, engine.GasLeft);
         }
 
         [TestMethod]
@@ -553,11 +561,11 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        [DataRow(null, false)]
+        [DataRow(null, true)]
         [DataRow(2u, false)]
         [DataRow(1u, true)]
         [DataRow(0u, true)]
-        public void CapsGasBudgetOnlyFromIara(uint? activationOffset, bool iara)
+        public void GasBudgetAcrossIaraAndWithoutSnapshot(uint? activationOffset, bool capped)
         {
             var snapshot = activationOffset.HasValue ? _snapshotCache.CloneCache() : null;
             if (snapshot is not null)
@@ -568,19 +576,19 @@ namespace Neo.UnitTests.SmartContract
 
             using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot,
                 settings: TestProtocolSettings.Default, gas: ApplicationEngine.MaxGas + 1000);
-            Assert.AreEqual(iara ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
+            Assert.AreEqual(capped ? ApplicationEngine.MaxGas : ApplicationEngine.MaxGas + 1000, engine.GasLeft);
 
             var unit = ApplicationEngine.FeeFactor * ApplicationEngine.OpcodePriceMultiplier;
             engine.AddFemtoGas((BigInteger)ApplicationEngine.MaxGas * unit, false);
             Assert.AreEqual(ApplicationEngine.MaxGas, engine.FeeConsumed);
-            Assert.AreEqual(iara ? 0L : 1000L, engine.GasLeft);
+            Assert.AreEqual(capped ? 0L : 1000L, engine.GasLeft);
 
             engine.LoadScript(new byte[] { (byte)OpCode.NOP });
-            Assert.AreEqual(iara ? VMState.FAULT : VMState.HALT, engine.Execute());
-            if (iara) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
+            Assert.AreEqual(capped ? VMState.FAULT : VMState.HALT, engine.Execute());
+            if (capped) Assert.AreEqual("Insufficient GAS.", engine.FaultException.Message);
             // A NOP costs 30 datoshi. Only the capped engine saturates on this charge.
-            Assert.AreEqual(ApplicationEngine.MaxGas + (iara ? 1 : 30), engine.FeeConsumed);
-            Assert.AreEqual(iara ? 0L : 970L, engine.GasLeft);
+            Assert.AreEqual(ApplicationEngine.MaxGas + (capped ? 1 : 30), engine.FeeConsumed);
+            Assert.AreEqual(capped ? 0L : 970L, engine.GasLeft);
         }
 
         [TestMethod]
@@ -634,6 +642,34 @@ namespace Neo.UnitTests.SmartContract
             Assert.ThrowsExactly<OverflowException>(() => engine.OpcodeV1(1L << 62, OpCode.PUSH1, default));
             // A signed multiplication would wrap 2^64 + 4 to a positive price.
             Assert.ThrowsExactly<OverflowException>(() => engine.GetOpcodeV1Price((1L << 62) + 1, OpCode.PUSH2, default));
+        }
+
+        [TestMethod]
+        public void GetRandom_MixesBlockNonceInLittleEndian()
+        {
+            var tx = TestUtils.GetTransaction(UInt160.Zero);
+            var block = new Block
+            {
+                Header = new Header
+                {
+                    PrevHash = UInt256.Zero,
+                    MerkleRoot = tx.Hash,
+                    Nonce = 0x0102030405060708UL,
+                    NextConsensus = UInt160.Zero,
+                    Witness = Witness.Empty
+                },
+                Transactions = [tx]
+            };
+
+            byte[] expectedNonce = tx.Hash.GetSpan()[..16].ToArray();
+            ReadOnlySpan<byte> nonceBytes = [8, 7, 6, 5, 4, 3, 2, 1];
+            for (int i = 0; i < nonceBytes.Length; i++)
+                expectedNonce[i] ^= nonceBytes[i];
+            var expected = new BigInteger(Neo.Cryptography.Helper.Murmur128(expectedNonce, TestProtocolSettings.Default.Network), isUnsigned: true);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, tx, _snapshotCache.CloneCache(),
+                block, settings: TestProtocolSettings.Default);
+            Assert.AreEqual(expected, engine.GetRandom());
         }
     }
 }

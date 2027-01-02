@@ -114,6 +114,7 @@ namespace Neo.SmartContract.Native
         private readonly StorageKey _maxValidUntilBlockIncrement;
         private readonly StorageKey _maxTraceableBlocks;
         private readonly StorageKey _tempStorageMaxTTL;
+        private readonly StorageKey?[] _hardforkKeys;
         private const ulong RequiredTimeForRecoverFund = 365 * 24 * 60 * 60 * 1_000UL; // 1 year in milliseconds
 
         /// <summary>
@@ -153,6 +154,11 @@ namespace Neo.SmartContract.Native
             _maxValidUntilBlockIncrement = CreateStorageKey(Prefix_MaxValidUntilBlockIncrement);
             _maxTraceableBlocks = CreateStorageKey(Prefix_MaxTraceableBlocks);
             _tempStorageMaxTTL = CreateStorageKey(Prefix_TempStorageMaxTTL);
+
+            var hardforks = Enum.GetValues<Hardfork>();
+            _hardforkKeys = new StorageKey?[(int)hardforks[^1] + 1];
+            foreach (var hardfork in hardforks)
+                _hardforkKeys[(int)hardfork] = CreateHardforkKey(hardfork);
         }
 
         internal override ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardfork)
@@ -198,7 +204,7 @@ namespace Neo.SmartContract.Native
                         break;
                     if (!engine.ProtocolSettings.Hardforks.TryGetValue(hf, out var height))
                         continue;
-                    var key = CreateHardforkKey(hf);
+                    var key = GetHardforkKey(hf);
                     engine.SnapshotCache.Add(key, new StorageItem(height));
                 }
             }
@@ -588,8 +594,18 @@ namespace Neo.SmartContract.Native
             // Its VM result and the first divergent height were not established.
             // Keep the historical path for Mainnet consensus state.
             if (engine.IsHardforkEnabled(Hardfork.HF_Faun))
+            {
+                // Note (#4941): MainNet's Policy-only replay forced Treasury for the
+                // blockAccount call at block 12,830,042 (tx
+                // 0xf391f093082247c4c5f898e89f8ca0f0f5d18e146840f40c8c38994bb02593f7).
+                // It later faulted in GAS.OnPersist at block 13,358,590: burning
+                // the fee for tx
+                // 0x296521118cc020ca71019a2213bbd3b4ee41818370a555bbb7a3a75283fabfa3
+                // found no GAS account for its sender. The baseline imported that
+                // block. Preserve pre-Huyao routing.
                 await NEO.VoteInternal(engine, account, null,
                     engine.IsHardforkEnabled(Hardfork.HF_Huyao) ? Treasury.Hash : account);
+            }
 
             engine.SnapshotCache.Add(key,
                 // Set request time for recover funds
@@ -773,7 +789,7 @@ namespace Neo.SmartContract.Native
             if (!ancestorScheduled)
                 throw new InvalidOperationException($"Hardfork-ancestor is not scheduled yet.");
 
-            engine.SnapshotCache.GetAndChange(CreateHardforkKey(hf), () => new StorageItem()).Set(activationHeight);
+            engine.SnapshotCache.GetAndChange(GetHardforkKey(hf), () => new StorageItem()).Set(activationHeight);
 
             engine.SendNotification(Hash, HardforkActivationScheduledEventName,
                 [hardfork, activationHeight]);
@@ -809,7 +825,7 @@ namespace Neo.SmartContract.Native
         /// </summary>
         public bool TryGetActivationHeightFromStorage(IReadOnlyStore snapshot, Hardfork hardfork, out uint height)
         {
-            var key = CreateHardforkKey(hardfork);
+            var key = GetHardforkKey(hardfork);
             if (!snapshot.TryGet(key, out var item))
             {
                 height = 0;
@@ -861,6 +877,13 @@ namespace Neo.SmartContract.Native
                 return false;
 
             return index >= height;
+        }
+
+        private StorageKey GetHardforkKey(Hardfork hardfork)
+        {
+            var index = (int)hardfork;
+            return index < _hardforkKeys.Length && _hardforkKeys[index] is { } key
+                ? key : CreateHardforkKey(hardfork);
         }
 
         private StorageKey CreateHardforkKey(Hardfork hardfork)

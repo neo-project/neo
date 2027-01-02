@@ -199,6 +199,7 @@ jobs:
       uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
+        fetch-depth: 0
     - name: Setup .NET Core
       uses: actions/setup-dotnet@v6.1.0
       with:
@@ -211,7 +212,8 @@ jobs:
         restore-keys: ${{ runner.os }}-nuget-
     - name: Pack without publishing
       run: |
-        dotnet pack -o out -c Release
+        version_suffix=$(printf 'CI%05d' "$(git rev-list --count HEAD)")
+        dotnet pack -o out -c Release --version-suffix "$version_suffix"
         ls out/*.nupkg
         echo "Packed packages are ready; skip nuget.org push."
 

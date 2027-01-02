@@ -46,7 +46,7 @@ namespace Neo.SmartContract.Native
 
         internal Notary() : base() { }
 
-        public override ImmutableHashSet<Hardfork?> Activations => [Hardfork.HF_Echidna, Hardfork.HF_Faun]; // supported standards update at Faun.
+        public override ImmutableHashSet<Hardfork?> Activations { get; } = [Hardfork.HF_Echidna, Hardfork.HF_Faun]; // Supported standards update at Faun.
 
         internal override ContractTask InitializeAsync(ApplicationEngine engine, Hardfork? hardfork)
         {
@@ -85,7 +85,7 @@ namespace Neo.SmartContract.Native
             if (nFees == 0) return;
             if (notaries is null || notaries.Length == 0) return;
             var singleReward = CalculateNotaryReward(engine.SnapshotCache, nFees, notaries.Length);
-            foreach (var notary in notaries) await GAS.Mint(engine, Contract.CreateSignatureRedeemScript(notary).ToScriptHash(), singleReward, false);
+            foreach (var notary in notaries) await GAS.Mint(engine, notary.ToSignatureRedeemScriptHash(), singleReward, false);
         }
 
         protected override void OnManifestCompose(IsHardforkEnabledDelegate hfChecker, ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight, ContractManifest manifest)

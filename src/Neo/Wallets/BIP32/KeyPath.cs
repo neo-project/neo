@@ -12,6 +12,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -46,7 +47,7 @@ namespace Neo.Wallets.BIP32
             uint[] indices = new uint[count];
             for (int i = 0; i < count; i++)
             {
-                indices[i] = uint.Parse(match.Groups["index"].Captures[i].Value);
+                indices[i] = uint.Parse(match.Groups["index"].Captures[i].Value, CultureInfo.InvariantCulture);
                 if (indices[i] >= 0x80000000) throw new FormatException();
                 bool hardened = match.Groups["hardened"].Captures[i].Length > 0;
                 if (hardened) indices[i] |= 0x80000000;

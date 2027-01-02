@@ -503,9 +503,11 @@ namespace Neo.Persistence
 
             var comparer = direction == SeekDirection.Forward ? StorageKeyComparer.Default : StorageKeyComparer.Reverse;
             List<(StorageKey Key, StorageItem? Item)> cached;
+            int trackedCount;
             lock (_dictionary)
             {
-                cached = new(keyOrPrefix is null or { Length: 0 } ? _dictionary.Count : 0);
+                trackedCount = _dictionary.Count;
+                cached = new(keyOrPrefix is null or { Length: 0 } ? trackedCount : 0);
                 foreach (var (key, entry) in _dictionary)
                 {
                     if (keyOrPrefix != null && key.Compare(comparer, keyOrPrefix) < 0) continue;
@@ -517,10 +519,11 @@ namespace Neo.Persistence
             if (cached.Count > 1)
                 cached.Sort((a, b) => comparer.Compare(a.Key, b.Key));
 
-            // Only pass skip to the store when no cached entry can add or hide a result.
-            var (storeSkip, remainingSkip) = cached.Count == 0 ? (skip, 0) : (0, skip);
+            // Even keys outside the range historically required reading skipped rows through the cache.
+            var (storeSkip, remainingSkip) = trackedCount == 0 ? (skip, 0) : (0, skip);
             using var store = SeekInternal(keyOrPrefix ?? [], direction, storeSkip).GetEnumerator();
-            var hasStore = store.MoveNext();
+            var preceding = 0; // Number of cached entries sorted before the current store entry.
+            var hasStore = MoveNextUntracked(store, cached, comparer, ref preceding);
             var index = 0;
             while (index < cached.Count || hasStore)
             {
@@ -528,10 +531,8 @@ namespace Neo.Persistence
                 if (hasStore && (current.Key is null || current.Item is null))
                     throw new NullReferenceException("SeekInternal returned a null key or item");
 
-                // On equality consume both entries and use the cached value.
-                var order = !hasStore ? -1 : index == cached.Count ? 1
-                    : comparer.Compare(cached[index].Key, current.Key);
-                var (key, item) = order <= 0 ? cached[index++] : current;
+                var fromStore = hasStore && index == preceding;
+                var (key, item) = fromStore ? current : cached[index++];
                 if (item != null)
                 {
                     if (remainingSkip > 0)
@@ -539,7 +540,24 @@ namespace Neo.Persistence
                     else
                         yield return (key, item);
                 }
-                if (order >= 0) hasStore = store.MoveNext();
+                if (fromStore) hasStore = MoveNextUntracked(store, cached, comparer, ref preceding);
+            }
+
+            // Consume hidden entries while advancing the store, not after returning the cached one.
+            // Callers can observe when the store is read, so this must match previous releases.
+            static bool MoveNextUntracked(IEnumerator<(StorageKey Key, StorageItem Value)> store,
+                List<(StorageKey Key, StorageItem? Item)> cached, StorageKeyComparer comparer, ref int preceding)
+            {
+                while (store.MoveNext())
+                {
+                    var key = store.Current.Key;
+                    var order = -1;
+                    while (preceding < cached.Count && (order = comparer.Compare(cached[preceding].Key, key)) < 0)
+                        preceding++;
+                    if (order != 0) return true;
+                    preceding++;
+                }
+                return false;
             }
         }
 

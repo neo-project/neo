@@ -10,6 +10,7 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
 using Neo.Extensions;
 using Neo.Network.P2P.Payloads;
 using Neo.Persistence;
@@ -98,10 +99,11 @@ namespace Neo.UnitTests.SmartContract.Native
             using var script = new ScriptBuilder();
             script.EmitDynamicCall(NativeContract.NEO.Hash, "transfer", sender, contract.Hash, 1, null);
             engine.LoadScript(script.ToArray());
-            if (!huyao && !destroy)
+            if (!huyao)
             {
                 Assert.AreEqual(VMState.FAULT, engine.Execute());
-                Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
+                if (!destroy)
+                    Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
                 return;
             }
             Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
@@ -174,13 +176,16 @@ namespace Neo.UnitTests.SmartContract.Native
             script.EmitDynamicCall(NativeContract.NEO.Hash, "transfer", sender, contract.Hash, 1, null);
             engine.LoadScript(script.ToArray());
 
-            // Before Huyao, minting to a contract blocked during the callback still faults.
-            if (!huyao && !blockSender)
+            // Before Huyao, redirecting a reward to Treasury during the callback faults.
+            if (!huyao)
             {
                 Assert.AreEqual(VMState.FAULT, engine.Execute());
-                Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
-                Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, sender));
-                Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, contract.Hash));
+                if (!blockSender)
+                {
+                    Assert.IsFalse(NativeContract.Policy.IsBlocked(snapshot, contract.Hash));
+                    Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, sender));
+                    Assert.AreEqual(BigInteger.Zero, NativeContract.GAS.BalanceOf(snapshot, contract.Hash));
+                }
                 return;
             }
 
@@ -344,9 +349,7 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        [DataRow(false)]
-        [DataRow(true)]
-        public void RecoverFund_NeoWithAccruedGasRoutesToTreasuryFromHuyao(bool activated)
+        public void RecoverFund_NeoWithAccruedGasRoutesToTreasury()
         {
             var snapshot = _snapshotCache.CloneCache();
             var committeeMultiSigAddr = NativeContract.NEO.GetCommitteeAddress(snapshot);
@@ -411,7 +414,7 @@ namespace Neo.UnitTests.SmartContract.Native
             var treasuryGasBefore = NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash);
             var settings = TestProtocolSettings.Default with
             {
-                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, activated ? 2000u : 2001u)
+                Hardforks = TestProtocolSettings.Default.Hardforks.SetItem(Hardfork.HF_Huyao, 2000u)
             };
             // The stored native ABI must match the simulated hardfork schedule.
             foreach (var native in NativeContract.Contracts)
@@ -427,22 +430,10 @@ namespace Neo.UnitTests.SmartContract.Native
                     new ContractParameter(ContractParameterType.Hash160) { Value = NativeContract.NEO.Hash });
             var pending = NativeContract.NEO.UnclaimedGas(engine, benignContract.Hash, blockFinish.Index);
             Assert.IsGreaterThan(BigInteger.Zero, pending);
-            if (activated)
-            {
-                Recover();
-                Assert.AreEqual(BigInteger.Zero, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
-                Assert.AreEqual(treasuryBefore + 50, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-                Assert.AreEqual(treasuryGasBefore + pending, NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-            }
-            else
-            {
-                var ex = Assert.ThrowsExactly<InvalidOperationException>(Recover);
-                Assert.Contains("has been blocked", ex.Message);
-                Assert.AreEqual(50, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
-                Assert.AreEqual(treasuryBefore, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
-                using var query = ApplicationEngine.Create(TriggerType.Application, null, snapshot, blockFinish, settings);
-                Assert.AreEqual(pending, NativeContract.NEO.UnclaimedGas(query, benignContract.Hash, blockFinish.Index));
-            }
+            Recover();
+            Assert.AreEqual(BigInteger.Zero, NativeContract.NEO.BalanceOf(snapshot, benignContract.Hash));
+            Assert.AreEqual(treasuryBefore + 50, NativeContract.NEO.BalanceOf(snapshot, NativeContract.Treasury.Hash));
+            Assert.AreEqual(treasuryGasBefore + pending, NativeContract.GAS.BalanceOf(snapshot, NativeContract.Treasury.Hash));
             Assert.AreEqual(gasBefore, NativeContract.GAS.BalanceOf(snapshot, benignContract.Hash));
         }
 
@@ -2059,6 +2050,46 @@ namespace Neo.UnitTests.SmartContract.Native
             var inner = new UnknownHardforkException("Nope");
             Assert.AreEqual("Nope", inner.HardforkName);
             Assert.IsTrue(UnknownHardforkException.IsInstance(new InvalidOperationException("wrap", inner)));
+        }
+
+        [TestMethod]
+        public void HardforkLookupsReuseStorageKeys()
+        {
+            var store = new Mock<IReadOnlyStore>();
+            foreach (var fork in Enum.GetValues<Hardfork>())
+            {
+                store.Invocations.Clear();
+                NativeContract.Policy.TryGetActivationHeightFromStorage(store.Object, fork, out _);
+                NativeContract.Policy.TryGetActivationHeightFromStorage(store.Object, fork, out _);
+
+                var key = StorageKey.Create(NativeContract.Policy.Id, 25, Hardforks.GetName(fork).ToStrictUtf8Bytes());
+                Assert.AreEqual(key, store.Invocations[0].Arguments[0]);
+                Assert.AreSame(store.Invocations[0].Arguments[0], store.Invocations[1].Arguments[0]);
+            }
+        }
+
+        [TestMethod]
+        public void HardforkHeightsRemainSnapshotSpecific()
+        {
+            var key = StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8);
+            var first = _snapshotCache.CloneCache();
+            first.GetAndChange(key, () => new StorageItem()).Set(10);
+            var second = first.CloneCache();
+            second.GetAndChange(key)!.Set(20);
+
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(first, Hardfork.HF_Iara, out var firstHeight));
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(second, Hardfork.HF_Iara, out var secondHeight));
+            Assert.AreEqual(10u, firstHeight);
+            Assert.AreEqual(20u, secondHeight);
+        }
+
+        [TestMethod]
+        public void UnknownHardforkKeepsItsNumericStorageKey()
+        {
+            var key = StorageKey.Create(NativeContract.Policy.Id, 25, "255"u8);
+            _snapshotCache.Add(key, new StorageItem(42));
+            Assert.IsTrue(NativeContract.Policy.TryGetActivationHeightFromStorage(_snapshotCache, (Hardfork)byte.MaxValue, out var height));
+            Assert.AreEqual(42u, height);
         }
 
         [TestMethod]

@@ -18,7 +18,7 @@ namespace Neo.Network.P2P.Capabilities
     /// <summary>
     /// This capability disable the compression p2p mechanism.
     /// </summary>
-    public class DisableCompressionCapability : NodeCapability
+    public class DisableCompressionCapability : NodeCapability, ISerializable<DisableCompressionCapability>
     {
         public override int Size =>
             base.Size +    // Type

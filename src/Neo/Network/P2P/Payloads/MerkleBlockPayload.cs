@@ -23,7 +23,7 @@ namespace Neo.Network.P2P.Payloads
     /// <summary>
     /// Represents a block that is filtered by a <see cref="BloomFilter"/>.
     /// </summary>
-    public class MerkleBlockPayload : ISerializable
+    public class MerkleBlockPayload : ISerializable<MerkleBlockPayload>
     {
         /// <summary>
         /// The header of the block.

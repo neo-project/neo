@@ -106,6 +106,38 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void TestHistoricalGtAfterIara()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using ScriptBuilder script = new();
+            script.EmitDynamicCall(NativeContract.CryptoLib.Hash, "bls12381Deserialize", gt);
+
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.HALT, engine.Execute());
+            Assert.AreSequenceEqual(gt, engine.ResultStack.Pop().GetInterface<Gt>().ToArray());
+        }
+
+        [TestMethod]
+        public void TestGtSubgroupCheckFee()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+
+            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(engine, gt);
+            Assert.AreEqual(0L, engine.FeeConsumed);
+
+            snapshotCache.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache,
+                settings: TestProtocolSettings.Default);
+            Neo.SmartContract.Native.CryptoLib.Bls12381Deserialize(iaraEngine, gt);
+            Assert.AreEqual((1L << 21) * iaraEngine.ExecFeeFactor, iaraEngine.FeeConsumed);
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void TestG2Identity(bool iara)
@@ -1129,14 +1161,26 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
-        [DataRow(Hardfork.HF_Basilisk, "VerifyWithECDsaV0")]
-        [DataRow(Hardfork.HF_Cockatrice, "VerifyWithECDsaV1")]
-        [DataRow(Hardfork.HF_Gorgon, "VerifyWithECDsaV2")]
-        public void VerifyWithECDsaThroughScript(Hardfork fork, string handler)
+        [DataRow(Hardfork.HF_Basilisk, "VerifyWithECDsaV0", NamedCurveHash.secp256r1SHA256)]
+        [DataRow(Hardfork.HF_Basilisk, "VerifyWithECDsaV0", NamedCurveHash.secp256k1SHA256)]
+        [DataRow(Hardfork.HF_Cockatrice, "VerifyWithECDsaV1", NamedCurveHash.secp256r1SHA256)]
+        [DataRow(Hardfork.HF_Cockatrice, "VerifyWithECDsaV1", NamedCurveHash.secp256k1SHA256)]
+        [DataRow(Hardfork.HF_Cockatrice, "VerifyWithECDsaV1", NamedCurveHash.secp256k1Keccak256)]
+        [DataRow(Hardfork.HF_Gorgon, "VerifyWithECDsaV2", NamedCurveHash.secp256r1SHA256)]
+        [DataRow(Hardfork.HF_Gorgon, "VerifyWithECDsaV2", NamedCurveHash.secp256k1SHA256)]
+        [DataRow(Hardfork.HF_Gorgon, "VerifyWithECDsaV2", NamedCurveHash.secp256k1Keccak256)]
+        public void VerifyWithECDsaThroughScript(Hardfork fork, string handler, NamedCurveHash curveHash)
         {
             var message = "hello"u8.ToArray();
-            var key = new KeyPair(Enumerable.Repeat((byte)1, 32).ToArray());
-            object[] args = [message, key.PublicKey.EncodePoint(true), Crypto.Sign(message, key), (int)NamedCurveHash.secp256r1SHA256];
+            var (curve, hash) = curveHash switch
+            {
+                NamedCurveHash.secp256r1SHA256 => (ECCurve.Secp256r1, HashAlgorithm.SHA256),
+                NamedCurveHash.secp256k1SHA256 => (ECCurve.Secp256k1, HashAlgorithm.SHA256),
+                NamedCurveHash.secp256k1Keccak256 => (ECCurve.Secp256k1, HashAlgorithm.Keccak256),
+                _ => throw new ArgumentOutOfRangeException(nameof(curveHash))
+            };
+            var key = new KeyPair(Enumerable.Repeat((byte)1, 32).ToArray(), curve);
+            object[] args = [message, key.PublicKey.EncodePoint(true), Crypto.Sign(message, key, hash), (int)curveHash];
             Assert.IsTrue(InvokeCryptoLib(fork, "verifyWithECDsa", args, handler).GetBoolean());
             message[0] ^= 1;
             Assert.IsFalse(InvokeCryptoLib(fork, "verifyWithECDsa", args, handler).GetBoolean());

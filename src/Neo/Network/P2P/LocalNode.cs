@@ -20,6 +20,7 @@ using Neo.SmartContract.Native;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -150,7 +151,7 @@ namespace Neo.Network.P2P
 
             return hostAndPort.Split(':')
                 .TryCatch<IList<string>, Exception, IPEndPoint?>(
-                    t => GetIPEndpointFromHostPort(t[0], int.Parse(t[1])), static (_, _) => null);
+                    t => GetIPEndpointFromHostPort(t[0], int.Parse(t[1], CultureInfo.InvariantCulture)), static (_, _) => null);
         }
 
         /// <summary>

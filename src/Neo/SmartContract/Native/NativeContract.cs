@@ -148,7 +148,16 @@ namespace Neo.SmartContract.Native
         /// <summary>
         /// Since Hardfork has to start having access to the native contract.
         /// </summary>
-        public Hardfork? ActiveIn => Activations.FirstOrDefault();
+        public Hardfork? ActiveIn
+        {
+            get
+            {
+                // Enumerate the concrete set to avoid boxing its enumerator on every block.
+                foreach (var activation in Activations)
+                    return activation;
+                return null;
+            }
+        }
 
         /// <summary>
         /// The set of hardforks that contract should be updated at, except the ActiveIn
@@ -250,9 +259,19 @@ namespace Neo.SmartContract.Native
             var allowedMethods = GetAllowedMethods(hfChecker, settings, snapshot, blockHeight);
 
             using var builder = new ScriptBuilder();
+            var methods = new ContractMethodDescriptor[allowedMethods.Count];
+            var i = 0;
             foreach (var (offset, method) in allowedMethods)
             {
-                method.Descriptor.Offset = offset - MethodStub.SyscallOffset;
+                var descriptor = method.Descriptor;
+                methods[i++] = new ContractMethodDescriptor
+                {
+                    Name = descriptor.Name,
+                    Parameters = descriptor.Parameters,
+                    ReturnType = descriptor.ReturnType,
+                    Offset = offset - MethodStub.SyscallOffset,
+                    Safe = descriptor.Safe
+                };
                 builder.EmitRaw(MethodStub.Code);
             }
 
@@ -279,8 +298,7 @@ namespace Neo.SmartContract.Native
                     Events = _eventsDescriptors
                         .Where(u => IsActive(u, hfChecker, settings, snapshot, blockHeight))
                         .Select(p => p.Descriptor).ToArray(),
-                    Methods = allowedMethods.Values
-                        .Select(p => p.Descriptor).ToArray()
+                    Methods = methods
                 },
                 Permissions = [ContractPermission.DefaultPermission],
                 Trusts = WildcardContainer<ContractPermissionDescriptor>.Create(),
@@ -311,18 +329,18 @@ namespace Neo.SmartContract.Native
         /// <returns>True if the native contract must be initialized</returns>
         internal bool IsInitializeBlock(ProtocolSettings settings, IReadOnlyStore snapshot, uint index, [NotNullWhen(true)] out Hardfork[]? hardforks)
         {
-            var hfs = new List<Hardfork>();
+            List<Hardfork>? hfs = null;
 
             // If is in the hardfork height, add them to return array
             foreach (var hf in _usedHardforks)
             {
                 // Height comes from Policy when stored (A–H after Huyao), else ProtocolSettings.
                 if (PolicyContract.TryGetActivationHeight(settings, snapshot, hf, index, out var activeIn) && activeIn == index)
-                    hfs.Add(hf);
+                    (hfs ??= []).Add(hf);
             }
 
             // Return all initialize hardforks
-            if (hfs.Count > 0)
+            if (hfs is not null)
             {
                 hardforks = hfs.ToArray();
                 return true;
@@ -331,7 +349,7 @@ namespace Neo.SmartContract.Native
             // If is not configured, the Genesis is an initialization block.
             if (index == 0 && ActiveIn is null)
             {
-                hardforks = hfs.ToArray();
+                hardforks = [];
                 return true;
             }
 
@@ -350,9 +368,8 @@ namespace Neo.SmartContract.Native
         /// <returns>True if the native contract is active</returns>
         public bool IsActive(ProtocolSettings settings, IReadOnlyStore snapshot, uint blockHeight)
         {
-            if (ActiveIn is null) return true;
-
-            return PolicyContract.IsHardforkEnabled(settings, snapshot, ActiveIn.Value, blockHeight);
+            return ActiveIn is not Hardfork activeIn ||
+                PolicyContract.IsHardforkEnabled(settings, snapshot, activeIn, blockHeight);
         }
 
         /// <summary>

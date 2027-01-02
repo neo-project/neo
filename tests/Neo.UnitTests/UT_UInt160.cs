@@ -39,6 +39,7 @@ namespace Neo.UnitTests.IO
         [TestMethod]
         public void TestFail()
         {
+            Assert.ThrowsExactly<FormatException>(() => _ = new UInt160(new byte[UInt160.Length - 1]));
             Assert.ThrowsExactly<FormatException>(() => _ = new UInt160(new byte[UInt160.Length + 1]));
         }
 
@@ -123,6 +124,24 @@ namespace Neo.UnitTests.IO
         }
 
         [TestMethod]
+        public void TryParseAcceptsMixedCaseAndPreservesByteOrder()
+        {
+            var hex = "0XAb" + new string('0', UInt160.Length * 2 - 4) + "f1";
+
+            foreach (var input in new[] { hex, hex[2..] })
+            {
+                Assert.IsTrue(UInt160.TryParse(input, out var parsed));
+                Assert.AreEqual(UInt160.Parse(input), parsed);
+                Assert.AreEqual((byte)0xf1, parsed.GetSpan()[0]);
+                Assert.AreEqual((byte)0xab, parsed.GetSpan()[^1]);
+            }
+
+            var value = UInt160.Zero;
+            Assert.IsFalse(UInt160.TryParse(hex[..^1] + "g", out value));
+            Assert.IsNull(value);
+        }
+
+        [TestMethod]
         public void TestOperatorLarger()
         {
             Assert.IsFalse(UInt160.Zero > UInt160.Zero);
@@ -192,6 +211,19 @@ namespace Neo.UnitTests.IO
             var shortBuffer = new byte[UInt160.Length - 1];
             Assert.ThrowsExactly<ArgumentException>(() => value.Serialize(shortBuffer.AsSpan()));
             Assert.ThrowsExactly<ArgumentException>(() => value.SafeSerialize(shortBuffer.AsSpan()));
+        }
+
+        [TestMethod]
+        public void SpanConstructorMatchesWireDeserialization()
+        {
+            byte[] data = Convert.FromHexString("00899AABBCCDDEEF00112233445566778899AABBCC");
+            MemoryReader reader = new(data.AsMemory(1));
+            var expected = new UInt160();
+            expected.Deserialize(ref reader);
+            var actual = new UInt160(data.AsSpan(1));
+
+            Assert.AreEqual(expected, actual);
+            Assert.AreSequenceEqual(data[1..], actual.GetSpan().ToArray());
         }
     }
 }
