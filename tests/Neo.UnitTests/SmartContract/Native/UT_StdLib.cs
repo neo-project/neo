@@ -603,6 +603,65 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void JsonSerializeSharedExpansionKeepsResultsAcrossIara()
+        {
+            using var script = new ScriptBuilder();
+            for (int i = 0; i < 256; i++) script.Emit(OpCode.PUSH0);
+            script.EmitPush(256);
+            script.Emit(OpCode.PACK);
+            for (int i = 1; i < 254; i++) script.Emit(OpCode.DUP);
+            script.EmitPush(254);
+            script.Emit(OpCode.PACK);
+            script.EmitPush(1);
+            script.Emit(OpCode.PACK);
+            script.EmitPush(CallFlags.All);
+            script.EmitPush("jsonSerialize");
+            script.EmitPush(NativeContract.StdLib.Hash);
+            script.EmitSysCall(ApplicationEngine.System_Contract_Call);
+            var scriptBytes = script.ToArray();
+
+            byte[] oldJson;
+            var oldSnapshot = TestBlockchain.GetTestSnapshotCache();
+            using (var oldEngine = ApplicationEngine.Create(TriggerType.Application, null, oldSnapshot, settings: TestProtocolSettings.Default))
+            {
+                Assert.IsFalse(oldEngine.IsHardforkEnabled(Hardfork.HF_Iara));
+                oldEngine.LoadScript(scriptBytes);
+                Assert.AreEqual(VMState.HALT, oldEngine.Execute());
+                oldJson = oldEngine.ResultStack.Pop<ByteString>().GetSpan().ToArray();
+                Assert.AreEqual(130_557, oldJson.Length);
+
+                using var decodeScript = new ScriptBuilder();
+                decodeScript.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", oldJson);
+                using var decoder = ApplicationEngine.Create(TriggerType.Application, null, oldSnapshot, settings: TestProtocolSettings.Default);
+                decoder.LoadScript(decodeScript.ToArray());
+                Assert.AreEqual(VMState.FAULT, decoder.Execute());
+                Assert.AreEqual("Max stack size reached", decoder.FaultException.GetBaseException().Message);
+            }
+
+            var iaraSnapshot = TestBlockchain.GetTestSnapshotCache();
+            iaraSnapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8.ToArray()), new StorageItem(0u));
+            using var iaraEngine = ApplicationEngine.Create(TriggerType.Application, null, iaraSnapshot, settings: TestProtocolSettings.Default);
+            Assert.IsTrue(iaraEngine.IsHardforkEnabled(Hardfork.HF_Iara));
+            iaraEngine.LoadScript(scriptBytes);
+            Assert.AreEqual(VMState.HALT, iaraEngine.Execute());
+            Assert.AreSequenceEqual(oldJson, iaraEngine.ResultStack.Pop<ByteString>().GetSpan().ToArray());
+        }
+
+        [TestMethod]
+        public void JsonDeserializeStopsAtItemLimitBeforeMalformedTail()
+        {
+            // The limit is exhausted before the parser reaches the invalid trailing token.
+            var json = "[" + string.Join(',', Enumerable.Repeat("0", 2_048)) + ",x]";
+            using var script = new ScriptBuilder();
+            script.EmitDynamicCall(NativeContract.StdLib.Hash, "jsonDeserialize", json);
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null,
+                TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+            engine.LoadScript(script.ToArray());
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.AreEqual("Max stack size reached", engine.FaultException.GetBaseException().Message);
+        }
+
+        [TestMethod]
         public void TestRuntime_Serialize()
         {
             var snapshotCache = TestBlockchain.GetTestSnapshotCache();

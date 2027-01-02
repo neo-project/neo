@@ -58,7 +58,9 @@ namespace Neo.SmartContract.Native
             var checks = engine.IsHardforkEnabled(Hardfork.HF_Iara)
                 ? JsonNumberChecks.RejectUnderflow
                 : JsonNumberChecks.None;
-            JToken? token = JToken.Parse(json.Span, 10, checks);
+            // Deserialize already faults beyond MaxStackSize; reject during parsing to avoid
+            // allocating the rest of the DOM. This does not change successful results.
+            JToken? token = JToken.Parse(json.Span, 10, checks, engine.Limits.MaxStackSize);
             if (token is null) return StackItem.Null;
             return JsonSerializer.Deserialize(engine, token, engine.Limits);
         }
