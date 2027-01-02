@@ -31,8 +31,8 @@ We used [developers.neo.org](https://developers.neo.org/) while writing these gu
 - `gh api repos/neo-project/neo/contents/src?ref=master-n3`
 - `gh api repos/neo-project/neo-node/contents/src?ref=master-n3` and `…/plugins`
 - `gh api repos/neo-project/neo-vm/contents/src?ref=master`
-- `src/Directory.Build.props` in this repo: `VersionPrefix` 3.10.2, tests `net10.0`
-- neo-node and neo-vm csproj / Directory.Build.props: `net10.0`, `3.10.2`
+- [Neo.csproj](../../src/Neo/Neo.csproj) and the test projects in this repository target `net11.0`.
+- Check the project files and `Directory.Build.props` in neo-node and neo-vm for their target frameworks and versions.
 - `src/Neo/SmartContract/Native/` file list for native contracts
 - `src/Neo/Hardfork.cs` for hardfork names
 

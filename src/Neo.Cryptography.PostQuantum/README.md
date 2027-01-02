@@ -1,6 +1,6 @@
 # Neo.Cryptography.PostQuantum
 
-This .NET 10 library generates key pairs, signs messages and verifies detached signatures. All three algorithms run in managed code without platform-specific packages. Neo exposes only verification through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
+This .NET 11 library generates key pairs, signs messages and verifies detached signatures. All three algorithms run in managed code without platform-specific packages. Neo exposes only verification through CryptoLib at HF_Iara, which caps the message at 4,096 bytes. Callers supply the message without any further framing.
 
 | CryptoLib method | Public key (bytes) | Signature (bytes) | Encoding |
 | --- | ---: | ---: | --- |

@@ -1,6 +1,6 @@
 # How to: build and test
 
-Covers all three official repositories. Use **.NET 10**.
+This guide covers the core library, NeoVM and Neo-CLI.
 
 ## Check the SDK
 
@@ -8,7 +8,9 @@ Covers all three official repositories. Use **.NET 10**.
 dotnet --version
 ```
 
-You want a **10.x** SDK. The projects set `<TargetFramework>net10.0</TargetFramework>` (neo, neo-node, neo-vm).
+Use an **11.x** SDK for `neo` (`net11.0`). Run the tests with the .NET 11 runtime **11.0.1 or later**. On 11.0.0, the large left shift in `UT_BigIntegerExtensions.TestGetBitLength` does not throw the expected `OverflowException`. Check the installed runtimes with `dotnet --list-runtimes`.
+
+For `neo-node` and `neo-vm`, check the target framework in the project files on the branch you are building.
 
 ## 1. Protocol library — `neo-project/neo`
 
@@ -83,7 +85,7 @@ Core-dev practice is to land VM then library then node, so binaries stay consist
 
 ## If tests fail on your machine
 
-- Confirm `net10.0` is installed: `dotnet --list-sdks`
+- Run `dotnet --list-sdks` to check that the required SDK is installed.
 - On this repo, tests are **not parallel** by default (`DoNotParallelize` unless a project opts in)
 - Native store tests need the right native DLL on Windows (LevelDB from neo-project)
 
