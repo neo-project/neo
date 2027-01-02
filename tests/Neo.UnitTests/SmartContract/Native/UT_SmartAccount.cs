@@ -1655,6 +1655,14 @@ namespace Neo.UnitTests.SmartContract.Native
             // Persist origTx (Global scope) and an OracleRequest referencing origTx.Hash in Ledger + Oracle storage.
             const ulong requestId = 1UL;
             var oracleSnap = snapshot.CloneCache();
+            using var callbackScript = new ScriptBuilder();
+            callbackScript.Emit(OpCode.INITSLOT, [0, 4]);
+            callbackScript.EmitDynamicCall(NativeContract.SmartAccount.Hash, "updateVerificationScript", accountId, controller);
+            callbackScript.Emit(OpCode.DROP);
+            callbackScript.Emit(OpCode.RET);
+            var callback = TestUtils.GetContract(callbackScript.ToArray(), TestUtils.CreateManifest("cb", ContractParameterType.Void,
+                ContractParameterType.String, ContractParameterType.Any, ContractParameterType.Integer, ContractParameterType.ByteArray));
+            oracleSnap.AddContract(callback.Hash, callback);
             oracleSnap.Add(new KeyBuilder(NativeContract.Ledger.Id, 11).Add(origTx.Hash),
                 new StorageItem(new TransactionState { BlockIndex = 2, Transaction = origTx }));
             oracleSnap.Add(new KeyBuilder(NativeContract.Oracle.Id, 7).AddBigEndian(requestId),
@@ -1663,9 +1671,9 @@ namespace Neo.UnitTests.SmartContract.Native
                     OriginalTxid = origTx.Hash,
                     GasForResponse = Gas,
                     Url = "https://example.org",
-                    CallbackContract = proxyAddress,
+                    CallbackContract = callback.Hash,
                     CallbackMethod = "cb",
-                    UserData = []
+                    UserData = BinarySerializer.Serialize(VM.Types.StackItem.Null, ExecutionEngineLimits.Default)
                 }));
 
             var oracleRespTx = new Transaction
@@ -1725,9 +1733,9 @@ namespace Neo.UnitTests.SmartContract.Native
                     OriginalTxid = noneScopeOrigTx.Hash,
                     GasForResponse = Gas,
                     Url = "https://example.org",
-                    CallbackContract = proxyAddress,
+                    CallbackContract = callback.Hash,
                     CallbackMethod = "cb",
-                    UserData = []
+                    UserData = BinarySerializer.Serialize(VM.Types.StackItem.Null, ExecutionEngineLimits.Default)
                 }));
             var scopedOracleRespTx = new Transaction
             {
@@ -1746,6 +1754,26 @@ namespace Neo.UnitTests.SmartContract.Native
                 Assert.AreEqual(VMState.HALT, scopedOracleEngine.State, scopedOracleEngine.FaultException?.ToString());
                 Assert.IsFalse(scopedOracleEngine.ResultStack.Pop().GetBoolean());
             }
+
+            // Execute Oracle.finish and the callback after rotation. Only the original signer's scope authorizes the update.
+            scopedOracleRespTx.Script = OracleResponse.FixedScript;
+            using (var denied = ExecuteTx(oracleSnap, scopedOracleRespTx, 4))
+            {
+                Assert.AreEqual(VMState.FAULT, denied.State);
+                Assert.Contains(SmartAccount.ErrorUnauthorized, denied.FaultException?.GetBaseException().Message ?? "");
+                Assert.IsFalse(denied.Notifications.Any(n => n.ScriptHash == NativeContract.SmartAccount.Hash));
+            }
+            Assert.IsTrue(NativeContract.SmartAccount.TryGetStoredAccount(oracleSnap, accountId, out var unchanged));
+            Assert.IsTrue(controller2.AsSpan().SequenceEqual(unchanged.Span));
+
+            oracleRespTx.Script = OracleResponse.FixedScript;
+            using (var allowed = ExecuteTx(oracleSnap, oracleRespTx, 4))
+            {
+                Assert.AreEqual(VMState.HALT, allowed.State, allowed.FaultException?.ToString());
+                Assert.AreEqual(1, allowed.Notifications.Count(n => n.ScriptHash == NativeContract.SmartAccount.Hash && n.EventName == "VerificationScriptUpdated"));
+            }
+            Assert.IsTrue(NativeContract.SmartAccount.TryGetStoredAccount(oracleSnap, accountId, out var updated));
+            Assert.IsTrue(controller.AsSpan().SequenceEqual(updated.Span));
         }
 
         [TestMethod]
