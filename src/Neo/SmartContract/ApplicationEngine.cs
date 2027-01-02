@@ -609,6 +609,24 @@ namespace Neo.SmartContract
             return task;
         }
 
+        internal ContractTask<T> LoadScriptFromNativeContractAsync<T>(UInt160 callingScriptHash, Script script, params StackItem[] args)
+        {
+            ExecutionContext currentContext = CurrentContext!;
+            CallFlags callingFlags = currentContext.GetState<ExecutionContextState>().CallFlags;
+            ExecutionContext contextNew = LoadScript(script, rvcount: 1, configureState: p =>
+            {
+                p.CallingContext = currentContext;
+                p.NativeCallingScriptHash = callingScriptHash;
+                p.CallFlags = callingFlags & CallFlags.ReadOnly;
+                p.CallType = ExecutionContextCallType.LoadedScript;
+            });
+            for (int i = args.Length - 1; i >= 0; i--)
+                contextNew.EvaluationStack.Push(args[i]);
+            ContractTask<T> task = new();
+            (contractTasks ??= []).Add(contextNew, task.GetAwaiter());
+            return task;
+        }
+
         protected override void ContextUnloaded(ExecutionContext context)
         {
             base.ContextUnloaded(context);
@@ -1015,21 +1033,11 @@ namespace Neo.SmartContract
 
         public T GetState<T>(Func<T> factory) where T : notnull
         {
-            if (states is null)
-            {
-                T state = factory();
-                SetState(state);
-                return state;
-            }
-            else
-            {
-                if (!states.TryGetValue(typeof(T), out object? state))
-                {
-                    state = factory();
-                    SetState(state);
-                }
+            if (states is not null && states.TryGetValue(typeof(T), out object? state))
                 return (T)state;
-            }
+            T value = factory();
+            SetState(value);
+            return value;
         }
 
         public void SetState<T>(T state) where T : notnull

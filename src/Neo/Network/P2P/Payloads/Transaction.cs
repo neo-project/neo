@@ -418,6 +418,7 @@ namespace Neo.Network.P2P.Payloads
             var netFeeDatoshi = NetworkFee - (Size * NativeContract.Policy.GetFeePerByte(snapshot)) - attributesFee;
             if (netFeeDatoshi < 0) return VerifyResult.InsufficientFunds;
 
+            if (Witnesses.Length != Signers.Length) return VerifyResult.Invalid;
             if (netFeeDatoshi > MaxVerificationGas) netFeeDatoshi = MaxVerificationGas;
             var fees = new WitnessFeeContext(settings, snapshot, height);
             fees.Hardforks.Record(Hardfork.HF_Iara, isIaraEnabled);

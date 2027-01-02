@@ -68,7 +68,12 @@ namespace Neo.SmartContract
 
         public override void SetResult(ApplicationEngine engine)
         {
-            SetResult((T)engine.Convert(engine.Pop(), new InteropParameterDescriptor(typeof(T)))!);
+            var item = engine.Pop();
+            var descriptor = new InteropParameterDescriptor(typeof(T));
+            if (descriptor.IsArray && item is not VM.Types.Array)
+                throw new InvalidCastException($"Expected a VM array for return type {typeof(T)}.");
+
+            SetResult((T)engine.Convert(item, descriptor)!);
         }
     }
 }

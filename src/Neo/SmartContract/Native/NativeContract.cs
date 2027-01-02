@@ -133,6 +133,11 @@ namespace Neo.SmartContract.Native
         /// </summary>
         public static TemporaryStorage TemporaryStorage { get; } = new();
 
+        /// <summary>
+        /// Gets the instance of the <see cref="Native.SmartAccount"/> class.
+        /// </summary>
+        public static SmartAccount SmartAccount { get; } = new();
+
         #endregion
 
         /// <summary>

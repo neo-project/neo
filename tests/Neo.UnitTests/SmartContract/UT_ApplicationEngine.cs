@@ -632,5 +632,76 @@ namespace Neo.UnitTests.SmartContract
             // The synthetic RET the VM inserts at script end must not be charged, unlike an explicit RET.
             Assert.IsLessThan(engineWithRet.FeeConsumed, engineWithoutRet.FeeConsumed);
         }
+
+        [TestMethod]
+        public void TestNativeScriptArrayResultDoesNotConsumeCallerStack()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null,
+                TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+            var caller = engine.LoadScript(new byte[] { (byte)OpCode.RET });
+            caller.EvaluationStack.Push(42);
+            _ = engine.LoadScriptFromNativeContractAsync<int[]>(NativeContract.SmartAccount.Hash,
+                new Script(new byte[] { (byte)OpCode.PUSH1 }, true));
+
+            Assert.AreEqual(VMState.FAULT, engine.Execute());
+            Assert.IsInstanceOfType<InvalidCastException>(engine.FaultException);
+            Assert.AreEqual(1, caller.EvaluationStack.Count);
+            Assert.AreEqual(42, (int)caller.EvaluationStack.Peek(0).GetInteger());
+        }
+
+        [TestMethod]
+        [DataRow(CallFlags.All, CallFlags.ReadOnly)]
+        [DataRow(CallFlags.ReadStates, CallFlags.ReadStates)]
+        public void TestNativeScriptArrayAndByteStringResults(CallFlags callerFlags, CallFlags expectedFlags)
+        {
+            T Run<T>(VM.Types.StackItem result)
+            {
+                using var engine = ApplicationEngine.Create(TriggerType.Application, null,
+                    TestBlockchain.GetTestSnapshotCache(), settings: TestProtocolSettings.Default);
+                engine.LoadScript(new byte[] { (byte)OpCode.RET }, configureState: p => p.CallFlags = callerFlags);
+                var task = engine.LoadScriptFromNativeContractAsync<T>(NativeContract.SmartAccount.Hash,
+                    new Script(new byte[] { (byte)OpCode.RET }, true), result);
+                Assert.AreEqual(0L, engine.FeeConsumed);
+                Assert.AreEqual(expectedFlags, engine.CurrentContext!.GetState<ExecutionContextState>().CallFlags);
+                Assert.AreEqual(VMState.HALT, engine.Execute(), engine.FaultException?.ToString());
+                return task.GetAwaiter().GetResult()!;
+            }
+
+            Assert.AreSequenceEqual(new[] { 1, 2 }, Run<int[]>(new Array { 1, 2 }));
+            Assert.AreSequenceEqual(new byte[] { 3, 4 }, Run<byte[]>(new byte[] { 3, 4 }));
+        }
+
+        [TestMethod]
+        public void TestGetStateFactoryPreservesExistingDifferentTypeAndStoresByGenericType()
+        {
+            var snapshotCache = TestBlockchain.GetTestSnapshotCache();
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshotCache, settings: TestProtocolSettings.Default);
+
+            var existing = new StringBuilder("existing");
+            engine.SetState(existing);
+
+            int factoryCalls = 0;
+            var created = new System.Collections.Generic.List<int> { 1, 2, 3 };
+            var first = engine.GetState(() =>
+            {
+                factoryCalls++;
+                return created;
+            });
+
+            Assert.AreEqual(1, factoryCalls);
+            Assert.AreSame(created, first);
+            Assert.AreSame(created, engine.GetState<System.Collections.Generic.List<int>>());
+            Assert.AreSame(existing, engine.GetState<StringBuilder>());
+            Assert.IsNull(engine.GetState<object>());
+
+            var second = engine.GetState(() =>
+            {
+                factoryCalls++;
+                return new System.Collections.Generic.List<int>();
+            });
+
+            Assert.AreEqual(1, factoryCalls);
+            Assert.AreSame(created, second);
+        }
     }
 }
