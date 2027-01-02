@@ -184,7 +184,11 @@ namespace Neo.IO.Caching
         /// </summary>
         public void Clear()
         {
-            Array.Clear(_array, _head, _count);
+            var firstLength = Math.Min(_count, _array.Length - _head);
+            Array.Clear(_array, _head, firstLength);
+            if (firstLength < _count)
+                Array.Clear(_array, 0, _count - firstLength);
+
             _head = 0;
             _count = 0;
         }
@@ -197,6 +201,7 @@ namespace Neo.IO.Caching
             if (_count == 0)
             {
                 _array = new T[DefaultCapacity];
+                _head = 0;
             }
             else if (_array.Length * TrimThreshold >= _count)
             {

@@ -70,6 +70,43 @@ namespace Neo.UnitTests.IO.Caching
         }
 
         [TestMethod]
+        public void Clear_WrappedQueue_AllowsReuse()
+        {
+            var queue = new IndexedQueue<int>(3);
+            queue.Enqueue(1);
+            queue.Enqueue(2);
+            queue.Enqueue(3);
+            Assert.AreEqual(1, queue.Dequeue());
+            queue.Enqueue(4);
+            Assert.AreSequenceEqual(new[] { 2, 3, 4 }, queue.ToArray());
+
+            queue.Clear();
+
+            Assert.IsEmpty(queue);
+            queue.Enqueue(5);
+            Assert.AreEqual(5, queue.Dequeue());
+            Assert.IsEmpty(queue);
+        }
+
+        [TestMethod]
+        public void TrimExcess_DrainedQueue_AllowsReuse()
+        {
+            var queue = new IndexedQueue<int>(32);
+            for (var i = 0; i < 20; i++)
+                queue.Enqueue(i);
+            for (var i = 0; i < 20; i++)
+                Assert.AreEqual(i, queue.Dequeue());
+            Assert.IsEmpty(queue);
+
+            queue.TrimExcess();
+
+            queue.Enqueue(42);
+            Assert.AreEqual(42, queue.Peek());
+            Assert.AreEqual(42, queue.Dequeue());
+            Assert.IsEmpty(queue);
+        }
+
+        [TestMethod]
         public void TestQueue()
         {
             var queue = new IndexedQueue<int>(new int[] { 1, 2, 3 });
