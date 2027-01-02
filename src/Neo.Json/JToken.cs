@@ -127,41 +127,41 @@ namespace Neo.Json
         public virtual string GetString() => throw new InvalidCastException();
 
         /// <summary>
-        /// Parses a JSON token from a byte array.
+        /// Parses a JSON token from UTF-8 bytes.
         /// </summary>
-        /// <param name="value">The byte array that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="value">The UTF-8 bytes that contain the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest = 64)
+        public static JToken? Parse(ReadOnlySpan<byte> value, int maxNest = 64)
         {
-            return Parse(value, max_nest, JsonNumberChecks.None);
+            return Parse(value, maxNest, JsonNumberChecks.None);
         }
 
         /// <summary>
-        /// Parses a JSON token from a byte array.
+        /// Parses a JSON token from UTF-8 bytes.
         /// </summary>
-        /// <param name="value">The byte array that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="value">The UTF-8 bytes that contain the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks)
-            => Parse(value, max_nest, checks, uint.MaxValue);
+        public static JToken? Parse(ReadOnlySpan<byte> value, int maxNest, JsonNumberChecks checks)
+            => Parse(value, maxNest, checks, uint.MaxValue);
 
         /// <summary>
-        /// Parses a JSON token with a budget for values and object property names.
+        /// Parses a JSON token from UTF-8 bytes with a budget for values and object property names.
         /// </summary>
-        /// <param name="value">The byte array that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="value">The UTF-8 bytes that contain the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
         /// <param name="maxItems">The maximum number of values and property names to parse.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(ReadOnlySpan<byte> value, int max_nest, JsonNumberChecks checks, uint maxItems)
+        public static JToken? Parse(ReadOnlySpan<byte> value, int maxNest, JsonNumberChecks checks, uint maxItems)
         {
             var reader = new Utf8JsonReader(value, new JsonReaderOptions
             {
                 AllowTrailingCommas = false,
                 CommentHandling = JsonCommentHandling.Skip,
-                MaxDepth = max_nest
+                MaxDepth = maxNest
             });
             try
             {
@@ -179,35 +179,35 @@ namespace Neo.Json
         /// Parses a JSON token from a <see cref="string"/>.
         /// </summary>
         /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(string value, int max_nest = 64)
+        public static JToken? Parse(string value, int maxNest = 64)
         {
-            return Parse(value, max_nest, JsonNumberChecks.None);
+            return Parse(value, maxNest, JsonNumberChecks.None);
         }
 
         /// <summary>
         /// Parses a JSON token from a <see cref="string"/>.
         /// </summary>
         /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks)
+        public static JToken? Parse(string value, int maxNest, JsonNumberChecks checks)
         {
-            return Parse(StrictUTF8.GetBytes(value), max_nest, checks);
+            return Parse(StrictUTF8.GetBytes(value), maxNest, checks);
         }
 
         /// <summary>
-        /// Parses a JSON string with a budget for values and object property names.
+        /// Parses a JSON token from a <see cref="string"/> with a budget for values and object property names.
         /// </summary>
-        /// <param name="value">The string that contains the JSON token.</param>
-        /// <param name="max_nest">The maximum nesting depth when parsing the JSON token.</param>
+        /// <param name="value">The <see cref="string"/> that contains the JSON token.</param>
+        /// <param name="maxNest">The maximum nesting depth when parsing the JSON token.</param>
         /// <param name="checks">Additional checks to apply to all JSON numbers.</param>
         /// <param name="maxItems">The maximum number of values and property names to parse.</param>
         /// <returns>The parsed JSON token.</returns>
-        public static JToken? Parse(string value, int max_nest, JsonNumberChecks checks, uint maxItems)
-            => Parse(StrictUTF8.GetBytes(value), max_nest, checks, maxItems);
+        public static JToken? Parse(string value, int maxNest, JsonNumberChecks checks, uint maxItems)
+            => Parse(StrictUTF8.GetBytes(value), maxNest, checks, maxItems);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ConsumeItem(ref uint maxItems)
