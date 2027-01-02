@@ -36,7 +36,7 @@ To qualify for a monetary reward, a vulnerability must have a demonstrable secur
 - Exposed credentials, API keys, or secrets without evidence of an active security impact.
 - Issues requiring compromised credentials, privileged access, social engineering, or attacks against third-party infrastructure.
 - Previously reported, publicly known, or duplicate vulnerabilities.
-- Findings affecting example contracts and project templates are outside the scope of the vulnerability bounty program. These templates are provided as starting points and should be reviewed and tested before deployment.
+- Findings limited to example contracts and project templates are outside the scope of the vulnerability bounty program. These templates are provided as starting points and should be reviewed and tested before deployment.
 
 ## Reporting Vulnerabilities
 
