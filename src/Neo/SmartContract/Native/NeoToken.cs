@@ -476,13 +476,14 @@ namespace Neo.SmartContract.Native
         internal void UnregisterBlockedCandidates(ApplicationEngine engine, UInt160? account = null)
         {
             var snapshot = engine.SnapshotCache;
-            var matches = snapshot.Find(CreateStorageKey(Prefix_Candidate))
-                .Where(p => CandidateState.IsRegistered(p.Value) && (account is null
-                    ? IsCandidateBlocked(snapshot, p.Key)
-                    : GetCandidateAccount(p.Key) == account))
-                .Select(p => ECPoint.DecodePoint(p.Key.Key.Span[1..], ECCurve.Secp256r1));
-            foreach (var candidate in matches)
-                UnregisterInternal(engine, candidate);
+            foreach (var (key, value) in snapshot.Find(CreateStorageKey(Prefix_Candidate)))
+            {
+                if (!CandidateState.IsRegistered(value)) continue;
+                if (account is null ? !IsCandidateBlocked(snapshot, key) : GetCandidateAccount(key) != account) continue;
+
+                UnregisterInternal(engine, ECPoint.DecodePoint(key.Key.Span[1..], ECCurve.Secp256r1));
+                if (account is not null) return;
+            }
         }
 
         private bool UnregisterInternal(ApplicationEngine engine, ECPoint pubkey)

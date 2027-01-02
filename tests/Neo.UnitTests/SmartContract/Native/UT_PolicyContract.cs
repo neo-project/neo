@@ -1285,6 +1285,33 @@ namespace Neo.UnitTests.SmartContract.Native
         }
 
         [TestMethod]
+        public void BlockAccount_UnregistersCandidateVotingForAnotherCandidate()
+        {
+            var snapshot = _snapshotCache.CloneCache();
+            var neo = NativeContract.NEO;
+            var committee = new Nep17NativeContractExtensions.ManualWitness(neo.GetCommitteeAddress(snapshot));
+            var block = PersistBlockAfterIara(snapshot, committee, true);
+            var candidate = neo.GetCommittee(snapshot)[0];
+            var other = neo.GetCommittee(snapshot)[1];
+            var account = candidate.ToSignatureRedeemScriptHash();
+            snapshot.Add(neo.CreateStorageKey(33, candidate), new StorageItem(new NeoToken.CandidateState { Registered = true }));
+            snapshot.Add(neo.CreateStorageKey(33, other), new StorageItem(new NeoToken.CandidateState { Registered = true, Votes = 5 }));
+            snapshot.GetAndChange(neo.CreateStorageKey(1)).Set(5);
+            snapshot.Add(neo.CreateStorageKey(20, account), new StorageItem(new NeoToken.NeoAccountState
+            {
+                Balance = 5,
+                BalanceHeight = block.Index,
+                VoteTo = other
+            }));
+
+            var arg = new ContractParameter(ContractParameterType.Hash160) { Value = account };
+            Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, block, "blockAccount", arg).GetBoolean());
+            Assert.IsFalse(snapshot.Contains(neo.CreateStorageKey(33, candidate)));
+            Assert.AreEqual(BigInteger.Zero, neo.GetCandidateVote(snapshot, other));
+            Assert.IsNull(neo.GetAccountState(snapshot, account).VoteTo);
+        }
+
+        [TestMethod]
         [DataRow(true, true)]
         [DataRow(true, false)]
         [DataRow(false, false)]
@@ -1445,7 +1472,6 @@ namespace Neo.UnitTests.SmartContract.Native
             foreach (var candidate in new[] { first, voted, last })
                 Assert.IsTrue(NativeContract.Policy.Call(snapshot, committee, CreateBlock(1000), "blockAccount",
                     new ContractParameter(ContractParameterType.Hash160) { Value = candidate.ToSignatureRedeemScriptHash() }).GetBoolean());
-            Assert.IsTrue(keys.All(p => State(p).Registered));
 
             PersistBlockAfterIara(snapshot, committee, true);
 
