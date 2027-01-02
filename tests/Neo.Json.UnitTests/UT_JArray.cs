@@ -152,6 +152,20 @@ namespace Neo.Json.UnitTests
         }
 
         [TestMethod]
+        public void TestLookupInMixedArray()
+        {
+            var array = new JArray { 1, "1" };
+            JToken text = "1";
+
+            Assert.IsTrue(array.Contains(text));
+            Assert.AreEqual(1, array.IndexOf(text));
+            Assert.IsTrue(array.Remove(text));
+            Assert.IsFalse(array.Remove(text));
+            Assert.HasCount(1, array);
+            Assert.AreEqual(1, array[0].GetNumber());
+        }
+
+        [TestMethod]
         public void TestCopyTo()
         {
             var jArray = new JArray

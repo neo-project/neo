@@ -105,6 +105,23 @@ namespace Neo.Json.UnitTests
         }
 
         [TestMethod]
+        public void TestEqualsNonNumericObjects()
+        {
+            Assert.IsFalse(zero.Equals(new JString("0")));
+            Assert.IsFalse(zero.Equals(new JBoolean(false)));
+            Assert.IsFalse(zero.Equals("0"));
+            Assert.IsFalse(zero.Equals(new object()));
+        }
+
+        [TestMethod]
+        public void TestEqualsNonFiniteNumbers()
+        {
+            Assert.IsFalse(zero.Equals(double.NaN));
+            Assert.IsFalse(zero.Equals(double.PositiveInfinity));
+            Assert.IsFalse(zero.Equals(float.NegativeInfinity));
+        }
+
+        [TestMethod]
         public void TestBigIntegerConversion()
         {
             Assert.AreEqual(JNumber.MAX_SAFE_INTEGER, ((JNumber)new BigInteger(JNumber.MAX_SAFE_INTEGER)).GetNumber());

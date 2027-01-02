@@ -180,9 +180,9 @@ namespace Neo.Json
                 short s => new JNumber(s),
                 ushort us => new JNumber(us),
                 decimal d => new JNumber((double)d),
-                float f => new JNumber(f),
-                double d => new JNumber(d),
-                _ => throw new ArgumentOutOfRangeException(nameof(obj), obj, null)
+                float f when float.IsFinite(f) => new JNumber(f),
+                double d when double.IsFinite(d) => new JNumber(d),
+                _ => null
             };
             return other == this;
         }
