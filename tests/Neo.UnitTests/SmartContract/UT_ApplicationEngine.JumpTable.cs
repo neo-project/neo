@@ -103,7 +103,7 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
-        public void TestRollOnEmptyStackBeforeAndAfterHuyao()
+        public void TestRollOnEmptyStackFaultsAtEveryHeight()
         {
             var settings = ProtocolSettings.Default with
             {
@@ -121,14 +121,8 @@ namespace Neo.UnitTests.SmartContract
 
             foreach (var script in zeroDepthScripts)
             {
-                foreach (uint index in new uint[] { 5, 15, 19 })
-                {
-                    using var engine = Execute(script, settings, index);
-                    Assert.AreEqual(VMState.HALT, engine.State, $"Expected HALT at index={index}.");
-                    Assert.AreEqual(0, engine.ResultStack.Count);
-                }
-
-                ExecuteAndAssertFault<ArgumentOutOfRangeException>(script, settings, index: 20u);
+                foreach (uint index in new uint[] { 5, 15, 19, 20 })
+                    ExecuteAndAssertFault<ArgumentOutOfRangeException>(script, settings, index);
             }
 
             // Other ROLL depths retain the VM behavior on either side of the fork.

@@ -347,28 +347,13 @@ namespace Neo.SmartContract
         {
             var table = ComposeDefaultJumpTable();
 
-            table[OpCode.CALLA] = CallA_BeforeHuyao;
-            table[OpCode.EQUAL] = Equal_BeforeHuyao;
-            table[OpCode.NOTEQUAL] = NotEqual_BeforeHuyao;
-
-            // Before https://github.com/neo-project/neo-vm/pull/606
+            // Note (#4941): TestNet block 16,272,067, tx
+            // 0x2d1c584fe36041c600866fd52d414efa2596ca41bb1585208747a5550ba7127b
+            // faults with different GAS and exception under the modern handler.
+            // Keep the pre-Huyao SETITEM behavior for current TestNet history.
             table[OpCode.SETITEM] = SetItem_Before606;
-            // Before https://github.com/neo-project/neo-vm/pull/575
-            table[OpCode.ROLL] = Roll_Before575;
 
             return table;
-        }
-
-        private static void Roll_Before575(ExecutionEngine engine, Instruction instruction, ref RunStats runStats)
-        {
-            var stack = engine.CurrentContext!.EvaluationStack;
-            if (stack.Count == 1 && stack.Peek().GetInteger().IsZero)
-            {
-                engine.Pop();
-                return;
-            }
-
-            DefaultJumpTable.Roll(engine, instruction, ref runStats);
         }
 
         private static void SetItem_Before606(ExecutionEngine engine, Instruction instruction, ref RunStats _)
