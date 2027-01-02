@@ -268,7 +268,7 @@ namespace Neo.SmartContract
             PersistingBlock = persistingBlock;
             ProtocolSettings = settings;
             var persistingIndex = GetPersistingIndex();
-            if (snapshotCache is not null && IsHardforkEnabled(Hardfork.HF_Iara))
+            if (IsHardforkEnabled(Hardfork.HF_Iara, enabledWithoutSnapshot: true))
                 gas = Math.Min(gas, MaxGas);
             _feeAmount = gas * FeeFactor * OpcodePriceMultiplier; // FemtoGAS
             Diagnostic = diagnostic;
@@ -1037,6 +1037,9 @@ namespace Neo.SmartContract
             states ??= new Dictionary<Type, object>();
             states[typeof(T)] = state;
         }
+
+        private bool IsHardforkEnabled(Hardfork hardfork, bool enabledWithoutSnapshot)
+            => originalSnapshotCache is null ? enabledWithoutSnapshot : IsHardforkEnabled(hardfork);
 
         public bool IsHardforkEnabled(Hardfork hardfork)
         {

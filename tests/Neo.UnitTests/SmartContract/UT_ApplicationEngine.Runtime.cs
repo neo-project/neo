@@ -330,6 +330,13 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void Iara_CapsGasBudgetWithoutSnapshot()
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, null, gas: ApplicationEngine.MaxGas + 1);
+            Assert.AreEqual(ApplicationEngine.MaxGas, engine.GasLeft);
+        }
+
+        [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
         public void Iara_CapsGasBudgetAndFaultsOnExcess(bool iara)
