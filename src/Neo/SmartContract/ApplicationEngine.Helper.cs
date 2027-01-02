@@ -12,6 +12,7 @@
 using Neo.SmartContract.Native;
 using Neo.VM;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
@@ -23,16 +24,24 @@ namespace Neo.SmartContract
         {
             if (State != VMState.FAULT || FaultException == null)
                 return "";
+            Dictionary<UInt160, string?> names = new();
+            string? GetContractName(UInt160 hash)
+            {
+                if (!names.TryGetValue(hash, out var name))
+                    names[hash] = name = NativeContract.ContractManagement.GetContractManifest(SnapshotCache, hash)?.Name;
+                return name;
+            }
+
             StringBuilder traceback = new();
             if (CallingScriptHash != null)
-                traceback.AppendLine($"CallingScriptHash={CallingScriptHash}[{NativeContract.ContractManagement.GetContract(SnapshotCache, CallingScriptHash)?.Manifest.Name}]");
-            traceback.AppendLine($"CurrentScriptHash={CurrentScriptHash}[{NativeContract.ContractManagement.GetContract(SnapshotCache, CurrentScriptHash!)?.Manifest.Name}]");
+                traceback.AppendLine($"CallingScriptHash={CallingScriptHash}[{GetContractName(CallingScriptHash)}]");
+            traceback.AppendLine($"CurrentScriptHash={CurrentScriptHash}[{GetContractName(CurrentScriptHash!)}]");
             traceback.AppendLine($"EntryScriptHash={EntryScriptHash}");
 
             foreach (ExecutionContext context in InvocationStack.Reverse())
             {
                 UInt160 contextScriptHash = context.GetScriptHash();
-                string? contextContractName = NativeContract.ContractManagement.GetContract(SnapshotCache, contextScriptHash)?.Manifest.Name;
+                string? contextContractName = GetContractName(contextScriptHash);
                 traceback.AppendLine($"\tInstructionPointer={context.InstructionPointer}, OpCode {context.CurrentInstruction?.OpCode}, Script Length={context.Script.Length} {contextScriptHash}[{contextContractName}]");
             }
             traceback.Append(GetEngineExceptionInfo(exceptionStackTrace: exceptionStackTrace, exceptionMessage: exceptionMessage));

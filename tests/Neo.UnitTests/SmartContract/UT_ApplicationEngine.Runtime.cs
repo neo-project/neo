@@ -12,6 +12,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Neo.Ledger;
 using Neo.Network.P2P.Payloads;
+using Neo.Network.P2P.Payloads.Conditions;
 using Neo.SmartContract;
 using Neo.SmartContract.Manifest;
 using Neo.SmartContract.Native;
@@ -27,6 +28,38 @@ namespace Neo.UnitTests.SmartContract
 {
     public partial class UT_ApplicationEngine
     {
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void GroupConditions_ReuseCachedContractState(bool checkCaller)
+        {
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshotCache.CloneCache(),
+                _system.GenesisBlock, TestProtocolSettings.Default);
+            var contract = TestUtils.GetContract([(byte)OpCode.RET]);
+            var context = engine.LoadScript(contract.Script);
+            if (checkCaller)
+                engine.LoadScript(new byte[] { (byte)OpCode.NOP }, configureState: state => state.CallingContext = context);
+
+            var point = NativeContract.NEO.GetCommittee(engine.SnapshotCache)[0];
+            WitnessCondition condition = checkCaller
+                ? new CalledByGroupCondition { Group = point }
+                : new GroupCondition { Group = point };
+            var original = new StorageItem(contract).Value;
+            contract.Manifest.Groups = [new ContractGroup { PubKey = point, Signature = new byte[64] }];
+            var key = NativeContract.ContractManagement.CreateStorageKey(8, contract.Hash);
+            var item = new StorageItem { Value = new StorageItem(contract).Value };
+            engine.SnapshotCache.Add(key, item);
+
+            Assert.IsTrue(condition.Match(engine));
+            var cached = item.GetCachedInteroperable<ContractState>();
+            Assert.IsNotNull(cached);
+            Assert.IsTrue(condition.Match(engine));
+            Assert.AreSame(cached, item.GetCachedInteroperable<ContractState>());
+
+            item.Value = original;
+            Assert.IsFalse(condition.Match(engine));
+        }
+
         [TestMethod]
         public void TestGetNetworkAndAddressVersion()
         {

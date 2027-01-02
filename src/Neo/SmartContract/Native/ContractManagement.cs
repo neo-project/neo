@@ -191,6 +191,26 @@ namespace Neo.SmartContract.Native
         }
 
         /// <summary>
+        /// Gets the manifest from the cached contract state or reads only the serialized manifest.
+        /// Use with care: this method does not cache the deserialized manifest. Repeated lookups
+        /// of the same contract on the same snapshot can be slower than using <see cref="GetContract(IReadOnlyStore, UInt160)"/>.
+        /// </summary>
+        /// <param name="snapshot">The snapshot used to read data.</param>
+        /// <param name="hash">The contract hash.</param>
+        /// <returns>The manifest, or <see langword="null"/> if the contract does not exist.</returns>
+        internal ContractManifest? GetContractManifest(IReadOnlyStore snapshot, UInt160 hash)
+        {
+            if (!snapshot.TryGet(CreateStorageKey(Prefix_Contract, hash), out var item))
+                return null;
+
+            if (item.GetCachedInteroperable<ContractState>() is { } contract)
+                return contract.Manifest;
+
+            return BinarySerializer.DeserializeField(item.Value, ExecutionEngineLimits.Default, 4, out _)
+                .ToInteroperable<ContractManifest>();
+        }
+
+        /// <summary>
         /// Check if exists the deployed contract with the specified hash.
         /// </summary>
         /// <param name="snapshot">The snapshot used to read data.</param>
