@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Copyright>2015-2026 The Neo Project</Copyright>
+    <Copyright>2015-2027 The Neo Project</Copyright>
     <LangVersion>latest</LangVersion>
     <Authors>The Neo Project</Authors>
     <RootNamespace>$(PackageId)</RootNamespace>
