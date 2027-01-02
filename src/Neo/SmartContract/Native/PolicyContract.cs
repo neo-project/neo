@@ -643,13 +643,14 @@ namespace Neo.SmartContract.Native
         }
 
         [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.ReadStates)]
-        private StorageIterator GetBlockedAccounts(DataCache snapshot)
+        private StorageIterator GetBlockedAccounts(ApplicationEngine engine)
         {
             const FindOptions options = FindOptions.RemovePrefix | FindOptions.KeysOnly;
+            var snapshot = engine.SnapshotCache;
             var enumerator = snapshot
                 .Find(CreateStorageKey(Prefix_BlockedAccount), SeekDirection.Forward)
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options);
+            return new StorageIterator(enumerator, 1, options, engine, snapshot);
         }
 
         [ContractMethod(Hardfork.HF_Faun, CpuFee = 1 << 15, RequiredCallFlags = CallFlags.All)]

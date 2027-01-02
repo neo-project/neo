@@ -150,6 +150,29 @@ namespace Neo.UnitTests.SmartContract
         }
 
         [TestMethod]
+        public void Find_ChargesNewSeekSnapshotAtCreationFromIara()
+        {
+            _snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0u));
+            var context = new StorageContext { Id = 123 };
+            _snapshot.Add(new StorageKey { Id = context.Id, Key = new byte[] { 1 } }, new StorageItem(new byte[] { 2 }));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, _snapshot,
+                settings: TestProtocolSettings.Default, gas: 10_00000000);
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+
+            var before = engine.FeeConsumed;
+            using var first = engine.Find(context, [], FindOptions.None);
+            Assert.IsGreaterThan(before, engine.FeeConsumed);
+            before = engine.FeeConsumed;
+            Assert.IsTrue(first.Next());
+            Assert.AreEqual(before, engine.FeeConsumed);
+
+            using var second = engine.Find(context, [], FindOptions.None);
+            before = engine.FeeConsumed;
+            Assert.IsTrue(second.Next());
+            Assert.AreEqual(before, engine.FeeConsumed);
+        }
+
+        [TestMethod]
         [DataRow(FindOptions.PickField0, false)]
         [DataRow(FindOptions.PickField0, true)]
         [DataRow(FindOptions.PickField1, false)]

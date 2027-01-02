@@ -10,12 +10,14 @@
 // modifications are permitted.
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Neo.Persistence;
 using Neo.SmartContract;
 using Neo.SmartContract.Iterators;
 using Neo.SmartContract.Native;
 using Neo.VM;
 using Neo.VM.Types;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Neo.UnitTests.SmartContract.Iterators
 {
@@ -28,6 +30,82 @@ namespace Neo.UnitTests.SmartContract.Iterators
             StorageIterator storageIterator = new(new List<(StorageKey, StorageItem)>().GetEnumerator(), 0, FindOptions.None);
             Assert.IsNotNull(storageIterator);
             storageIterator.Dispose();
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void ChargesNewSeekSnapshotsOnlyFromIara(bool iaraEnabled)
+        {
+            var snapshot = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            if (iaraEnabled)
+                snapshot.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0u));
+            snapshot.Add(StorageKey.Create(123, 2, 1), new StorageItem([1]));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, snapshot,
+                settings: TestProtocolSettings.Default, gas: 10_00000000);
+            Assert.AreEqual(iaraEnabled, engine.IsHardforkEnabled(Hardfork.HF_Iara));
+
+            var pending = snapshot.PendingSeekSnapshotEntries;
+            var before = engine.FeeConsumed;
+            using (var first = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot))
+            {
+                Assert.AreEqual(iaraEnabled ? ExpectedSnapshotFee(engine, pending) : 0, engine.FeeConsumed - before);
+                before = engine.FeeConsumed;
+                Assert.IsTrue(first.Next());
+                Assert.AreEqual(before, engine.FeeConsumed);
+            }
+
+            before = engine.FeeConsumed;
+            using (var shared = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot))
+            {
+                Assert.AreEqual(before, engine.FeeConsumed);
+                Assert.IsTrue(shared.Next());
+                Assert.AreEqual(before, engine.FeeConsumed);
+            }
+
+            // A mutation after construction makes the first Next build and charge another view.
+            using var afterMutation = new StorageIterator(snapshot.Seek().GetEnumerator(), 0, FindOptions.None, engine, snapshot);
+            snapshot.Add(StorageKey.Create(123, 2, 2), new StorageItem([2]));
+            pending = snapshot.PendingSeekSnapshotEntries;
+            var feeBeforeMutation = engine.FeeConsumed;
+            Assert.IsTrue(afterMutation.Next());
+            Assert.AreEqual(iaraEnabled ? ExpectedSnapshotFee(engine, pending) : 0,
+                engine.FeeConsumed - feeBeforeMutation);
+
+            static long ExpectedSnapshotFee(ApplicationEngine engine, long entries)
+            {
+                BigInteger denominator = ApplicationEngine.FeeFactor * 1000;
+                var femtoGas = (BigInteger)entries * ApplicationEngine.SeekSnapshotPricePerEntry * engine.ExecFeePicoFactor;
+                return (long)((femtoGas + denominator - 1) / denominator);
+            }
+        }
+
+        [TestMethod]
+        public void IaraSeekSnapshotBudgetCountsNestedLayersBeforeAllocating()
+        {
+            var inner = TestBlockchain.GetTestSnapshotCache().CloneCache();
+            inner.Add(StorageKey.Create(NativeContract.Policy.Id, 25, "Iara"u8), new StorageItem(0u));
+            inner.Add(StorageKey.Create(123, 2, 1), new StorageItem([1]));
+            var outer = inner.CloneCache();
+            outer.Add(StorageKey.Create(123, 2, 2), new StorageItem([2]));
+            using var engine = ApplicationEngine.Create(TriggerType.Application, null, outer,
+                settings: TestProtocolSettings.Default, gas: 10_00000000);
+            Assert.IsTrue(engine.IsHardforkEnabled(Hardfork.HF_Iara));
+
+            var pending = outer.PendingSeekSnapshotEntries;
+            Assert.IsGreaterThan(inner.PendingSeekSnapshotEntries, outer.PendingSeekSnapshotEntries);
+            using (var iterator = new StorageIterator(outer.Seek().GetEnumerator(), 0, FindOptions.None, engine, outer))
+            {
+                Assert.AreEqual(0, outer.PendingSeekSnapshotEntries);
+                Assert.IsTrue(iterator.Next());
+            }
+            Assert.IsGreaterThan(0, engine.FeeConsumed);
+
+            var feeBefore = engine.FeeConsumed;
+            Assert.ThrowsExactly<System.InvalidOperationException>(() =>
+                engine.ChargeSeekSnapshot(ApplicationEngine.MaxSeekSnapshotEntries + 1));
+            Assert.AreEqual(feeBefore, engine.FeeConsumed);
+            Assert.IsGreaterThan(0, pending);
         }
 
         [TestMethod]

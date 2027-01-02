@@ -521,6 +521,73 @@ namespace Neo.UnitTests.Persistence
         }
 
         [TestMethod]
+        public void SeekSharesSnapshotAcrossRetainedIterators()
+        {
+            using var cache = new StoreCache(_store, false);
+            for (int i = 0; i < 10_000; i++)
+                cache.Add(StorageKey.Create(1, 2, i), new StorageItem([1]));
+
+            // Build the shared snapshot before measuring broad-range cursors.
+            using (var first = cache.Seek([]).GetEnumerator())
+                Assert.IsTrue(first.MoveNext());
+
+            var iterators = new List<IEnumerator<(StorageKey Key, StorageItem Value)>>();
+            byte[][] starts = [[], [1]]; // Both cover every entry in this cache.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                for (int i = 0; i < 128; i++)
+                {
+                    var iterator = cache.Seek(starts[i % starts.Length]).GetEnumerator();
+                    Assert.IsTrue(iterator.MoveNext());
+                    iterators.Add(iterator);
+                }
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.IsTrue(allocated < 2_000_000,
+                    $"Retained iterators allocated {allocated:N0} bytes.");
+            }
+            finally
+            {
+                foreach (var iterator in iterators) iterator.Dispose();
+            }
+        }
+
+        [TestMethod]
+        public void SeekInvalidatesSharedSnapshotAfterDirectTrackableMutation()
+        {
+            using var cache = new StoreCache(_store, false);
+            cache.Add(s_key1, s_value1);
+            Assert.AreEqual(s_value1, cache.Seek().Single().Value);
+
+            var tracked = cache.GetChangeSet().Single().Value;
+            tracked.State = TrackState.Deleted;
+            Assert.IsEmpty(cache.Seek());
+
+            tracked.Item = s_value2;
+            tracked.State = TrackState.Added;
+            Assert.AreEqual(s_value2, cache.Seek().Single().Value);
+        }
+
+        [TestMethod]
+        public void SeekRefreshesSharedSnapshotWhenTrackableItemIsReplaced()
+        {
+            using var cache = new StoreCache(_store, false);
+            cache.Add(s_key1, s_value1);
+            cache.Add(s_key2, s_value2);
+
+            using var existing = cache.Seek().GetEnumerator();
+            Assert.IsTrue(existing.MoveNext());
+            Assert.AreEqual(s_key1, existing.Current.Key);
+
+            var tracked = cache.GetChangeSet().Single(p => p.Key.Equals(s_key2)).Value;
+            tracked.Item = s_value3;
+
+            Assert.AreSame(s_value3, cache.Seek().Single(p => p.Key.Equals(s_key2)).Value);
+            Assert.IsTrue(existing.MoveNext());
+            Assert.AreSame(s_value2, existing.Current.Value);
+        }
+
+        [TestMethod]
         [DataRow(SeekDirection.Forward)]
         [DataRow(SeekDirection.Backward)]
         public void ClonedSeekCopiesNextEntryBeforeReturningOverlappingEntry(SeekDirection direction)

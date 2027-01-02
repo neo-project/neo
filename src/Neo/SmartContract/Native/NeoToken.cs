@@ -574,7 +574,7 @@ namespace Neo.SmartContract.Native
                 // Leave the serialized votes for StorageIterator.Value and its byte accounting.
                 .Where(p => CandidateState.IsRegistered(p.Value) && !IsCandidateBlocked(snapshot, p.Key))
                 .GetEnumerator();
-            return new StorageIterator(enumerator, 1, options, engine);
+            return new StorageIterator(enumerator, 1, options, engine, snapshot);
         }
 
         private static bool IsCandidateBlocked(IReadOnlyStore snapshot, StorageKey key)

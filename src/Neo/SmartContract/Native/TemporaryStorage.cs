@@ -235,13 +235,14 @@ namespace Neo.SmartContract.Native
             var direction = ApplicationEngine.ValidateFindOptions(options);
 
             int contractId = GetContractId(engine.SnapshotCache, hash);
-            var enumerator = engine.SnapshotCache
+            var snapshot = engine.SnapshotCache;
+            var enumerator = snapshot
                 .Find(MakeRecordStorageKey(contractId, prefix.Span), direction)
                 .Where(kvp => IsTraceable(engine, kvp.Value, out var _))
                 .Select(kvp => (new StorageKey() { Id = kvp.Key.Id, Key = kvp.Key.Key[(1 + 4)..] }, new StorageItem(kvp.Value.Value[8..].ToArray())))
                 .GetEnumerator();
 
-            return new StorageIterator(enumerator, prefix.Length, options, engine);
+            return new StorageIterator(enumerator, prefix.Length, options, engine, snapshot);
         }
 
         /// <summary>
